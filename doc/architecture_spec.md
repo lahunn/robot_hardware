@@ -128,7 +128,7 @@ S-COPU 作为一个从设备 (Slave) 挂载在系统总线上，通过 **AXI4-Li
 | --- | --- | --- | --- |
 | `tx_valid` | Output | 1 | **Output Valid**. 指示碰撞检测结果有效。 |
 | `tx_ready` | Input | 1 | **Output Ready**. 下游模块准备好接收结果。 |
-| `tx_data` | Output | 32 | **Result Packet**. 结果数据包。<br>`[0]`: `is_collision` (1=碰撞, 0=安全)<br>`[7:1]`: `colliding_link_id` (首个检测到碰撞的 Link ID)<br>`[31:8]`: Reserved / Debug Info |
+| `tx_data` | Output | 32 | **Result Packet**. 结果数据包。<br>`[0]`: `is_collision` (1=碰撞, 0=安全)<br>`[31:1]`: Reserved / Debug Info |
 | `tx_user` | Output | 8 | **User Sideband**. 透传输入的 `rx_user` 信号，用于数据对齐。 |
 | `irq_o` | Output | 1 | **Interrupt Request**. 电平触发中断信号。当检测到碰撞或一批任务完成时拉高 (可配置)。 |
 
@@ -293,10 +293,8 @@ typedef struct packed {
 
 ```
 typedef struct packed {
-    logic       collision;       // 1 = 发生碰撞
-    logic [7:0] link_id;         // 首个发生碰撞的连杆 ID
-    logic [9:0] sphere_id;       // 具体碰撞的球体 ID (Debug 用)
-    logic [12:0] padding;        // Pad to 32 bits
+    logic        collision;       // 1 = 发生碰撞
+    logic [30:0] padding;         // Reserved / Debug Info
 } result_t;
 ```
 
@@ -1338,13 +1336,11 @@ Architect's Note:
 
 #### 2. Validity Handling (有效性处理)
 
-由于前端写入采用“稀疏存储”策略（即只要有 1 个任务有效就写入整行），FIFO 中必然存在无效的“气泡”槽位。为了支持非对称读取，**有效性标志 (Validity Flag)** 必须随数据一起存储。
+由于前端写入采用“稀疏存储”策略（即只要有 1 个任务有效就写入整行），FIFO 中必然存在无效的“气泡”槽位。为了支持非对称读取，**有效性标志 (Validity Flag)** 必须随数据一起存储。在本架构中，该标志已包含在 `cdu_task_t` 的最高位。
 
-- **Physical Storage Width**: **81 bits** per Entry.
-  - `[79:0]`: `cdu_task_t` Payload.
-  - `[80]`: `valid_flag`.
-- **Total Write Width**: $81 \times 4 = \mathbf{324}$ **bits**.
-- **Total Read Width**: **81 bits**.
+- **Physical Storage Width**: **80 bits** per Entry (includes `valid` bit).
+- **Total Write Width**: $80 \times 4 = \mathbf{320}$ **bits**.
+- **Total Read Width**: **80 bits**.
 
 #### 3. Interface Definition (接口定义)
 
@@ -1741,13 +1737,15 @@ CDU Core 的生命周期由握手信号严格控制：
 
 **Input Task Payload (`cdu_task_t`)**:
 
-- `[15:0] sphere_id`: 任务追踪 ID。
-- `[15:0] r_sq`: 半径平方 ($R^2$, Q6.10)。
-- `[47:0] center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10)。
+- `[9:0]   sphere_id`: 任务追踪 ID。
+- `[25:10] r_sq`: 半径平方 ($R^2$, Q6.10)。
+- `[73:26] center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10)。
+- `[78:74] padding`: 预留位。
+- `[79]    valid`: 有效位。
 
 **Output Result Payload (`cdu_result_t`)**:
 
-- `[15:0] sphere_id`: 回传 ID (Copy from Input)。
+- `[9:0]  sphere_id`: 回传 ID (Copy from Input)。
 - `[0:0]  is_coll`: 碰撞标志 (1=Collision, 0=Safe)。
 
 
@@ -2447,9 +2445,10 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 | ----------------- | ----------------- | ------------- | ------------ | ------------------- | --------------------- |
 | **DEM (Map)**     | 1024 x 32-bit     | 4 KB          | 4            | **16 KB**           | 分布式环境存储        |
 | **CHT (History)** | 4096 x 8-bit      | 4 KB          | 1            | **4 KB**            | 碰撞历史表 (Hash Map) |
-| **Task FIFO**     | 64 x 80-bit       | ~0.6 KB       | 1            | **0.6 KB**          | 任务缓冲              |
-| **Output Logic**  | Registers         | -             | -            | **Negligible**      | 主要是 Flip-Flops     |
-| **Total**         |                   |               |              | **~ 21 KB**         | **极低 (Very Low)**   |
+| **SGU SRAM**      | 256 x 256-bit     | 8 KB          | 1            | **8 KB**            | 局部几何参数存储      |
+| **Q_COLL**        | 64 x 80-bit       | ~0.6 KB       | 1            | **0.6 KB**          | 高优先级任务队列      |
+| **Q_NONCOLL**     | 256 x 324-bit     | ~10.4 KB      | 1            | **10.4 KB**         | 高吞吐安全队列        |
+| **Total**         |                   |               |              | **~ 39 KB**         | **极低 (Very Low)**   |
 
 *分析*: 整个加速器的 SRAM 用量甚至小于典型 CPU 的 L1 Cache (32KB)，这意味着成本极低。
 
@@ -2492,7 +2491,7 @@ S-COPU 作为 AXI 从设备挂载在系统总线上。
 
 基于架构特性进行的一阶功耗估算：
 
-1. **Static Power (漏功耗)**: 由于 SRAM 总量仅 21KB，漏电流极低。
+1. **Static Power (漏功耗)**: 由于 SRAM 总量仅 39KB，漏电流极低。
 2. **Dynamic Power (翻转功耗)**:
    - **Clock Gating**: 当 `Task FIFO` 为空时，CDU 时钟自动关闭。
    - **Precision**: 16-bit 整数运算比 32-bit 浮点运算功耗低一个数量级。
