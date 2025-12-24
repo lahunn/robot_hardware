@@ -59,7 +59,7 @@ S-COPU 作为一个 AXI 从设备挂载于系统总线上，内部包含三个�
    - 负责任务接收、基于历史的快速推断以及负载均衡分发。
 2. **Execution Core (CDU Cluster)**:
    - **4x Parallel Cores**: 物理独立的计算核心，运行频率高达 800MHz。
-   - **Distributed Memory**: 每个核心拥有专属的 4KB SRAM 用于存储压缩的环境地图，确定的 1 周期访问延迟。
+   - **Distributed Environment Memory (DEM)**: 每个核心拥有专属的 768 Bytes (256 * 24 bit) SRAM 用于存储压缩的环境地图，确定的 1 周期访问延迟。
 3. **Back-End (Collector & QUU)**:
    - 负责结果聚合、中断生成以及 CHT 的闭环更新。
 
@@ -68,10 +68,10 @@ S-COPU 作为一个 AXI 从设备挂载于系统总线上，内部包含三个�
 | **Feature**       | **Specification**          | **Note**                   |
 | ----------------- | -------------------------- | -------------------------- |
 | **Architecture**  | MIMD, 4 Cores              | Out-of-Order Execution     |
-| **Map Format**    | Linear Octree (Compressed) | 32-bit Node, Dadu-P Style  |
+| **Map Format**    | Linear Octree (Compressed) | 24-bit Node, Dadu-P Style  |
 | **Precision**     | 16-bit Fixed-Point (Q6.10)  | $\epsilon \approx 1mm$     |
 | **Max Frequency** | **800 MHz** (ASIC 28nm)    | **250 MHz** (FPGA Zynq)    |
-| **Memory Size**   | **~39 KB** Total SRAM      | SGU(8)+CHT(4)+CDU(16)+FIFOs(11)|
+| **Memory Size**   | **~8.2 KB** Total SRAM     | SGU(0.5)+CHT(4)+CDU(3)+FIFOs(0.7)|
 | **Throughput**    | **> 400 MQPS** (Est.)      | Million Queries Per Second |
 | **Power Target**  | **< 50 mW**                | High Energy Efficiency     |
 | **Interface**     | AXI4-Lite + Interrupt      | Easy SoC Integration       |
@@ -117,7 +117,7 @@ S-COPU 作为一个从设备 (Slave) 挂载在系统总线上，通过 **AXI4-Li
 | --- | --- | --- | --- |
 | `rx_valid` | Input | 1 | **Input Valid**. 指示 `rx_data` 总线上的数据有效。 |
 | `rx_ready` | Output | 1 | **Input Ready**. 指示 S-COPU 内部 FIFO 未满，可以接收新数据。仅当 `rx_valid` && `rx_ready` 同时为高时，数据传输成功。 |
-| `rx_data` | Input | 224 | **Joint Angles Payload**. 包含 7 个关节角度数据 (7-DOF)。<br />格式: Packed Array `[6:0][31:0]` (Q16.16 Fixed Point)。<br />Width Calculation:  bits |
+| `rx_data` | Input | 112 | **Joint Angles Payload**. 包含 7 个关节角度数据 (7-DOF)。<br />格式: Packed Array `[6:0][15:0]` (Q3.13 Fixed Point)。<br />Width Calculation: $7 \times 16 = 112$ bits |
 | `rx_user` | Input | 8 | **User Sideband (Optional)**. 用户自定义边带信号，可用于传递 Frame ID 或 Trajectory ID，用于结果匹配。 |
 
 ## 3.4 Data Output Interface (结果输出接口)
@@ -140,7 +140,7 @@ Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU
 
 | Logical Function | Implementation | Description |
 | --- | --- | --- |
-| **Map Loading** | via `s_axi_wdata` | 环境地图数据通过 AXI 写操作载入。通常定义特定的地址段（如 `0x2000 - 0x5FFF`）用于映射 16KB 的 DEM 空间。 |
+| **Map Loading** | via `s_axi_wdata` | 环境地图数据通过 AXI 写操作载入。通常定义特定的地址段（如 `0x2000 - 0x2BFF`）用于映射 3KB 的 DEM 空间。 |
 | **Broadcasting** | Internal Logic | 写入的数据会被内部控制器同时分发到 4 个 Core 的 DEM 副本中，确保环境视图一致。 |
 
 *(注：原 `env_mem_*` 物理接口已被移除，以匹配 DEM 的分布式内部架构。)*
@@ -181,8 +181,8 @@ Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU
 | **Parameter Name** | **Value** | **Description**                                              | **Reference** |
 | ------------------ | --------- | ------------------------------------------------------------ | ------------- |
 | `PARALLELISM (P)`  | **4**     | 核心流水线的并行通道数。SGU、Predictor 和 CDU 均以此并行度运行。 | User Req      |
-| `MAX_SPHERES`      | **1024**  | 机器人模型支持的最大球体数量。                               | User Req      |
-| `MAX_LINKS`        | **32**    | 支持的最大刚体连杆数量。                                     | Generic       |
+| `MAX_SPHERES`      | **64**    | 机器人模型支持的最大球体数量。                               | User Req      |
+| `MAX_LINKS`        | **16**    | 支持的最大刚体连杆数量。                                     | Generic       |
 | `CHT_DEPTH`        | **4096**  | 碰撞历史表 (CHT) 的条目深度 (4KB Total / 8-bit entry)。      | Source 1      |
 | `SRAM_WIDTH`       | **256**   | 局部几何 SRAM 的物理位宽，用于单周期提供 4 个球体数据。      | Optimization  |
 
@@ -198,9 +198,9 @@ Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU
 
 ```
 typedef struct packed {
-    logic [6:0][31:0] angles;    // 7-DOF Joint Angles (Q16.16)
+    logic [6:0][15:0] angles;    // 7-DOF Joint Angles (Q3.13)
 } joint_angles_t;
-// Total Width: 7 * 32 = 224 bits
+// Total Width: 7 * 16 = 112 bits
 ```
 
 #### 2. Pose Packet (`pose_t`)
@@ -232,17 +232,17 @@ typedef struct packed {
 ```
 typedef struct packed {
     logic [15:0] cx, cy, cz;     // World Center (Q6.10)
-    logic [15:0] radius;         // Radius (Q6.10, Unsigned)
-    logic [9:0]  sphere_id;      // Global Sphere Index (0~1023)
-    logic [7:0]  link_id;        // Associated Link ID
+    logic [15:0] radius_sq;      // Radius Squared (Q6.10, Unsigned)
+    logic [5:0]  sphere_id;      // Global Sphere Index (0~63)
+    logic [3:0]  link_id;        // Associated Link ID
     logic        valid;          // Valid Flag for Lane Masking
 } sphere_geo_t;
-// Total Width: 4*16 + 10 + 8 + 1 = 83 bits
+// Total Width: 4*16 + 6 + 4 + 1 = 75 bits
 ```
 
 ### 4.3.3 Prediction Packet (`pred_packet_t`)
 
-由 **Collision Predictor** 输出给 **Dispatcher**。
+**Internal packet** used within Collision Predictor pipeline (Stage 2 to Stage 3).
 
 ```
 typedef struct packed {
@@ -258,13 +258,15 @@ typedef struct packed {
 
 ```
 typedef struct packed {
-  logic [15:0] cx, cy, cz;     // World Center (Q6.10)
-  logic [15:0] radius;         // Radius (Q6.10)
-  logic [9:0]  sphere_id;      // 用于结果回溯
-  logic [4:0]  padding;        // Reserved (Padding to align)
-  logic        valid;          // 1 = valid task, 0 = bubble / invalid
+  logic        valid;          // [79] 1 = valid task, 0 = bubble / invalid
+  logic [8:0]  padding;        // [78:70] Reserved (Padding to align)
+  logic [5:0]  sphere_id;      // [69:64] 用于结果回溯
+  logic [15:0] radius_sq;      // [63:48] Radius Squared (Q6.10)
+  logic [15:0] cz;             // [47:32] World Center Z (Q6.10)
+  logic [15:0] cy;             // [31:16] World Center Y (Q6.10)
+  logic [15:0] cx;             // [15:0]  World Center X (Q6.10)
 } cdu_task_t;
-// Effective payload: 74 bits (valid bits). Suggested physical alignment: 80 bits (10 bytes).
+// Effective payload: 71 bits (valid bits). Suggested physical alignment: 80 bits (10 bytes).
 ```
 
 ## 4.4 Environment Data Structures (环境数据结构)
@@ -273,19 +275,18 @@ typedef struct packed {
 
 ### 4.4.1 Octree Node (`octree_node_t`)
 
-- **Format**:
+- **Format**: **24-bit Word**
 
 | **Bits**    | **Field**          | **Description**                                              | **Source Ref** |
 | ----------- | ------------------ | ------------------------------------------------------------ | -------------- |
-| `[31:26]`   | **Reserved**       | 保留位 (Padding)。                                           | N/A            |
-| `[25:10]`   | **`child_status`** | 16-bit 状态域。每 2 位表示一个子节点状态 (00:Empty, 01:Inner, 10:Leaf)。 | Dadu-P         |
-| `[9:0]`     | **`child_base`**   | 子节点组的基地址 (10-bit 支持 1024 内部节点)。               | Dadu-P         |
+| `[23:8]`    | **`child_status`** | 16-bit 状态域。每 2 位表示一个子节点状态 (00:Empty, 01:Inner, 10:Leaf)。 | Dadu-P         |
+| `[7:0]`     | **`child_base_idx`** | 子节点组的基地址 (8-bit 支持 256 内部节点)。                 | Dadu-P         |
 
 > Addressing Logic:
 >
 > 若第 $k$ 个子节点的状态为 `01` (Inner Node)，则其物理地址为：
 >
-> Address = Child_Base + PopCount_Inner(Child_Status[k-1:0])。
+> Address = child_base_idx + PopCount_Inner(child_status[k-1:0])。
 
 ## 4.5 Output Result Packet (`result_t`)
 
@@ -367,15 +368,15 @@ module sphere_gen_unit import scopu_pkg::*; (
 | `[15:0]`  | `loc_x`        | Int16    | 局部坐标 X (Q6.10)        |
 | `[31:16]` | `loc_y`        | Int16    | 局部坐标 Y (Q6.10)        |
 | `[47:32]` | `loc_z`        | Int16    | 局部坐标 Z (Q6.10)        |
-| `[63:48]` | `radius`       | Uint16   | 球体半径 (Q6.10 Unsigned) |
+| `[63:48]` | `radius_sq`    | Uint16   | 半径的平方 (Q6.10 Unsigned) |
 
 #### 2. Physical Memory Organization (物理存储组织)
 
 为了在一个时钟周期内向 4 个并行变换流水线 (Lanes) 提供数据，SRAM 的物理位宽设计为单个球体位宽的 4 倍。
 
 - **Physical Width**: **256 bits** ($4 \times 64 \text{ bits}$).
-- **Depth**: 256 Lines (支持总共 $256 \times 4 = 1024$ 个球体).
-- **Total Size**: 64 Kbits (8 KB).
+- **Depth**: 16 Lines (支持总共 $16 \times 4 = 64$ 个球体).
+- **Total Size**: 4 Kbits (0.5 KB).
 - **Read Port**: 单周期读取一行 (Line)，数据总线 `sram_rdata [255:0]` 被直接拆分为 4 组送入 Lane 0 ~ Lane 3。
 
 #### 3. Addressing Mechanism (寻址机制)
@@ -386,10 +387,10 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 这是一个小型寄存器堆 (Register File)，在系统初始化阶段配置。
 
-- **Capacity**: 32 Entries (支持最多 32 个 Link).
+- **Capacity**: 16 Entries (支持最多 16 个 Link).
 - **Entry Structure**:
-  - `Start_Row_Addr` (8 bits): 该 Link 数据在 SRAM 中的起始**行号** (0~255)。
-  - `Sphere_Count` (10 bits): 该 Link 包含的球体总数。
+  - `Start_Row_Addr` (4 bits): 该 Link 数据在 SRAM 中的起始**行号** (0~15)。
+  - `Sphere_Count` (6 bits): 该 Link 包含的球体总数。
 
 3.2 Runtime Address Calculation (运行时地址计算)
 
@@ -486,16 +487,20 @@ Code snippet
 ```
 // 伪代码描述 Valid Mask 生成逻辑
 always_comb begin
-    // 默认全开
-    lane_mask = 4'b1111;
-    
-    // 检查剩余球体数 (sphere_count_reg 是当前 Link 剩余未处理的球数)
-    if (sphere_count_reg < 4) begin
-        case (sphere_count_reg[1:0])
+    // 计算当前 Burst 理论上包含的剩余球体数
+    logic [signed_width:0] rem_spheres;
+    rem_spheres = Current_Link_Total_Count - (burst_cnt * 4);
+
+    if (rem_spheres >= 4) begin
+        lane_mask = 4'b1111;
+    end else if (rem_spheres <= 0) begin
+        lane_mask = 4'b0000;
+    end else begin
+        case (rem_spheres[1:0])
             2'd1: lane_mask = 4'b0001;
             2'd2: lane_mask = 4'b0011;
             2'd3: lane_mask = 4'b0111;
-            default: lane_mask = 4'b1111; // Should not happen if count > 0
+            default: lane_mask = 4'b0000;
         endcase
     end
 end
@@ -1264,12 +1269,12 @@ Architect's Note:
 | `[15:0]`  | **`cx`**        | Q6.10    | 球心 X                                           |
 | `[31:16]` | **`cy`**        | Q6.10    | 球心 Y                                           |
 | `[47:32]` | **`cz`**        | Q6.10    | 球心 Z                                           |
-| `[63:48]` | **`radius`**    | Q6.10    | 半径                                             |
-| `[73:64]` | **`sphere_id`** | Uint10   | 全局球体 ID                                      |
-| `[78:74]` | **`padding`**   | -        | *Reserved (5 bits)*                              |
+| `[63:48]` | **`radius_sq`** | Q6.10    | 半径的平方                                       |
+| `[69:64]` | **`sphere_id`** | Uint6    | 全局球体 ID                                      |
+| `[78:70]` | **`padding`**   | -        | *Reserved (9 bits)*                              |
 | `[79]`    | **`valid`**     | **Bit**  | **有效标志位 (New)**。 1=有效任务; 0=气泡/无效。 |
 
-**Total Width**: **74 bits** (有效位)。
+**Total Width**: **71 bits** (有效位)。
 
 - **Physical Alignment**: 建议对齐到 **80 bits** (10 Bytes)。
 
@@ -1286,8 +1291,8 @@ Architect's Note:
   - 与 CP 的 **Collision Serializer** 接口匹配。
 - **Output Bandwidth**: **Single Task** ($1 \times 80$ bits).
   - 后端仲裁器 (Distributor) 每次取出一个任务分配给空闲的 CDU Core。
-- **Depth**: **64 Entries**.
-  - *Rationale*: 碰撞通常是稀疏事件。64 深度足以应对局部热点（如机械臂靠近障碍物时的连续报警），同时保持较低的硬件面积。
+- **Depth**: **8 Entries**.
+  - *Rationale*: 碰撞是极稀疏事件，且 Fail-Fast 机制会立即触发中断或停止后续任务，因此极小深度的队列足以应对，同时显著节省面积。
 
 #### 2. Interface Definition (接口定义)
 
@@ -1330,8 +1335,9 @@ Architect's Note:
   - **Rate**: 1 Read / Cycle.
   - **Function**: 向 Dispatcher 提供标准的标量数据流。FIFO 内部控制器自动处理“写 1 行 = 4 个条目”的地址映射，使得后端看来这就是一个深度更深的普通 FIFO。
 - **Capacity**:
-  - **Write Depth**: **256 Lines**.
-  - **Read Depth**: **1024 Entries** (Equivalent).
+  - **Write Depth**: **16 Lines**.
+  - **Read Depth**: **64 Entries** (Equivalent).
+  - *Rationale*: 由于 `MAX_SPHERES` 为 64，此深度足以缓存整个批次的所有任务，实现前端与后端的完全解耦。
 
 #### 2. Validity Handling (有效性处理)
 
@@ -1391,7 +1397,7 @@ Architect's Note:
 | --------------------------- | --------- | ------------- | ------------------------------------------------------------ |
 | **`full_coll_o`**           | 1         | Output        | **Q_COLL 满标志位**。 当队列剩余空间为 0 时置高。 CP 检测到此信号为高且有待写入的碰撞球体时，必须冻结 Serializer FSM 并断言 `stall_upstream`。 |
 | **`full_noncoll_o`**        | 1         | Output        | **Q_NONCOLL 满标志位**。 当队列无法再容纳**1 个完整宽字行 (Line)** 时置高。 CP 检测到此信号为高且有待写入的安全球体时，必须暂停 Parallel Packer。 |
-| **`almost_full_noncoll_o`** | 1         | Output        | **(Optional) 预警信号**。 当 Q_NONCOLL 剩余空间小于 $N$ (e.g., 4 lines) 时置高。 用于通知 SGU 提前减速，防止长流水线中的在途数据 (In-flight Data) 造成溢出。 |
+| **`almost_full_noncoll_o`** | 1         | Output        | **(Optional) 预警信号**。 当 Q_NONCOLL 剩余空间小于 $N$ (e.g., 1 line) 时置高。 用于通知 SGU 提前减速，防止长流水线中的在途数据 (In-flight Data) 造成溢出。 |
 
 - **Design Note (Latency)**: 为了支持 800MHz 时序，`full` 信号通常由队列内部计数器的比较逻辑生成，并建议在输出前打一拍 (Registered Output)，这意味着 CP 看到的满信号可能有一周期的延迟（Skid Buffer 可能需要被考虑，但在 256 深度的队列中，通常预留 1-2 个余量槽位即可解决）。
 
@@ -1651,7 +1657,7 @@ CDU 子系统由 **4 个同构的计算核心 (CDU Cores)** 组成。
 
 为了彻底消除多核并行时的访存竞争 (Memory Contention)，S-COPU 采用了 **“数据本地化” (Data Localization)** 策略，而非共享内存架构。
 
-- **Dedicated SRAM**: 每个 CDU Core 绑定一个专属的 **Single-Port SRAM** (e.g., 64KB per Core)。
+- **Dedicated SRAM**: 每个 CDU Core 绑定一个专属的 **Single-Port SRAM** (256 * 24 bit per Core)。
 - **Content Replication**: 静态环境地图（Linear Octree 数据）被完整地复制到这 4 个 SRAM Bank 中。
 - **Architectural Benefits**:
   - **4x Bandwidth**: 总内存带宽随核心数线性扩展。4 个核心可以同时在任意地址读取数据，互不干扰。
@@ -1705,11 +1711,11 @@ module cdu_core_unit import scopu_pkg::*; (
     // ---------------------------------------------------------
     // 4. DEM Interface (SRAM Master Port)
     // ---------------------------------------------------------
-    // Function: Read-Only access to private Environment Memory
+    // Function: Read-Only access to private Distributed Environment Memory
     // Note: Write port is controlled by System Controller during config
-    output logic [9:0]     dem_addr_o,     // Index (0~1023)
+    output logic [7:0]      dem_addr_o,     // Index (0~255)
     output logic           dem_re_o,       // Read Enable
-    input  dem_node_t      dem_rdata_i     // 32-bit Node Data (2 cycle latency)
+    input  dem_node_t      dem_rdata_i     // 24-bit Node Data (1 cycle latency)
 );
 ```
 
@@ -1736,17 +1742,19 @@ CDU Core 的生命周期由握手信号严格控制：
 
 **Input Task Payload (`cdu_task_t`)**:
 
-- `[9:0]   sphere_id`: 任务追踪 ID。
-- `[25:10] r_sq`: 半径平方 ($R^2$, Q6.10)。
-- `[73:26] center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10)。
-- `[78:74] padding`: 预留位。
+- `[15:0]  cx`: 球心 X (Q6.10)。
+- `[31:16] cy`: 球心 Y (Q6.10)。
+- `[47:32] cz`: 球心 Z (Q6.10)。
+- `[63:48] r_sq`: 半径平方 ($R^2$, Q6.10)。
+- `[69:64] sphere_id`: 任务追踪 ID。
+- `[78:70] padding`: 预留位。
 - `[79]    valid`: 有效位。
 
 **Output Result Payload (`cdu_result_t`)**:
 
-- `[9:0]   sphere_id`: 回传 ID (Copy from Input)。
-- `[10:10] is_coll`: 碰撞标志 (1=Collision, 0=Safe)。
-- `[58:11] center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10, Copy from Input, for QUU hashing)。
+- `[5:0]   sphere_id`: 回传 ID (Copy from Input)。
+- `[6:6]   is_coll`: 碰撞标志 (1=Collision, 0=Safe)。
+- `[54:7]  center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10, Copy from Input, for QUU hashing)。
 
 
 
@@ -1770,11 +1778,11 @@ CDU Core 被设计为一个由 FSM 驱动的 **DFS (深度优先搜索) 遍历�
 为了支持 DFS 回溯算法，CDU Core 内部集成了一个专用的 **LIFO (后进先出) 寄存器堆栈**。鉴于八叉树最大深度被限制为 6 层，栈的深度极浅，这使得我们可以直接使用寄存器而非 SRAM 实现，支持单周期 Push/Pop 操作。
 
 - **Depth**: **8 Entries** (Level 0 ~ 6，预留溢出保护)。
-- **Entry Width**: **58 bits** (Packed)。
-  - `[9:0] node_addr` (10-bit): 当前节点在 DEM 中的索引。
-  - `[25:10] center_x` (16-bit): 当前节点的几何中心 X。
-  - `[41:26] center_y` (16-bit): 当前节点的几何中心 Y。
-  - `[57:42] center_z` (16-bit): 当前节点的几何中心 Z。
+- **Entry Width**: **56 bits** (Packed)。
+  - `[7:0] node_addr` (8-bit): 当前节点在 DEM 中的索引。
+  - `[23:8] center_x` (16-bit): 当前节点的几何中心 X。
+  - `[39:24] center_y` (16-bit): 当前节点的几何中心 Y。
+  - `[55:40] center_z` (16-bit): 当前节点的几何中心 Z。
   - *Note*: 当前层级 `current_level` 由 FSM 外部计数器维护。
 
 #### 3. Implicit Geometric Generator (隐式几何生成器)
@@ -1872,22 +1880,21 @@ ALU 负责执行具体的几何测试。为了提高效率，S-COPU 采用 **两
 #### 1. Physical Specifications (物理规格)
 
 - **Memory Type**: Single-Port Synchronous SRAM (单端口同步 SRAM)。
-- **Capacity**: **4 KB** per Core。
-  - **Entries**: **1024 Nodes**。
-  - *Rationale*: 依据 MPAccel 论文中的基准，简单的稀疏环境仅需约 50-100 个节点。配置 1024 个节点提供了 **10x** 的安全裕度，允许 S-COPU 应对中等复杂度的非结构化环境。
-- **Word Width**: **32 bits**。
+- **Capacity**: **768 Bytes** per Core。
+  - **Entries**: **256 Nodes**。
+  - *Rationale*: 依据 MPAccel 论文中的基准，简单的稀疏环境仅需约 50-100 个节点。配置 256 个节点提供了充足的余量，允许 S-COPU 应对中等复杂度的非结构化环境。
+- **Word Width**: **24 bits**。
   - 一次读取即可获取当前节点的完整拓扑描述（指针 + 掩码）。
-- **Addressing**: **10-bit Node Index** (0 ~ 1023)。
+- **Addressing**: **8-bit Node Index** (0 ~ 255)。
 
-#### 2. Compact Node Format (32-bit 紧凑节点格式)
+#### 2. Compact Node Format (24-bit 紧凑节点格式)
 
-每个 32-bit 字描述八叉树中的一个 **父节点**。该格式采用了 **“Dadu-P 状态位” (Status-Bits)** 设计，以支持零延迟的叶节点检测和极致的存储压缩。
+每个 24-bit 字描述八叉树中的一个 **父节点**。该格式采用了 **“Dadu-P 状态位” (Status-Bits)** 设计，以支持零延迟的叶节点检测和极致的存储压缩。
 
 | **Bits**  | **Field Name**       | **Width** | **Description**                                              |
 | --------- | -------------------- | --------- | ------------------------------------------------------------ |
-| `[9:0]`   | **`child_base_idx`** | 10        | **子节点基址 (Child Base Index)**。 指向 SRAM 中子节点数组的起始行号 (0~1023)。 *注意：仅当该节点包含非叶子子节点时有效。* |
-| `[25:10]` | **`child_status`**   | 16        | **子节点状态域 (Child Status)**。 包含 8 个 2-bit 的状态码，对应 8 个象限。<br>`00`: Empty (空气)<br>`01`: Inner Node (内部节点)<br>`10`: Occupied (障碍物叶节点)<br>`11`: Reserved |
-| `[31:26]` | **`reserved`**       | 6         | **保留位 (Padding)**。 预留用于未来扩展。                    |
+| `[7:0]`   | **`child_base_idx`** | 8         | **子节点基址 (Child Base Index)**。 指向 SRAM 中子节点数组的起始行号 (0~255)。 *注意：仅当该节点包含非叶子子节点时有效。* |
+| `[23:8]`  | **`child_status`**   | 16        | **子节点状态域 (Child Status)**。 包含 8 个 2-bit 的状态码，对应 8 个象限。<br>`00`: Empty (空气)<br>`01`: Inner Node (内部节点)<br>`10`: Occupied (障碍物叶节点)<br>`11`: Reserved |
 
 #### 3. Decoding & Interaction Logic (解码与交互逻辑)
 
@@ -2036,9 +2043,10 @@ CDU 的核心计算任务是执行 **Sphere-AABB (Axis-Aligned Bounding Box)** �
 为了确保在 **800 MHz** (1.25 ns Period) 下的时序收敛，上述逻辑被严格切分为两个周期。
 
 - **Latency**: **2 Cycles** (从数据到达 CDU 到结果可用)。
-- **Throughput**: **1 Operation / Cycle** (流水线填满时)。
+- **Throughput (Peak)**: **1 Operation / Cycle**。仅代表算术单元的流水线填满时的峰值算力。
+- **Effective Throughput**: 实际八叉树遍历吞吐量受限于 FSM 控制逻辑。由于需要等待判决结果以决定搜索方向，单核的有效吞吐约为 **1/3 Operation / Cycle**。 
 
-
+---
 
 ### 5.5.6 Control State Machine (控制状态机)
 
@@ -2194,7 +2202,7 @@ Result Collector 主要包含三个寄存器逻辑块：
 
 - **Update**: 每个时钟周期，检查所有 CDU 的反馈。
 
-  $$Global\_Coll\_Reg \Leftarrow Global\_Coll\_Reg \ | \ (cdu\_valid[0] \& cdu\_is\_coll[0]) \ | \ ... \ | \ (cdu\_valid[3] \& cdu\_is\_coll[3])$$
+  $$Global\_Coll\_Reg \Leftarrow Global\_Coll\_Reg \ | \ (cdu\_valid[0] \& cdu\_result[0].is\_coll) \ | \ ... \ | \ (cdu\_valid[3] \& cdu\_result[3].is\_coll)$$
 
 - **Effect**: 只要任何一个球体报告了碰撞，该位就变为 `1` 并保持，直到批次结束。
 
@@ -2230,8 +2238,8 @@ module result_collector import scopu_pkg::*; (
     // ---------------------------------------------------------
     // 2. Upstream: From 4 CDU Cores
     // ---------------------------------------------------------
-    input  logic [3:0]     cdu_valid_i,      // Decrement Counter (bit-wise sum)
-    input  logic [3:0]     cdu_is_coll_i,    // Aggregate to Sticky Bit
+    input  logic [3:0]     cdu_valid_i,      // Handshake Request
+    input  cdu_result_t    cdu_result_i [3:0], // Result Payload {is_coll, center...}
     // Note: No 'ready' output needed. Collector allows simple fire-and-forget.
 
     // ---------------------------------------------------------
@@ -2312,6 +2320,8 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 
 ### 5.7.5 Module Interface (接口定义)
 
+QUU 直接监听所有 CDU Cores 的输出总线。为了处理可能的并发更新，内部包含多路仲裁逻辑或顺序处理逻辑。
+
 Code snippet
 
 ```
@@ -2328,14 +2338,11 @@ module query_update_unit import scopu_pkg::*; (
     input  logic [7:0]     update_prob_threshold_i, 
 
     // ---------------------------------------------------------
-    // 2. Input: From Result Collector / CDU
+    // 2. Sniffing Interface: From 4 CDU Cores
     // ---------------------------------------------------------
-    input  logic           res_valid_i,
-    input  logic           res_is_coll_i,
-    // Note: Needs coordinates to hash. Ideally passed along with result.
-    input  logic [15:0]    res_center_x_i, 
-    input  logic [15:0]    res_center_y_i,
-    input  logic [15:0]    res_center_z_i,
+    // 直接监测 4 个核心的返回结果
+    input  logic [3:0]     cdu_valid_i,
+    input  cdu_result_t    cdu_result_i [3:0],
 
     // ---------------------------------------------------------
     // 3. Output: CHT Update Interface (Read-Modify-Write)
@@ -2364,7 +2371,7 @@ Code snippet
     // 2. Decision Logic
     logic do_update;
     always_comb begin
-        if (res_is_coll_i) begin
+        if (selected_result.is_coll) begin
             do_update = 1'b1; // Always update on collision
         end else begin
             do_update = (lfsr_val < update_prob_threshold_i); // Probabilistic
@@ -2379,7 +2386,7 @@ Code snippet
         logic [3:0] cur_noncoll = cht_rdata_i[3:0];
 
         // Saturating Add
-        if (res_is_coll_i) begin
+        if (selected_result.is_coll) begin
             next_coll    = (cur_coll == 4'd15) ? 4'd15 : cur_coll + 1;
             next_noncoll = cur_noncoll;
         end else begin
@@ -2411,7 +2418,7 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 
 1. **Front-End (前端控制)**: 包含 Register File (CSR), Predictor, CHT 和 Dispatcher。负责与主机交互及任务分发。
 2. **Execution Cluster (执行集群)**: 包含 4 个并行的 CDU Cores 及其专属的 DEM (SRAM)。这是算力与功耗的核心区域。
-3. **Back-End (后端反馈)**: 包含 Result Collector 和 Query Update Unit (QUU)。负责状态聚合与闭环学习。
+3. **Back-End (后端反馈)**: 包含 Result Collector 和 Query Update Unit (QUU)。Collector 负责结果聚合与中断生成；QUU 则通过**直接监听 (Sniffing)** 执行集群的总线，获取计算结果与空间坐标以实现 CHT 的闭环更新。
 
 ### 6.1.2 Interconnect Strategy (互连策略)
 
@@ -2445,14 +2452,14 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 
 | **Memory Block**  | **Configuration** | **Size (KB)** | **Quantity** | **Total Size (KB)** | **Notes**             |
 | ----------------- | ----------------- | ------------- | ------------ | ------------------- | --------------------- |
-| **DEM (Map)**     | 1024 x 32-bit     | 4 KB          | 4            | **16 KB**           | 分布式环境存储        |
+| **DEM (Map)**     | 256 x 24-bit      | 0.75 KB       | 4            | **3 KB**            | 分布式环境存储        |
 | **CHT (History)** | 4096 x 8-bit      | 4 KB          | 1            | **4 KB**            | 碰撞历史表 (Hash Map) |
-| **SGU SRAM**      | 256 x 256-bit     | 8 KB          | 1            | **8 KB**            | 局部几何参数存储      |
-| **Q_COLL**        | 64 x 80-bit       | ~0.6 KB       | 1            | **0.6 KB**          | 高优先级任务队列      |
-| **Q_NONCOLL**     | 256 x 320-bit     | ~10.4 KB      | 1            | **10.4 KB**         | 高吞吐安全队列        |
-| **Total**         |                   |               |              | **~ 39 KB**         | **极低 (Very Low)**   |
+| **SGU SRAM**      | 16 x 256-bit      | 0.5 KB        | 1            | **0.5 KB**          | 局部几何参数存储      |
+| **Q_COLL**        | 8 x 80-bit        | ~0.1 KB       | 1            | **0.1 KB**          | 高优先级任务队列      |
+| **Q_NONCOLL**     | 16 x 320-bit      | ~0.6 KB       | 1            | **0.6 KB**          | 高吞吐安全队列        |
+| **Total**         |                   |               |              | **~ 8.2 KB**        | **极低 (Very Low)**   |
 
-*分析*: 整个加速器的 SRAM 用量甚至小于典型 CPU 的 L1 Cache (32KB)，这意味着成本极低。
+*分析*: 整个加速器的 SRAM 用量极小，甚至远小于典型 CPU 的 L1 Cache (32KB)，这意味着成本极低。
 
 ### 6.3.2 Logic & DSP Utilization (逻辑与算术单元)
 
@@ -2462,7 +2469,7 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 | -------------------- | ------------------------------------ | ---------------------------- | ----------------- |
 | **CDU Core (x1)**    | ~8k Gates                            | 3                            | $Mult(16b) + Add$ |
 | **CDU Cluster (x4)** | ~32k Gates                           | 12                           | -                 |
-| **Predictor & Hash** | ~5k Gates                            | 0                            | XOR Hashing       |
+| **Predictor & Hash** | ~5k Gates                            | 0                            | Wiring / Shifters |
 | **Dispatcher**       | ~2k Gates                            | 0                            | Control Logic     |
 | **Collector & QUU**  | ~3k Gates                            | 0                            | Adders/Mux        |
 | **Total System**     | **~ 50k Gates**                      | **12 DSPs**                  |                   |
