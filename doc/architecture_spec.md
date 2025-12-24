@@ -166,7 +166,7 @@ Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU
 - **Format**: **Q6.10** (Signed 2's Complement).
 - **Structure**:
   - **Bit [15]**: Sign bit (符号位).
-  - **Bits**: Integer part (整数部分, Range $\pm 31$).
+  - **Bits [14:10]**: Integer part (整数部分, Range $\pm 31$).
   - **Bits [9:0]**: Fractional part (小数部分, Precision $1/1024 \approx 0.976 \times 10^{-3}$).
 - **Physical Meaning**:
   - Distance/Position: **Meter (m)**. (Range: $\pm 32m$, Precision: $\approx 1mm$).
@@ -411,7 +411,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 当 Sphere_Count 不是 4 的倍数时，最后一次 Burst 读取会包含无效数据。SGU 控制器根据剩余未处理球体数量动态生成 valid_mask。
 
-- *Example*: 若 Link A 剩余 3 个球体，则 `valid_o = 4'b0111` (Lane 3 无效)。
+- *Example*: 若 Link A 剩余 3 个球体，则 Lane Mask 逻辑将驱动输出数组中对应的有效位：`sphere_o[0..2].valid = 1`，`sphere_o[3].valid = 0`。
 
 #### 4. Configuration Interface (配置写入接口)
 
@@ -897,9 +897,8 @@ module collision_predictor_top import scopu_pkg::*; (
     input  logic           q_coll_full_i,  // Back-pressure Source 1
 
     // Path B: To Q_NONCOLL (Low Priority, Parallel/Wide)
-    // 必须支持一次写入 4 个任务 (Wide Bus)
+    // 必须支持一次写入 4 个任务 (Wide Bus, Valid bits embedded)
     output cdu_task_t [3:0] q_noncoll_wdata_o, 
-    output logic [3:0]      q_noncoll_mask_o, // Byte/Lane enable
     output logic            q_noncoll_we_o,   // Global Write Enable
     input  logic            q_noncoll_full_i, // Back-pressure Source 2
 );
@@ -1101,9 +1100,9 @@ module collision_predictor_top import scopu_pkg::*; (
       // 仅当 Lane 有效且预测安全时置位
       assign safe_mask[i] = input_valid[i] && !is_potential_coll[i];
   
-      // 数据直接映射到宽总线
+      // 数据直接映射到宽总线 (Valid bit embedded in .valid field)
       assign q_noncoll_wdata_o[i] = construct_task(lane_data[i]);
-      assign q_noncoll_mask_o[i]  = safe_mask[i];
+      assign q_noncoll_wdata_o[i].valid = safe_mask[i]; 
   end
   ```
 
@@ -1745,8 +1744,9 @@ CDU Core 的生命周期由握手信号严格控制：
 
 **Output Result Payload (`cdu_result_t`)**:
 
-- `[9:0]  sphere_id`: 回传 ID (Copy from Input)。
-- `[0:0]  is_coll`: 碰撞标志 (1=Collision, 0=Safe)。
+- `[9:0]   sphere_id`: 回传 ID (Copy from Input)。
+- `[10:10] is_coll`: 碰撞标志 (1=Collision, 0=Safe)。
+- `[58:11] center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10, Copy from Input, for QUU hashing)。
 
 
 
@@ -2274,6 +2274,8 @@ CHT 的每个条目不再存储具体的节点地址，而是存储两个 **饱�
 
 QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑。
 
+> **Consistency Note**: QUU 执行的读-改-写 (RMW) 操作可能跨越多个周期。系统**允许**在此期间发生读后写 (Read-After-Write) 数据陈旧。即：当 QUU 正在更新地址 A 的计数器时，Predictor 可能读取到更新前的旧值。这种非强一致性模型对于统计预测的准确率影响可忽略。
+
 #### 1. Case A: Collision Detected (发现碰撞)
 
 - **Strategy**: **Always Update (始终更新)**。
@@ -2447,7 +2449,7 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 | **CHT (History)** | 4096 x 8-bit      | 4 KB          | 1            | **4 KB**            | 碰撞历史表 (Hash Map) |
 | **SGU SRAM**      | 256 x 256-bit     | 8 KB          | 1            | **8 KB**            | 局部几何参数存储      |
 | **Q_COLL**        | 64 x 80-bit       | ~0.6 KB       | 1            | **0.6 KB**          | 高优先级任务队列      |
-| **Q_NONCOLL**     | 256 x 324-bit     | ~10.4 KB      | 1            | **10.4 KB**         | 高吞吐安全队列        |
+| **Q_NONCOLL**     | 256 x 320-bit     | ~10.4 KB      | 1            | **10.4 KB**         | 高吞吐安全队列        |
 | **Total**         |                   |               |              | **~ 39 KB**         | **极低 (Very Low)**   |
 
 *分析*: 整个加速器的 SRAM 用量甚至小于典型 CPU 的 L1 Cache (32KB)，这意味着成本极低。
