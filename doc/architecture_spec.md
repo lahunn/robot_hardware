@@ -140,10 +140,25 @@ Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU
 
 | Logical Function | Implementation | Description |
 | --- | --- | --- |
-| **Map Loading** | via `s_axi_wdata` | 环境地图数据通过 AXI 写操作载入。通常定义特定的地址段（如 `0x2000 - 0x2BFF`）用于映射 3KB 的 DEM 空间。 |
+| **Map Loading** | via `s_axi_wdata` | 环境地图数据通过 AXI 写操作载入。映射到顶层地址空间的 DEM 段（绝对地址见 3.6 节）。 |
 | **Broadcasting** | Internal Logic | 写入的数据会被内部控制器同时分发到 4 个 Core 的 DEM 副本中，确保环境视图一致。 |
 
 *(注：原 `env_mem_*` 物理接口已被移除，以匹配 DEM 的分布式内部架构。)*
+
+## 3.6 System Address Map (系统地址映射)
+
+S-COPU 作为 AXI4-Lite Slave 占用系统总线上的 64KB 地址空间 (16-bit Address Width)。为了避免配置冲突，内部子模块被映射到互不重叠的地址段。
+
+| **Address Range (Hex)** | **Region Name** | **Description** |
+| :--- | :--- | :--- |
+| `0x0000 - 0x0FFF` | **Global CSR** | 全局控制与状态寄存器 (Control, Status, IRQ, Performance Counters)。 |
+| `0x1000 - 0x1FFF` | **SGU Configuration** | 机器人模型配置区域。<br> - `0x1000 - 0x107F`: Sphere Geometry SRAM (Offset 0x000)<br> - `0x1100 - ...`: DH Parameters (Offset 0x100) |
+| `0x2000 - 0x2FFF` | **DEM Area** | 分布式环境存储器 (Distributed Environment Memory) 映射区。<br> - 支持最大 4KB 的 Octree 数据加载。 |
+| `0x3000 - 0xFFFF` | *Reserved* | 保留区域。 |
+
+> **Design Note**: 
+> 1. 上表中的地址为相对于 S-COPU 基地址 (Base Address) 的偏移。
+> 2. SGU 模块接收的 `cfg_addr_i` 为去除基地址 `0x1000` 后的 **Local Offset**。
 
 ---
 
@@ -235,7 +250,8 @@ typedef struct packed {
     // Translation Vector (3x1)
     logic [15:0] tx, ty, tz;
     // Meta Info
-    logic [7:0]  link_id;
+    logic [3:0]  padding;
+    logic [3:0]  link_id;
 } pose_t;
 // Total Width: 12 * 16 + 8 = 200 bits
 ```
@@ -349,7 +365,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
     // 1. Configuration Interface (SRAM/Register Write Access)
     input  logic           cfg_we_i,      
-    input  logic [11:0]    cfg_addr_i,    // 0x000-0x07F: Sphere SRAM (16x256b), 0x100+: DH Params
+    input  logic [11:0]    cfg_addr_i,    // Local Offset (Base 0x1000 removed). 0x000: Sphere SRAM, 0x100: DH Params
     input  logic [63:0]    cfg_data_i,    
 
     // 2. Joint Input Interface (From Top rx_data)
@@ -453,7 +469,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 #### 2. Hardware Structure (硬件结构)
 
-每个计算通道包含 3 级流水线，配合全局广播的位姿影子寄存器。
+每个计算通道包含 2 级流水线，配合全局广播的位姿影子寄存器。
 
 - **Global Components (Shared by all lanes)**:
   - **Active Pose Register**: 存储当前正在处理的 Link 的变换矩阵。
@@ -462,14 +478,11 @@ module sphere_gen_unit import scopu_pkg::*; (
   - **Pose Buffer**: 预取下一个 Link 的位姿，掩盖 Pose 切换带来的延迟。
 - **Per-Lane Micro-architecture (Lane 0 ~ 3)**:
   - **Input**: `loc_x`, `loc_y`, `loc_z` (来自 SRAM), 以及全局广播的 `curr_R`, `curr_t`。
-  - **Stage 1: Parallel Multiplication**:
-    - 执行 9 次乘法: $P_{i} = coord \times r_{ij}$。
-    - *Format*: Q2.14 $\times$ Q2.14 $\to$ Q4.28。
-  - **Stage 2: Summation**:
-    - 累加旋转分量: $rot\_val = \sum P$。
-  - **Stage 3: Translation & Rounding**:
-    - 加平移: $res = rot\_val + (t \ll 14)$。
-    - 截断输出: Shift right 14 bits $\to$ Q2.14。
+  - **Stage 1: Rotation (Multiplication & Summation)**:
+    - 执行 9 次乘法并累加: $rot\_val = \sum (coord \times r_{ij})$。
+    - *Format*: Q2.14 $\times$ Q2.14 $\to$ Q4.28 $\to$ Q2.14。
+  - **Stage 2: Translation & Rounding**:
+    - 加平移并截断输出: $res = rot\_val + t$。
   - **Data Gating**: 如果 `valid_mask[lane]` 为 0，该 Lane 的流水线寄存器时钟被门控 (Clock Gated) 以节省动态功耗，输出强制为 0。
 
 #### 3. Execution Flow Example (执行流示例)
@@ -521,7 +534,7 @@ always_comb begin
 end
 ```
 
-- **Lane Mask** 信号会伴随数据流经 3 级流水线，最终驱动 `sphere_geo_t.valid` 输出。
+- **Lane Mask** 信号会伴随数据流经 2 级流水线，最终驱动 `sphere_geo_t.valid` 输出。
 - **Predictor** 和 **Dispatcher** 会根据这个 valid 信号，忽略无效的 Bubble 数据，不进行哈希计算和任务分发。
 
 #### 5. DSP Resource Analysis (资源分析)
@@ -739,11 +752,10 @@ SGU 控制器是一个集中式的有限状态机 (FSM)，负责管理配置与�
 
 - **Trigger**: FSM 状态 `STREAM_RUN`。
 - **Throughput**: 4 Spheres / Cycle。
-- **Latency**: 3 Cycles。
+- **Latency**: 2 Cycles。
 - **Operation (Per Lane)**:
-  - **Stage 1 (EX1): Rotation**: $\mathbf{P} = \mathbf{R}_{curr} \cdot \mathbf{c}_{loc}$ (9x Multipliers).
-  - **Stage 2 (EX2): Translation**: $\mathbf{c}_{world} = \mathbf{P} + \mathbf{t}_{curr}$ (Adders).
-  - **Stage 3 (WB): Assembly**: ID Tagging & Packing.
+  - **Stage 1 (EX1): Rotation**: $\mathbf{P} = \mathbf{R}_{curr} \cdot \mathbf{c}_{loc}$ (Multiplication & Summation).
+  - **Stage 2 (EX2): Translation & Assembly**: $\mathbf{c}_{world} = \mathbf{P} + \mathbf{t}_{curr}$ (Addition & Packing).
 
 ##### 3.3 Integrated Timing Diagram (综合时序图)
 
@@ -1268,7 +1280,7 @@ Architect's Note:
 | `[78:70]` | **`padding`**   | -        | *Reserved (9 bits)*                              |
 | `[79]`    | **`valid`**     | **Bit**  | **有效标志位 (New)**。 1=有效任务; 0=气泡/无效。 |
 
-**Total Width**: **71 bits** (有效位)。
+**Total Width**: **80 bits** (包含 71-bit 有效位与 9-bit Padding)。
 
 - **Physical Alignment**: 建议对齐到 **80 bits** (10 Bytes)。
 
@@ -1795,7 +1807,7 @@ CDU Core 被设计为一个由 FSM 驱动的 **DFS (深度优先搜索) 遍历�
 
      $$Step = \text{World\_Size} \gg (\text{current\_level} + 2)$$
 
-     (例如: Level 0 时，步长为 $180/4 = 45$)
+     (例如: Level 0 时，步长为 $1.8/4 = 0.45$)
 
   2. Center Update:
 
@@ -1851,13 +1863,16 @@ ALU 负责执行具体的几何测试。为了提高效率，S-COPU 采用 **两
 
 #### 5. Address Calculation Logic (地址计算逻辑)
 
-用于计算下一个子节点在 SRAM 中的物理地址。
+用于计算下一个子节点在 SRAM 中的物理地址。为了匹配 5.5.4 节定义的压缩格式，偏移量计算仅统计 Inner Nodes (01)。
 
 - **Logic**:
+  对于要访问的子节点索引 $k$：
 
-  $$\text{Offset} = \text{PopCount}(\text{valid\_mask} \ \& \ ((1 \ll k) - 1))$$
+  $$\text{Offset} = \text{Count\_Inner\_Nodes}(\text{child\_status} \ \& \ \text{mask\_lower\_than\_k})$$
 
   $$\text{Next\_Addr} = \text{child\_base\_idx} + \text{Offset}$$
+
+  *(注: `Count_Inner_Nodes` 仅统计状态为 `01` 的 2-bit 字段数量)*
 
 - **Timing**: 单周期完成，直接驱动 DEM 地址总线。
 
@@ -1940,7 +1955,7 @@ CDU 的核心计算任务是执行 **Sphere-AABB (Axis-Aligned Bounding Box)** �
 -- **Coordinate Format (坐标格式)**: 采用 **16-bit Q2.14** 定点数格式。
 
   - **Range**: $[0, 1.8]$ m (覆盖 1.8m 工作空间)。
-  - **Precision**: $\epsilon \approx 0.976\ \text{mm}$ ($1/1024\ m$).
+  - **Precision**: $\epsilon \approx 0.061\ \text{mm}$ ($1/16384\ m$).
 
 - **World Parameters (世界参数)**:
 
@@ -2305,8 +2320,12 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 
 ### 5.7.4 Internal Architecture (内部架构)
 
-为了支持上述逻辑，QUU 内部包含哈希单元、随机数生成器和运算逻辑。
+为了支持上述逻辑并解决“嗅探”接口无反压的问题，QUU 内部集成了一个缓冲队列：
 
+- **Update Buffer (FIFO)**: 
+  - **Depth**: 16 Entries.
+  - **Function**: 专门缓存待处理的 **碰撞 (Collision)** 事件。
+  - **Rationale**: 虽然平均更新率较低，但系统可能出现瞬时的“碰撞爆发” (Burst)。FIFO 确保在高负载下核心的 RMW 操作不会导致关键的碰撞记录丢失。*注：安全 (Non-Collision) 事件由于可丢弃，不进入 FIFO，遇到 Busy 直接抛弃。*
 - **Coordinate Hasher**: 输入球心坐标 $(x, y, z)$，输出 CHT 索引地址。
   - $Addr = \text{Hash}(Cx, Cy, Cz) \ \% \ \text{TableSize}$
 - **PRNG (Pseudo-Random Number Generator)**: 一个简单的 LFSR (线性反馈移位寄存器)，用于生成随机数参与概率判决。
@@ -2340,10 +2359,9 @@ module query_update_unit import scopu_pkg::*; (
 
     // ---------------------------------------------------------
     // 3. Output: CHT Update Interface (Read-Modify-Write)
-    // ---------------------------------------------------------
     // CHT usually requires a read port and a write port
     output logic           cht_re_o,       // Read Request
-    output logic [9:0]     cht_addr_o,     // Hash Address
+    output logic [11:0]    cht_addr_o,     // Hash Address
     input  logic [7:0]     cht_rdata_i,    // {COLL[3:0], NONCOLL[3:0]}
     
     output logic           cht_we_o,       // Write Enable
@@ -2461,12 +2479,13 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 
 | **Module**           | **Logic Elements (Est. Gate Count)** | **DSP Slices (Multipliers)** | **Critical Path** |
 | -------------------- | ------------------------------------ | ---------------------------- | ----------------- |
+| **SGU (Geometry)**   | ~10k Gates                           | 36                           | Matrix Mul        |
 | **CDU Core (x1)**    | ~8k Gates                            | 3                            | $Mult(16b) + Add$ |
 | **CDU Cluster (x4)** | ~32k Gates                           | 12                           | -                 |
 | **Predictor & Hash** | ~5k Gates                            | 0                            | Wiring / Shifters |
 | **Dispatcher**       | ~2k Gates                            | 0                            | Control Logic     |
 | **Collector & QUU**  | ~3k Gates                            | 0                            | Adders/Mux        |
-| **Total System**     | **~ 50k Gates**                      | **12 DSPs**                  |                   |
+| **Total System**     | **~ 60k Gates**                      | **48 DSPs**                  |                   |
 
 *分析*: 50k 门级规模在现代 SoC (通常数千万门) 中几乎可以忽略不计。仅需 12 个 DSP 乘法器，即便是低端 FPGA (如 Spartan 系列) 也能轻松容纳。
 
@@ -2584,7 +2603,7 @@ CDU 是验证工作的重中之重，占据了 60% 的验证工作量。
 
 - **Arithmetic Precision (算术精度)**:
   - 验证 **Q2.14 定点数** 在加减乘运算中的截断与溢出行为。
-  - 重点测试 `Stage 2` 中的平方求和逻辑，确保在输入接近 $255.99$ 或 $0$ 时不会产生错误的进位。
+  - 重点测试 `Stage 2` 中的平方求和逻辑，确保在输入接近 $1.99$ 或 $0$ 时不会产生错误的进位。
 - **Traversal Logic (遍历逻辑)**:
   - 通过构造特定的八叉树（如“单链”树、“满二叉”树），验证 FSM 在 `Push`（压栈）和 `Pop`（弹栈）时的指针管理。
   - **Assertion**: 任何时刻 `Stack_Pointer` 不得超过最大深度（Level 6），且不得在空栈时执行 Pop。
@@ -2628,7 +2647,7 @@ CDU 是验证工作的重中之重，占据了 60% 的验证工作量。
 
 | **Test Case Category** | **Description**                                              | **Expected Behavior**                                        |
 | ---------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| **Geometric Contact**  | 球面与 AABB 表面距离 $d < \epsilon$ (Q2.14 精度极限，$\epsilon \approx 0.976\ \text{mm}$)。        | 硬件应保守判定为“相交”或“需下钻”，宁可误报不可漏报 (Fail-Safe)。 |
+| **Geometric Contact**  | 球面与 AABB 表面距离 $d < \epsilon$ (Q2.14 精度极限，$\epsilon \approx 0.061\ \text{mm}$)。        | 硬件应保守判定为“相交”或“需下钻”，宁可误报不可漏报 (Fail-Safe)。 |
 | **Stack Overflow**     | 构造恶意的无限递归树结构（理论上不可能，但需防范）。         | 硬件 FSM 应触发异常状态或强制停止，而非死锁。                |
 | **Write-After-Read**   | QUU 在同一周期对 CHT 地址 $A$ 进行写操作，而 Predictor 同时读地址 $A$。 | 验证 BRAM 的读写冲突处理（通常配置为 Read-First 或 Write-First），确保数据一致性。 |
 | **Zero Radius**        | 输入半径 $R=0$ 的点状任务。                                  | 应退化为点与 AABB 的包含测试，正常输出结果。                 |
