@@ -49,7 +49,7 @@ S-COPU 的核心设计理念是：
 
 1. **利用时间相干性 (Exploiting Temporal Coherence)**: 机器人运动是连续的。利用 **CHT (Collision History Table)** 记忆上一帧的危险区域，大幅减少冗余计算。
 2. **MIMD 并行集群**: 针对八叉树遍历的不确定性，采用多指令多数据 (MIMD) 架构，彻底消除 SIMD 架构中的分支发散 (Branch Divergence) 问题。
-3. **近似计算优化**: 采用 **Q6.10 定点数算术** 和 **去开方化 (Square-Root-Free)** 算法，在保证安全精度的前提下，将能效比提升 2-3 个数量级。
+3. **近似计算优化**: 采用 **Q2.14 定点数算术** 和 **去开方化 (Square-Root-Free)** 算法，在保证安全精度的前提下，将能效比提升 2-3 个数量级。
 
 ## 2.3 High-Level Architecture (顶层架构概览)
 
@@ -69,7 +69,7 @@ S-COPU 作为一个 AXI 从设备挂载于系统总线上，内部包含三个�
 | ----------------- | -------------------------- | -------------------------- |
 | **Architecture**  | MIMD, 4 Cores              | Out-of-Order Execution     |
 | **Map Format**    | Linear Octree (Compressed) | 24-bit Node, Dadu-P Style  |
-| **Precision**     | 16-bit Fixed-Point (Q6.10)  | $\epsilon \approx 1mm$     |
+| **Precision**     | 16-bit Fixed-Point (Q2.14)  | $\epsilon \approx 0.06mm$  |
 | **Max Frequency** | **800 MHz** (ASIC 28nm)    | **250 MHz** (FPGA Zynq)    |
 | **Memory Size**   | **~8.2 KB** Total SRAM     | SGU(0.5)+CHT(4)+CDU(3)+FIFOs(0.7)|
 | **Throughput**    | **> 400 MQPS** (Est.)      | Million Queries Per Second |
@@ -161,18 +161,33 @@ Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU
 
 ## 4.1 Numerical Representation (数值表示)
 
-为了在保持必要计算精度的同时最小化硬件面积和功耗，S-COPU 核心数据通路采用 **16-bit 定点数** 格式。
+为了在保持必要计算精度的同时最小化硬件面积和功耗，S-COPU 核心数据通路主要采用 **16-bit 定点数** 格式，但针对不同物理量使用了不同的定点配置。
 
-- **Format**: **Q6.10** (Signed 2's Complement).
+### 1. Position & Geometry (主要格式)
+用于所有笛卡尔空间坐标、半径及距离计算。
+
+- **Format**: **Q2.14** (Signed 2's Complement).
 - **Structure**:
   - **Bit [15]**: Sign bit (符号位).
-  - **Bits [14:10]**: Integer part (整数部分, Range $\pm 31$).
-  - **Bits [9:0]**: Fractional part (小数部分, Precision $1/1024 \approx 0.976 \times 10^{-3}$).
+  - **Bit [14]**: Integer part (整数部分, Range $\pm 1$).
+  - **Bits [13:0]**: Fractional part (小数部分, Precision $1/16384 \approx 6.1 \times 10^{-5}$).
 - **Physical Meaning**:
-  - Distance/Position: **Meter (m)**. (Range: $\pm 32m$, Precision: $\approx 1mm$).
-  - Angle: **Radian (rad)**. (Range: $\pm 32$ rad $\approx \pm 5 \pi$).
+  - Distance/Position: **Meter (m)**. (Range: $\pm 2m$, Precision: $\approx 0.06mm$).
 
-> **Design Note**: 选择 Q6.10 格式是为了在覆盖工业机器人标准工作空间（通常 $< 3m$）的同时，提供碰撞检测所需的毫米级分辨能力。这与 Shah 等人 (2023) 在 *Energy-Efficient Realtime Motion Planning* 中采用 16-bit 表示法的策略一致 2。
+### 2. Joint Angles (输入格式)
+用于输入的关节角度数据，以提供更高的角分辨率。
+
+- **Format**: **Q3.13** (Signed 2's Complement).
+- **Range**: $[-4, 4)$ Radian (覆盖 $\pm \pi$ 及略宽范围).
+- **Precision**: $2^{-13} \approx 0.00012$ rad ($\approx 0.007^\circ$).
+
+### 3. Internal Rotation Matrices (内部格式)
+用于 FK Engine 内部的旋转矩阵计算。
+
+- **Format**: **Q2.14** (Signed 2's Complement).
+- **Range**: $[-2, 2)$ (足以表示 $\sin/\cos$ 的 $[-1, 1]$ 范围).
+
+> **Design Note**: 选择 Q2.14 格式是为了适配机器人紧凑的工作空间（通常 $< 1.8m$），并提供亚毫米级的碰撞检测分辨能力（优于 0.1mm）。这比 Q2.14 提供了更高的精度，且足以覆盖机械臂活动范围。
 
 ## 4.2 System Parameters (系统参数)
 
@@ -209,7 +224,7 @@ typedef struct packed {
 
 - **Note**: 虽然内部计算使用 16-bit，但为了兼容性，输入接口通常保留 32-bit 或由上游预处理为 16-bit。此处定义为适配内部逻辑的紧凑格式。
 
-Code snippet
+
 
 ```
 typedef struct packed {
@@ -231,8 +246,8 @@ typedef struct packed {
 
 ```
 typedef struct packed {
-    logic [15:0] cx, cy, cz;     // World Center (Q6.10)
-    logic [15:0] radius_sq;      // Radius Squared (Q6.10, Unsigned)
+    logic [15:0] cx, cy, cz;     // World Center (Q2.14)
+    logic [15:0] radius_sq;      // Radius Squared (Q2.14, Unsigned)
     logic [5:0]  sphere_id;      // Global Sphere Index (0~63)
     logic [3:0]  link_id;        // Associated Link ID
     logic        valid;          // Valid Flag for Lane Masking
@@ -261,10 +276,10 @@ typedef struct packed {
   logic        valid;          // [79] 1 = valid task, 0 = bubble / invalid
   logic [8:0]  padding;        // [78:70] Reserved (Padding to align)
   logic [5:0]  sphere_id;      // [69:64] 用于结果回溯
-  logic [15:0] radius_sq;      // [63:48] Radius Squared (Q6.10)
-  logic [15:0] cz;             // [47:32] World Center Z (Q6.10)
-  logic [15:0] cy;             // [31:16] World Center Y (Q6.10)
-  logic [15:0] cx;             // [15:0]  World Center X (Q6.10)
+  logic [15:0] radius_sq;      // [63:48] Radius Squared (Q2.14)
+  logic [15:0] cz;             // [47:32] World Center Z (Q2.14)
+  logic [15:0] cy;             // [31:16] World Center Y (Q2.14)
+  logic [15:0] cx;             // [15:0]  World Center X (Q2.14)
 } cdu_task_t;
 // Effective payload: 71 bits (valid bits). Suggested physical alignment: 80 bits (10 bytes).
 ```
@@ -325,7 +340,7 @@ SGU 的主要功能分为两个阶段：
 
 SGU 接口增加了 **Configuration Port**，用于通过 AXI4-Lite 总线或本地适配器初始化机器人模型参数（包括 DH 参数和球体几何）。
 
-Code snippet
+
 
 ```
 module sphere_gen_unit import scopu_pkg::*; (
@@ -334,7 +349,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
     // 1. Configuration Interface (SRAM/Register Write Access)
     input  logic           cfg_we_i,      
-    input  logic [11:0]    cfg_addr_i,    // 0x000-0x3FF: Sphere SRAM, 0x400-0x4FF: DH Params
+    input  logic [11:0]    cfg_addr_i,    // 0x000-0x07F: Sphere SRAM (16x256b), 0x100+: DH Params
     input  logic [63:0]    cfg_data_i,    
 
     // 2. Joint Input Interface (From Top rx_data)
@@ -359,16 +374,16 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 为了最大化存储效率并降低计算开销，每个球体的几何参数被压缩为 **64-bit** 的数据包。硬件将其视为 4 个连续的 16-bit 定点数。
 
-- **Numeric Format**: **16-bit Fixed-Point (Q6.10)**.
+- **Numeric Format**: **16-bit Fixed-Point (Q2.14)**.
   - Range: $\pm 32$ meters/radians.
   - Resolution: $\approx 1 \text{ mm}$.
 
 | **Bits**  | **Field Name** | **Type** | **Description**           |
 | --------- | -------------- | -------- | ------------------------- |
-| `[15:0]`  | `loc_x`        | Int16    | 局部坐标 X (Q6.10)        |
-| `[31:16]` | `loc_y`        | Int16    | 局部坐标 Y (Q6.10)        |
-| `[47:32]` | `loc_z`        | Int16    | 局部坐标 Z (Q6.10)        |
-| `[63:48]` | `radius_sq`    | Uint16   | 半径的平方 (Q6.10 Unsigned) |
+| `[15:0]`  | `loc_x`        | Int16    | 局部坐标 X (Q2.14)        |
+| `[31:16]` | `loc_y`        | Int16    | 局部坐标 Y (Q2.14)        |
+| `[47:32]` | `loc_z`        | Int16    | 局部坐标 Z (Q2.14)        |
+| `[63:48]` | `radius_sq`    | Uint16   | 半径的平方 (Q2.14 Unsigned) |
 
 #### 2. Physical Memory Organization (物理存储组织)
 
@@ -443,18 +458,18 @@ module sphere_gen_unit import scopu_pkg::*; (
 - **Global Components (Shared by all lanes)**:
   - **Active Pose Register**: 存储当前正在处理的 Link 的变换矩阵。
     - `curr_R` (9 x 16-bit Q2.14)
-    - `curr_t` (3 x 16-bit Q6.10)
+    - `curr_t` (3 x 16-bit Q2.14)
   - **Pose Buffer**: 预取下一个 Link 的位姿，掩盖 Pose 切换带来的延迟。
 - **Per-Lane Micro-architecture (Lane 0 ~ 3)**:
   - **Input**: `loc_x`, `loc_y`, `loc_z` (来自 SRAM), 以及全局广播的 `curr_R`, `curr_t`。
   - **Stage 1: Parallel Multiplication**:
     - 执行 9 次乘法: $P_{i} = coord \times r_{ij}$。
-    - *Format*: Q6.10 $\times$ Q2.14 $\to$ Q8.24。
+    - *Format*: Q2.14 $\times$ Q2.14 $\to$ Q4.28。
   - **Stage 2: Summation**:
     - 累加旋转分量: $rot\_val = \sum P$。
   - **Stage 3: Translation & Rounding**:
     - 加平移: $res = rot\_val + (t \ll 14)$。
-    - 截断输出: Shift right 14 bits $\to$ Q6.10。
+    - 截断输出: Shift right 14 bits $\to$ Q2.14。
   - **Data Gating**: 如果 `valid_mask[lane]` 为 0，该 Lane 的流水线寄存器时钟被门控 (Clock Gated) 以节省动态功耗，输出强制为 0。
 
 #### 3. Execution Flow Example (执行流示例)
@@ -482,7 +497,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 为了实现上述策略，SGU 控制器维护以下逻辑：
 
-Code snippet
+
 
 ```
 // 伪代码描述 Valid Mask 生成逻辑
@@ -583,14 +598,14 @@ FK 计算对累积误差非常敏感，因此内部采用高精度，输出采�
 
 - **Intermediate (中间态)**: **32-bit Fixed-Point (Q16.16)**。
   - 在矩阵连乘过程中保留高精度，防止多次旋转带来的精度坍塌。
-- **Output (输出态)**: **16-bit Fixed-Point (Q6.10)**。
+- **Output (输出态)**: **16-bit Fixed-Point (Q2.14)**。
   - 最终输出给 SGU 的位姿矩阵被截断回系统标准格式，以节省后续带宽。
 
 #### 4. Interface Definition (接口定义)
 
 FK Engine 连接在 Dispatcher 的最前端任务队列之后，SGU 之前。
 
-Code snippet
+
 
 ```
 module fk_engine import scopu_pkg::*; (
@@ -880,21 +895,19 @@ CP 是 S-COPU 的推测核心。它负责将 SGU 生成的球体流映射到碰�
 CP 的接口包含两条主要路径：前向预测路径（数据流）和后向更新接口（存储器访问）。
 
 ```
-module collision_predictor_top import scopu_pkg::*; (
+module collision_predictor_top #(
+    parameter RATIO_SHIFT = 1 // 默认比率移位参数
+) import scopu_pkg::*; (
     input  logic           clk,
     input  logic           rst_n,
 
-    // 1. Configuration Interface
-    input  logic [7:0]     cfg_threshold_i,  // 判定阈值 (通常设为 1~3)
-    input  logic [3:0]     cfg_grid_shift_i, // 网格分辨率参数 (Delta)
-
-    // 2. Forward Prediction Stream (From SGU)
+    // 1. Forward Prediction Stream (From SGU)
     // 接收 4 个球体的几何信息
     input  sphere_geo_t [PARALLELISM-1:0] sphere_i,
     input  logic                          valid_i,
     output logic                          ready_o, // Back-pressure SGU
 
-    // 3. Direct Queue Interfaces
+    // 2. Direct Queue Interfaces
     // Path A: To Q_COLL (High Priority, Serial/Narrow)
     // 即使上游 P=4，这里一次通常只写 1 个 (除非你决定做 Multi-bank FIFO)
     output cdu_task_t      q_coll_wdata_o,
@@ -915,55 +928,37 @@ module collision_predictor_top import scopu_pkg::*; (
 
 ### 5.2.2 Parallel Hash Engine (并行哈希引擎)
 
-该引擎由 4 个独立的哈希通道 (Hash Lanes) 组成，负责将球体的世界坐标映射为 12-bit 的 CHT 物理地址。为了追求极致的硬件效率，我们放弃复杂的数学哈希，转而采用 **空间网格化与位拼接 (Spatial Grid Discretization & Concatenation)** 策略。
+该引擎由 4 个独立的哈希通道 (Hash Lanes) 组成，负责将球体的世界坐标映射为 12-bit 的 CHT 物理地址。为了追求极致的硬件效率，我们采用 **固定位提取与拼接 (Fixed Bit Extraction & Concatenation)** 策略。
 
 #### 1. Algorithm: COORD Strategy (COORD 策略)
 
-我们将 3D 空间离散化为一个 $16 \times 16 \times 16$ 的虚拟网格（共 4096 个体素，对应 4096 CHT 条目）。
+我们将 3D 空间映射为一个 $16 \times 16 \times 16$ 的虚拟索引空间（共 4096 个条目）。
 
 - Logic Formula:
 
   $$Index = \{ \mathcal{Q}(x), \mathcal{Q}(y), \mathcal{Q}(z) \}$$
 
-  其中 $\mathcal{Q}(v)$ 是从定点数 $v$ 中提取的 4-bit 索引值，$\{...\}$ 表示位拼接。
+  其中 $\mathcal{Q}(v)$ 是从 16-bit 定点数 $v$ 中提取的 4-bit 索引值，$\{...\}$ 表示位拼接。
 
 - Quantization Logic:
 
-  $$\mathcal{Q}(v) = (v \gg \text{cfg\_shift}) \ \& \ \text{0xF}$$
-
-  - `cfg_shift`: 可配置的移位量，决定了网格的物理尺寸（即分辨率）。
-  - `0xF`: 4-bit 掩码，提取最低 4 位作为维度索引。
+  直接提取输入坐标的高 4 位：
+  $$\mathcal{Q}(v) = v[15:12]$$
 
 #### 2. Hardware Implementation (硬件实现)
 
-由于算法被简化为移位和拼接，硬件实现几乎是纯连线逻辑，没有任何算术运算单元 (ALU)。
-
-- **Config Register**: `cfg_grid_shift_i` (4-bit).
-
-  - 假设输入为 Q6.10 格式。
-  - 若 `cfg_shift = 10`，则提取的是整数部分 `[13:10]`，对应物理网格大小为 $1m \times 1m \times 1m$ (若单位为米)。
-  - 若 `cfg_shift = 6`，则提取的是 `[9:6]`，对应物理网格大小为 $6.25cm$。
+由于算法被简化为固定位拼接，硬件实现完全由 **硬连线 (Hard-wired)** 构成，无需任何逻辑门或算术运算单元。
 
 - **Per-Lane Logic (Verilog Description)**:
 
-  Code snippet
-
   ```
-  // Input: sphere_i.cx, cy, cz (16-bit Q6.10 signed)
-  // Config: shift_amt (4-bit)
+  // Input: sphere_i.cx, cy, cz (16-bit)
   
-  // Step 1: Barrel Shifter (Logic Shift Right)
-  logic [15:0] sx, sy, sz;
-  assign sx = sphere_i.cx >> shift_amt; // 符号位扩展或零扩展视空间定义而定，通常无符号移位
-  assign sy = sphere_i.cy >> shift_amt;
-  assign sz = sphere_i.cz >> shift_amt;
-  
-  // Step 2: Bit Extraction & Concatenation
-  // Extract 4 LSBs after shift to form a 12-bit address (4096 entries)
+  // Bit Extraction (Bits [15:12])
   logic [3:0] idx_x, idx_y, idx_z;
-  assign idx_x = sx[3:0];
-  assign idx_y = sy[3:0];
-  assign idx_z = sz[3:0];
+  assign idx_x = sphere_i.cx[15:12];
+  assign idx_y = sphere_i.cy[15:12];
+  assign idx_z = sphere_i.cz[15:12];
   
   // Output: 12-bit CHT Address
   assign hash_idx_o = {idx_x, idx_y, idx_z}; 
@@ -993,9 +988,8 @@ module collision_predictor_top import scopu_pkg::*; (
 
 #### 4. Area & Timing (PPA 预估)
 
-- **Area**: 极小。每个通道仅需要 3 个 16-bit 桶形移位器 (Barrel Shifters)。相比 XOR-Shift 乘法异或链，面积可忽略不计。
-
-- **Timing**: 纯组合逻辑延迟 $< 0.2 ns$ (@28nm)。这使得 Hash 级可以轻松融入到 SRAM 地址建立时间中，无需单独的流水线级。
+- **Area**: 接近 **零**。每个通道仅涉及信号线的重新物理映射，不消耗任何逻辑单元（如移位器）。
+- **Timing**: 纯布线延迟。这使得 Hash 级完全透明，不占用任何时钟周期或建立时间时间。
 
   
 
@@ -1095,7 +1089,7 @@ module collision_predictor_top import scopu_pkg::*; (
 
 - **Logic**:
 
-  Code snippet
+  
 
   ```
   // Parallel mapping
@@ -1266,10 +1260,10 @@ Architect's Note:
 
 | **Bits**  | **Field Name**  | **Type** | **Description**                                  |
 | --------- | --------------- | -------- | ------------------------------------------------ |
-| `[15:0]`  | **`cx`**        | Q6.10    | 球心 X                                           |
-| `[31:16]` | **`cy`**        | Q6.10    | 球心 Y                                           |
-| `[47:32]` | **`cz`**        | Q6.10    | 球心 Z                                           |
-| `[63:48]` | **`radius_sq`** | Q6.10    | 半径的平方                                       |
+| `[15:0]`  | **`cx`**        | Q2.14    | 球心 X                                           |
+| `[31:16]` | **`cy`**        | Q2.14    | 球心 Y                                           |
+| `[47:32]` | **`cz`**        | Q2.14    | 球心 Z                                           |
+| `[63:48]` | **`radius_sq`** | Q2.14    | 半径的平方                                       |
 | `[69:64]` | **`sphere_id`** | Uint6    | 全局球体 ID                                      |
 | `[78:70]` | **`padding`**   | -        | *Reserved (9 bits)*                              |
 | `[79]`    | **`valid`**     | **Bit**  | **有效标志位 (New)**。 1=有效任务; 0=气泡/无效。 |
@@ -1399,7 +1393,7 @@ Architect's Note:
 | **`full_noncoll_o`**        | 1         | Output        | **Q_NONCOLL 满标志位**。 当队列无法再容纳**1 个完整宽字行 (Line)** 时置高。 CP 检测到此信号为高且有待写入的安全球体时，必须暂停 Parallel Packer。 |
 | **`almost_full_noncoll_o`** | 1         | Output        | **(Optional) 预警信号**。 当 Q_NONCOLL 剩余空间小于 $N$ (e.g., 1 line) 时置高。 用于通知 SGU 提前减速，防止长流水线中的在途数据 (In-flight Data) 造成溢出。 |
 
-- **Design Note (Latency)**: 为了支持 800MHz 时序，`full` 信号通常由队列内部计数器的比较逻辑生成，并建议在输出前打一拍 (Registered Output)，这意味着 CP 看到的满信号可能有一周期的延迟（Skid Buffer 可能需要被考虑，但在 256 深度的队列中，通常预留 1-2 个余量槽位即可解决）。
+- **Design Note (Latency)**: 为了支持 800MHz 时序，`full` 信号通常由队列内部计数器的比较逻辑生成，并建议在输出前打一拍 (Registered Output)，这意味着 CP 看到的满信号可能有一周期的延迟（Skid Buffer 可能需要被考虑，但在64深度的队列中，通常预留 1-2 个余量槽位即可解决）。
 
 #### 2. Downstream Flow Control (To Distributor)
 
@@ -1571,7 +1565,7 @@ Dispatcher 充当 CDU Cores 的发射器 (Issuer)。
 
 以下是仲裁与分发逻辑的 RTL 行为描述：
 
-Code snippet
+
 
 ```
     // -----------------------------------------------------------------
@@ -1682,7 +1676,7 @@ CDU Core 作为一个独立的计算实体，通过标准的 **Ready-Valid** 握
 
 #### 1. Signal Definition (信号定义)
 
-Code snippet
+
 
 ```
 module cdu_core_unit import scopu_pkg::*; (
@@ -1742,10 +1736,10 @@ CDU Core 的生命周期由握手信号严格控制：
 
 **Input Task Payload (`cdu_task_t`)**:
 
-- `[15:0]  cx`: 球心 X (Q6.10)。
-- `[31:16] cy`: 球心 Y (Q6.10)。
-- `[47:32] cz`: 球心 Z (Q6.10)。
-- `[63:48] r_sq`: 半径平方 ($R^2$, Q6.10)。
+- `[15:0]  cx`: 球心 X (Q2.14)。
+- `[31:16] cy`: 球心 Y (Q2.14)。
+- `[47:32] cz`: 球心 Z (Q2.14)。
+- `[63:48] r_sq`: 半径平方 ($R^2$, Q2.14)。
 - `[69:64] sphere_id`: 任务追踪 ID。
 - `[78:70] padding`: 预留位。
 - `[79]    valid`: 有效位。
@@ -1754,7 +1748,7 @@ CDU Core 的生命周期由握手信号严格控制：
 
 - `[5:0]   sphere_id`: 回传 ID (Copy from Input)。
 - `[6:6]   is_coll`: 碰撞标志 (1=Collision, 0=Safe)。
-- `[54:7]  center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q6.10, Copy from Input, for QUU hashing)。
+- `[54:7]  center`: 球心坐标 $\{cx, cy, cz\}$ (3x Q2.14, Copy from Input, for QUU hashing)。
 
 
 
@@ -1769,8 +1763,8 @@ CDU Core 被设计为一个由 FSM 驱动的 **DFS (深度优先搜索) 遍历�
 在遍历开始前，Core 首先锁存来自 Dispatcher 的球体参数。由于整个遍历过程（可能持续数十个周期）都是针对同一个球体，这些寄存器在任务执行期间保持静态，不需要重新加载。
 
 - **Registers**:
-  - `sphere_cx`, `sphere_cy`, `sphere_cz` (16-bit Q6.10)
-  - `sphere_r2` (16-bit Q6.10, 半径的平方)
+  - `sphere_cx`, `sphere_cy`, `sphere_cz` (16-bit Q2.14)
+  - `sphere_r2` (16-bit Q2.14, 半径的平方)
   - `sphere_id` (Task ID)
 
 #### 2. Traversal Stack (遍历堆栈)
@@ -1943,7 +1937,7 @@ CDU 的核心计算任务是执行 **Sphere-AABB (Axis-Aligned Bounding Box)** �
 
 #### 1. Mathematical Foundation (数学基础)
 
--- **Coordinate Format (坐标格式)**: 采用 **16-bit Q6.10** 定点数格式。
+-- **Coordinate Format (坐标格式)**: 采用 **16-bit Q2.14** 定点数格式。
 
   - **Range**: $[0, 1.8]$ m (覆盖 1.8m 工作空间)。
   - **Precision**: $\epsilon \approx 0.976\ \text{mm}$ ($1/1024\ m$).
@@ -2322,7 +2316,7 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 
 QUU 直接监听所有 CDU Cores 的输出总线。为了处理可能的并发更新，内部包含多路仲裁逻辑或顺序处理逻辑。
 
-Code snippet
+
 
 ```
 module query_update_unit import scopu_pkg::*; (
@@ -2359,7 +2353,7 @@ module query_update_unit import scopu_pkg::*; (
 
 ### 5.7.6 Implementation Logic (RTL逻辑片段)
 
-Code snippet
+
 
 ```
     // 1. LFSR for Probabilistic Update
@@ -2526,13 +2520,13 @@ S-COPU 作为 AXI 从设备挂载在系统总线上。
 #### 1. Algorithmic Reference (High-Level Model)
 
 - **Library**: 基于 **FCL (Flexible Collision Library)** 或 **GJK 算法**的标准浮点数实现。
-**Purpose**: 作为“绝对真值 (Ground Truth)”。用于评估 S-COPU 采用的 **Linear Octree** 离散化方法和 **Q6.10 定点数** 相比于标准连续空间几何计算的精度误差（例如：漏检率/误检率）。
+**Purpose**: 作为“绝对真值 (Ground Truth)”。用于评估 S-COPU 采用的 **Linear Octree** 离散化方法和 **Q2.14 定点数** 相比于标准连续空间几何计算的精度误差（例如：漏检率/误检率）。
 
 #### 2. Hardware-Equivalent Model (Bit-Accurate Model)
 
 - **Implementation**: 使用 C++ 编写的定点数模拟器。
 - **Behavior**:
-  - 严格模拟 RTL 的 Q6.10 截断和溢出行为。
+  - 严格模拟 RTL 的 Q2.14 截断和溢出行为。
   - 复现硬件的八叉树遍历栈逻辑和流水线阶段。
   - 实现与硬件完全一致的 $Dist^2$ 比较逻辑，而非开方。
 - **Purpose**: 作为 RTL 验证的 **Golden Model**。在给定的输入下，RTL 的输出必须与该模型的输出**逐比特一致 (Bit-exact)**。
@@ -2589,7 +2583,7 @@ S-COPU 作为 AXI 从设备挂载在系统总线上。
 CDU 是验证工作的重中之重，占据了 60% 的验证工作量。
 
 - **Arithmetic Precision (算术精度)**:
-  - 验证 **Q6.10 定点数** 在加减乘运算中的截断与溢出行为。
+  - 验证 **Q2.14 定点数** 在加减乘运算中的截断与溢出行为。
   - 重点测试 `Stage 2` 中的平方求和逻辑，确保在输入接近 $255.99$ 或 $0$ 时不会产生错误的进位。
 - **Traversal Logic (遍历逻辑)**:
   - 通过构造特定的八叉树（如“单链”树、“满二叉”树），验证 FSM 在 `Push`（压栈）和 `Pop`（弹栈）时的指针管理。
@@ -2634,7 +2628,7 @@ CDU 是验证工作的重中之重，占据了 60% 的验证工作量。
 
 | **Test Case Category** | **Description**                                              | **Expected Behavior**                                        |
 | ---------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| **Geometric Contact**  | 球面与 AABB 表面距离 $d < \epsilon$ (Q6.10 精度极限，$\epsilon \approx 0.976\ \text{mm}$)。        | 硬件应保守判定为“相交”或“需下钻”，宁可误报不可漏报 (Fail-Safe)。 |
+| **Geometric Contact**  | 球面与 AABB 表面距离 $d < \epsilon$ (Q2.14 精度极限，$\epsilon \approx 0.976\ \text{mm}$)。        | 硬件应保守判定为“相交”或“需下钻”，宁可误报不可漏报 (Fail-Safe)。 |
 | **Stack Overflow**     | 构造恶意的无限递归树结构（理论上不可能，但需防范）。         | 硬件 FSM 应触发异常状态或强制停止，而非死锁。                |
 | **Write-After-Read**   | QUU 在同一周期对 CHT 地址 $A$ 进行写操作，而 Predictor 同时读地址 $A$。 | 验证 BRAM 的读写冲突处理（通常配置为 Read-First 或 Write-First），确保数据一致性。 |
 | **Zero Radius**        | 输入半径 $R=0$ 的点状任务。                                  | 应退化为点与 AABB 的包含测试，正常输出结果。                 |
