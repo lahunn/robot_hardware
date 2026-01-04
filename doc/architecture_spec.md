@@ -160,6 +160,19 @@ S-COPU 作为 AXI4-Lite Slave 占用系统总线上的 64KB 地址空间 (16-bit
 > 1. 上表中的地址为相对于 S-COPU 基地址 (Base Address) 的偏移。
 > 2. SGU 模块接收的 `cfg_addr_i` 为去除基地址 `0x1000` 后的 **Local Offset**。
 
+## 3.7 Global CSR Details (全局寄存器详解)
+
+Global CSR 位于基地址 `0x0000`，用于控制 S-COPU 的运行模式、监控状态以及处理中断。所有寄存器均为 32-bit 宽度，且支持字节选通 (Byte Strobes)。
+
+| **Offset** | **Name** | **Type** | **Reset** | **Description** |
+| :--- | :--- | :--- | :--- | :--- |
+| `0x000` | `G_CTRL` | RW | `0x0000_0000` | **Control Register**<br>`[0] SCOPU_EN`: 1 = Enable Core, 0 = Stop/Pause.<br>`[1] SOFT_RST`: Write 1 to trigger soft reset (self-clearing).<br>`[2] IRQ_EN`: Master Interrupt Enable.<br>`[3] CHT_UPDATE`: 1 = Enable CHT Update Mode.<br>`[31:4]`: Reserved. |
+| `0x004` | `G_STATUS` | RO/W1C | `0x0000_0000` | **Status Register**<br>`[0] BUSY`: 1 = Pipeline is active.<br>`[1] DONE`: 1 = Batch processing complete (Write 1 to Clear).<br>`[2] COLLISION`: 1 = Collision detected (Write 1 to Clear).<br>`[3] ERROR`: 1 = Internal Error (FIFO Overflow etc.) (W1C). |
+| `0x008` | `G_RESULT` | RO | `0x0000_0000` | **Result Register**<br>`[0] IS_COLL`: 1 = Collision confirmed.<br>`[15:4] COLL_ID`: ID of the first colliding sphere.<br>`[31:16]`: Reserved. |
+| `0x00C` | `G_INT_MASK` | RW | `0x0000_0000` | **Interrupt Mask**<br>`[0] M_DONE`: Mask 'Done' IRQ.<br>`[1] M_COLL`: Mask 'Collision' IRQ.<br>`[2] M_ERR`: Mask 'Error' IRQ. |
+| `0x010` | `G_PERF_CNT` | RO | `0x0000_0000` | **Cycle Counter**<br>Running cycle count since `SCOPU_EN` asserted. |
+| `0x0FC` | `G_VERSION` | RO | `0x0100_0000` | **Version ID**<br>Returns hardware version (e.g., v1.0). |
+
 ---
 
 ### 设计备注 (Design Notes):
@@ -2370,8 +2383,6 @@ module query_update_unit import scopu_pkg::*; (
 ```
 
 ### 5.7.6 Implementation Logic (RTL逻辑片段)
-
-
 
 ```
     // 1. LFSR for Probabilistic Update
