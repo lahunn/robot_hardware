@@ -11,7 +11,7 @@ TOPLEVEL ?= s_copu_axi_wrapper
 # MODULE is the basename of the Python test file
 MODULE ?= tests.test_axi_wrapper
 
-SIM_BUILD ?= sim_build_axi
+SIM_BUILD ?= sim_build
 COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
