@@ -106,9 +106,3 @@ module s_copu_axi_wrapper (
     end
 
 endmodule
-    end
-
-    assign s_axi_rdata = cfg_rdata_i;
-    assign s_axi_rresp = 2'b00; // OKAY
-
-endmodule
