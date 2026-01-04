@@ -2,27 +2,38 @@
 // File: s_copu_top.sv
 // Description: S-COPU Accelerator Top Level
 // Architecture: Generate-then-Predict Flow with Global Early Exit
+// Notes:
+// - Instantiates SGU, Predictor, Dispatcher, CDU Cluster, Result Collector
+// - Imports scopu_pkg for all packet types and constants
+// - Imports fixed_point_pkg for any top-level arithmetic needs
 // =============================================================================
 
-module s_copu_top (
+`timescale 1ns/1ps
+
+module s_copu_top
+    import scopu_pkg::*,
+           fixed_point_pkg::*;
+(
   input logic clk,
   input logic rst_n,
 
   // -------------------------------------------------------------------------
   // 1. Host Interface (Input Stream)
-  // Stream of Robot Link Transforms
+  // Stream of Robot Joint Angles
   // -------------------------------------------------------------------------
-  input  logic                       link_valid_in,
-  output logic                       link_ready_out,
-  input  scopu_pkg::link_transform_t link_data_in,
+  input  logic                       rx_valid,
+  output logic                       rx_ready,
+  input  joint_angles_t              rx_data,
+  input  logic [7:0]                 rx_user,
 
   // -------------------------------------------------------------------------
   // 2. Host Interface (Output Result)
   // -------------------------------------------------------------------------
-  output logic                                  result_valid_out,
-  output logic                                  collision_detected,
-  output logic [scopu_pkg::SPHERE_ID_WIDTH-1:0] colliding_sphere_id,
-  output logic                                  irq_o,
+  output logic                       tx_valid,
+  input  logic                       tx_ready,
+  output result_t                    tx_data,
+  output logic [7:0]                 tx_user,
+  output logic                       irq_o,
 
   // -------------------------------------------------------------------------
   // 3. Configuration Interface (Generic Bus)
@@ -51,7 +62,7 @@ module s_copu_top (
   // SGU -> Predictor
   logic                                  sgu_valid;
   logic                                  sgu_ready;
-  sphere_data_t    [ NUM_PREDICTORS-1:0] sgu_spheres;
+  sphere_geo_t     [PARALLELISM-1:0]     sgu_spheres;
 
   // Predictor -> Dispatcher (Split Queues)
   // Note: These signals assume u_predictor is updated to output split streams
@@ -73,7 +84,12 @@ module s_copu_top (
 
   // CDU -> Result Collector
   logic            [       NUM_CDUS-1:0] cdu_collision_flags;
-  logic            [SPHERE_ID_WIDTH-1:0] cdu_collision_ids [NUM_CDUS-1:0];
+  logic            [SPHERE_IDX_W-1:0]    cdu_collision_ids [NUM_CDUS-1:0];
+
+  // Result Collector Internal
+  logic                      collision_detected;
+  logic [SPHERE_IDX_W-1:0]   colliding_sphere_id;
+  logic                      pred_valid;
 
   // Config Readback Mux
   logic [31:0] rdata_csr;
@@ -106,11 +122,11 @@ module s_copu_top (
     
     .status_busy_i     (status_busy), // Need to derive this
     .status_done_i     (status_done),  // Need to derive this
-    .status_collision_i(collision_detected),
+    .status_collision_i(tx_data.collision),
     .status_error_i    (1'b0), // Placeholder
     
-    .res_valid_i       (collision_detected),
-    .res_sphere_id_i   (colliding_sphere_id)
+    .res_valid_i       (tx_valid),
+    .res_sphere_id_i   (6'd0) // Placeholder, result_t doesn't have ID in top bits
   );
 
   // -------------------------------------------------------------------------
@@ -119,27 +135,22 @@ module s_copu_top (
   sphere_gen_top u_sgu (
     .clk        (clk),
     .rst_n      (rst_n),
-    .global_stop(global_stop),
+    // .global_stop(global_stop), // Removed from SGU interface in spec? Check later.
 
     // Config (New)
     .cfg_we_i   (cfg_write_en && (cfg_addr[31:12] == 20'h00001)),
     .cfg_addr_i (cfg_addr[11:0]),
-    .cfg_data_i (64'd0), // Need to adapt 32-bit bus to 64-bit input of SGU?
-                         // SGU spec says 64-bit cfg_data_i? 
-                         // Check SGU file... it is empty. 
-                         // Spec 5.1.2 says input [63:0] cfg_data_i. 
-                         // We need an adapter or assume 2-cycle write. 
-                         // For now, wiring 0 to compile.
+    .cfg_wdata_i(cfg_wdata),
     
     // Upstream
-    .link_valid (link_valid_in),
-    .link_ready (link_ready_out),
-    .link_data  (link_data_in),
+    .angles_valid_i (rx_valid),
+    .angles_ready_o (rx_ready),
+    .angles_data_i  (rx_data),
 
     // Downstream
-    .sphere_valid(sgu_valid),
-    .sphere_ready(sgu_ready),
-    .sphere_out  (sgu_spheres)
+    .sphere_valid_o (sgu_valid),
+    .ready_i        (sgu_ready),
+    .sphere_data_o  (sgu_spheres)
   );
 
   // -------------------------------------------------------------------------
@@ -151,7 +162,7 @@ module s_copu_top (
     .rst_n(rst_n),
 
     .cfg_write_en(cfg_write_en && (cfg_addr[31:12] == 20'h00003)),
-    .cfg_addr    (cfg_addr[CHT_ADDR_WIDTH-1:0]),
+    .cfg_addr    (cfg_addr[CHT_ADDR_W-1:0]),
     .cfg_wdata   (cfg_wdata),
 
     .sphere_valid(sgu_valid),
@@ -250,10 +261,13 @@ module s_copu_top (
     endcase
   end
 
-  assign result_valid_out = collision_detected; 
-  // Should actually be latched or handshake, but simple assignment for now.
+  assign tx_valid = collision_detected;
+  assign tx_data.collision = collision_detected;
+  assign tx_data.padding = '0;
+  assign tx_user = 8'h0; // Placeholder
 
   // Busy/Done Logic (Placeholder)
+  assign pred_valid = q_coll_we | q_noncoll_we;
   assign status_busy = sgu_valid || pred_valid || (|cdu_task_valid); 
   assign status_done = 1'b0; // Needs valid done signal from SGU/Predictor
 

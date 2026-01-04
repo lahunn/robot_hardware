@@ -94,10 +94,18 @@ module s_copu_axi_wrapper (
 
             if (s_axi_arready && ~s_axi_rvalid) begin
                 s_axi_rvalid <= 1'b1;
+                // In this simple design, we assume 1-cycle read latency from the core.
+                // If the core takes longer, we need a wait state or valid signal from core.
+                // For now, we latch the data coming back from the core.
+                s_axi_rdata  <= cfg_rdata_i; 
+                s_axi_rresp  <= 2'b00; // OKAY
             end else if (s_axi_rvalid && s_axi_rready) begin
                 s_axi_rvalid <= 1'b0;
             end
         end
+    end
+
+endmodule
     end
 
     assign s_axi_rdata = cfg_rdata_i;

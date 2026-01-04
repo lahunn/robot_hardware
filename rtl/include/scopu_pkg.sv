@@ -1,71 +1,112 @@
 // =============================================================================
 // File: scopu_pkg.sv
 // Description: Global types, constants, and structs for S-COPU Accelerator
+// Notes:
+// - Aligned to architecture_spec v1.0 (Q2.14 geometry, Q3.13 joint angles)
+// - Parameters are tied to system-level limits (P=4, MAX_SPHERES=64, etc.)
 // =============================================================================
+
+`timescale 1ns/1ps
 
 package scopu_pkg;
 
-    // -------------------------------------------------------------------------
-    // 1. Global Parameters
-    // -------------------------------------------------------------------------
-    localparam DATA_WIDTH = 32;            // 32-bit Fixed Point (Selected by User)
-    localparam FRACT_BITS = 16;            // Q16.16 Format
-    localparam SPHERE_ID_WIDTH = 12;       // Supports up to 4096 spheres per robot
-    localparam NUM_PREDICTORS = 4;         // P=4 Parallel Hash Units
-    localparam NUM_CDUS = 4;               // 4 Parallel Collision Detection Units
-    
-    // Memory Sizes
-    localparam CHT_ADDR_WIDTH = 10;        // 4KB CHT -> ~1024 Entries (32-bit)
-    localparam OCTREE_ADDR_WIDTH = 10;     // Local SRAM for Octree (Configurable)
+  // -------------------------------------------------------------------------
+  // 1. Global Parameters (aligned to spec)
+  // -------------------------------------------------------------------------
+  localparam int PARALLELISM = 4;  // P lanes
+  localparam int NUM_CDUS = 4;     // Number of CDU cores
+  localparam int MAX_SPHERES = 64;  // Max spheres per robot
+  localparam int MAX_LINKS = 16;  // Max link count
+  localparam int JOINT_DOF = 7;  // 7-DOF arm
 
-    // -------------------------------------------------------------------------
-    // 2. Data Types & Structs
-    // -------------------------------------------------------------------------
-    
-    // [Type 1] Fixed Point Number
-    typedef logic signed [DATA_WIDTH-1:0] fix32_t;
+  localparam int SPHERE_IDX_W = $clog2(MAX_SPHERES);  // =6
+  localparam int LINK_IDX_W = $clog2(MAX_LINKS);  // =4
 
-    // [Type 2] Input: Link Transformation Matrix (Simplification for FK)
-    // 假设上游已经把关节角转换为了每个 Link 的变换矩阵 T 和 R
+  localparam int CHT_DEPTH = 4096;  // 4KB, 8-bit entries
+  localparam int CHT_ADDR_W = $clog2(CHT_DEPTH);  // =12
+
+  localparam int SRAM_WIDTH = 256;  // Wide-word geom SRAM
+  localparam int OCTREE_ADDR_WIDTH = 10;  // Placeholder (configurable)
+
+  localparam int VERSION_ID = 32'h0100_0000;  // G_VERSION reset value
+
+  // -------------------------------------------------------------------------
+  // 2. Numeric Formats
+  // -------------------------------------------------------------------------
+  // Geometry / pose: Q2.14 signed
+  typedef logic signed [15:0] fp16_q214_t;
+
+  // Joint angles: Q3.13 signed
+  typedef logic signed [15:0] fp16_q313_t;
+
+  // Intermediate math / counters: Q16.16 signed (for internal precision)
+  typedef logic signed [31:0] fp32_q1616_t;
+
+  // -------------------------------------------------------------------------
+  // 3. Data Types & Structs (per spec 4.3/4.5)
+  // -------------------------------------------------------------------------
+
+  // Input joint angles packet (112b)
+  typedef struct packed {
+    fp16_q313_t [JOINT_DOF-1:0] angles;  // packed: [6:0] of [15:0]
+  } joint_angles_t;
+
+  // Pose packet: 3x3 R + t + link_id (row-major)
+  typedef struct packed {
+    fp16_q214_t            r00,     r01, r02;
+    fp16_q214_t            r10,     r11, r12;
+    fp16_q214_t            r20,     r21, r22;
+    fp16_q214_t            tx,      ty,  tz;
+    logic [LINK_IDX_W-1:0] link_id;
+        logic [3:0]            _padding; // Align to 200 bits (25 bytes)
+    } pose_t;
+
+    // Sphere geometry flowing SGU -> Predictor -> Dispatcher (75b)
     typedef struct packed {
-        fix32_t t_x, t_y, t_z;      // Translation Vector
-        fix32_t r00, r01, r02;      // Rotation Matrix Row 0
-        fix32_t r10, r11, r12;      // Rotation Matrix Row 1
-        fix32_t r20, r21, r22;      // Rotation Matrix Row 2
-        logic [SPHERE_ID_WIDTH-1:0] base_sphere_id; // Start ID for this link
-        logic [7:0] count;          // How many spheres on this link
-    } link_transform_t;
+        fp16_q214_t              cx;
+        fp16_q214_t              cy;
+        fp16_q214_t              cz;
+        fp16_q214_t              radius_sq;   // Precomputed radius^2
+        logic [SPHERE_IDX_W-1:0] sphere_idx;  // Local sphere idx (per robot)
+        logic [LINK_IDX_W-1:0]   link_id;     // Owning link
+        logic                    valid;       // Lane-valid mask
+    } sphere_geo_t;
 
-    // [Type 3] Sphere Coordinate (Inter-module Payload)
-    // Used between SGU -> Predictor -> Dispatcher -> CDU
+    // Predictor internal packet
     typedef struct packed {
-        fix32_t center_x;
-        fix32_t center_y;
-        fix32_t center_z;
-        fix32_t radius_sq;          // Pre-computed Radius Squared (Optim for CDU)
-        logic [SPHERE_ID_WIDTH-1:0] global_id;
-    } sphere_data_t;
+        sphere_geo_t geo;
+        logic        is_potential_coll;  // 1 if score >= threshold
+    } pred_packet_t;
 
-    // [Type 4] Prediction Meta-data
+    // CDU task packet (aligned to 80b for convenience)
     typedef struct packed {
-        sphere_data_t sphere;
-        logic is_safe;              // 1 = Safe (Pruned), 0 = Potential Collision
-    } prediction_pkt_t;
+        logic                    valid;
+        logic [LINK_IDX_W-1:0]   link_id;
+        logic [SPHERE_IDX_W-1:0] sphere_idx;
+        fp16_q214_t              cx;
+        fp16_q214_t              cy;
+        fp16_q214_t              cz;
+        fp16_q214_t              radius_sq;
+        logic [4:0]              _padding; // Align to 80 bits (10 bytes)
+    } cdu_task_t;
 
-    // [Type 5] Octree Node (Compact Format for SRAM)
-    // Reference: MPAccel OOCD uses 24-bit, we align to 32-bit for standard SRAM
-    // Format: | 8-bit Valid Mask | 8-bit Leaf Mask | 16-bit Child Pointer |
+    // Result packet for tx_data
     typedef struct packed {
-        logic [7:0]  valid_mask;    // Which of the 8 children exist/occupied
-        logic [7:0]  leaf_mask;     // Which of the 8 children are leaf nodes
-        logic [15:0] child_ptr;     // Base address for children nodes in SRAM
-    } octree_node_t;
+        logic        collision;
+        logic [30:0] padding;
+    } result_t;
 
-    // [Type 6] AABB for CDU internal calculation
-    typedef struct packed {
-        fix32_t min_x, max_x;
-        fix32_t min_y, max_y;
-        fix32_t min_z, max_z;
-    } aabb_t;
+    // Octree node format (24b Dadu-P style)
+  typedef struct packed {
+    logic [15:0] child_status;    // 2b per child: 00 empty, 01 inner, 10 leaf
+    logic [7:0]  child_base_idx;  // Base address for child group
+  } octree_node_t;
+
+  // AABB for CDU internal calculation (geometry precision)
+  typedef struct packed {
+    fp16_q214_t min_x, max_x;
+    fp16_q214_t min_y, max_y;
+    fp16_q214_t min_z, max_z;
+  } aabb_t;
 
 endpackage

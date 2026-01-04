@@ -1,10 +1,17 @@
 // =============================================================================
 // File: priority_queue.sv
-// Description: FIFO for Collision Queue
+// Description: Priority/Collision Queue for dispatcher
 // Project: S-COPU Hardware Accelerator
+// Notes:
+// - Queues pred_packet_t or cdu_task_t based on collision priority
+// - Imports scopu_pkg (pred_packet_t, cdu_task_t)
 // =============================================================================
 
-module priority_queue (
+`timescale 1ns/1ps
+
+module priority_queue
+    import scopu_pkg::*;
+(
     input  logic clk,
     input  logic rst_n
 );

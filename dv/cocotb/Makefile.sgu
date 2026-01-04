@@ -1,0 +1,16 @@
+# Makefile for SGU verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+
+VERILOG_SOURCES = $(shell cat sgu.f)
+
+# TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
+TOPLEVEL ?= sphere_gen_top
+
+# MODULE is the basename of the Python test file
+MODULE ?= tests.test_sgu
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

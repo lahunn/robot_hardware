@@ -1,0 +1,19 @@
+# Makefile for Common Modules Verification
+
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+
+# Source files
+VERILOG_SOURCES += $(PWD)/../../rtl/common/skid_buffer.sv
+VERILOG_SOURCES += $(PWD)/../../rtl/common/sync_fifo.sv
+VERILOG_SOURCES += $(PWD)/../../rtl/common/arbiter_rr.sv
+
+# We need to run separate tests for each module because they are top-levels
+# But Cocotb Makefile usually expects one TOPLEVEL.
+# We can use a wrapper or just override from command line.
+# Here we will default to skid_buffer, but allow override.
+
+TOPLEVEL ?= skid_buffer
+MODULE ?= tests.test_common_modules
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

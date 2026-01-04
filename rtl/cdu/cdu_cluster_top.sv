@@ -1,14 +1,43 @@
 // =============================================================================
 // File: cdu_cluster_top.sv
-// Description: Cluster Wrapper for multiple CDUs
+// Description: Cluster Wrapper for 4 parallel Collision Detection Units
 // Project: S-COPU Hardware Accelerator
+// Notes:
+// - Manages PARALLELISM=4 CDU cores
+// - Receives cdu_task_t packets via dispatcher
+// - Aggregates results and reports collisions
+// - Imports scopu_pkg (PARALLELISM, cdu_task_t, result_t)
 // =============================================================================
 
-module cdu_cluster_top (
-    input  logic clk,
-    input  logic rst_n
+`timescale 1ns/1ps
+
+module cdu_cluster_top
+    import scopu_pkg::*;
+(
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic        global_stop,
+
+    // Configuration (Octree)
+    input  logic        cfg_write_en,
+    input  logic [OCTREE_ADDR_WIDTH-1:0] cfg_addr,
+    input  logic [31:0] cfg_wdata,
+
+    // Task Input
+    input  logic        task_valid,
+    output logic        task_ready,
+    input  cdu_task_t   task_data,
+
+    // Results
+    output logic [NUM_CDUS-1:0]    collision_flags,
+    output logic [SPHERE_IDX_W-1:0] collision_ids [NUM_CDUS-1:0]
 );
 
     // Module logic here
+    assign task_ready = 1'b0;
+    assign collision_flags = '0;
+    for (genvar i=0; i<NUM_CDUS; i++) begin
+        assign collision_ids[i] = '0;
+    end
 
 endmodule

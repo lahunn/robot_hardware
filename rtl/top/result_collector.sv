@@ -1,10 +1,18 @@
 // =============================================================================
 // File: result_collector.sv
-// Description: Collects results from CDUs and handles global stop
+// Description: Result aggregation from CDU cluster and global stop control
 // Project: S-COPU Hardware Accelerator
+// Notes:
+// - Collects result_t from CDU_CLUSTER_TOP
+// - Implements early exit / global stop on collision
+// - Imports scopu_pkg (result_t, PARALLELISM)
 // =============================================================================
 
-module result_collector (
+`timescale 1ns/1ps
+
+module result_collector
+    import scopu_pkg::*;
+(
     input  logic clk,
     input  logic rst_n
 );

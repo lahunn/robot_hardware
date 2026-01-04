@@ -4,7 +4,12 @@
 //              Includes Link Look-Up Table (LLUT) and Assembly Buffer.
 // =============================================================================
 
-module local_geom_sram import scopu_pkg::*; (
+`timescale 1ns/1ps
+
+module local_geom_sram 
+    import scopu_pkg::*,
+           fixed_point_pkg::*;
+(
     input  logic        clk,
     input  logic        rst_n,
 
@@ -15,10 +20,11 @@ module local_geom_sram import scopu_pkg::*; (
     
     // Read Port (Wide for SGU)
     input  logic        read_req_i,
-    input  logic [3:0]  link_id_i,  // Current Link
-    input  logic [5:0]  burst_cnt_i, // Burst offset
-    output logic [255:0] rdata_o,   // 4 Spheres (64-bit each)
-    output logic [5:0]   total_spheres_o // For this link
+    input  logic [3:0]  link_id_i,   // Current Link
+    input  logic [5:0]  row_idx_i,   // Relative row index for this link (0, 1, 2...)
+    
+    output logic [255:0] rdata_o,    // 4 Spheres (64-bit each)
+    output logic [5:0]   count_o     // Total sphere count for this link (from LLUT)
 );
 
     // -------------------------------------------------------------------------
@@ -26,8 +32,8 @@ module local_geom_sram import scopu_pkg::*; (
     // Stores {Start_Row, Count} for each of 16 links
     // -------------------------------------------------------------------------
     typedef struct packed {
-        logic [3:0] start_row; // 0-15
-        logic [5:0] count;     // 0-63
+        logic [3:0] start_row; // 0-15 (SRAM row index)
+        logic [5:0] count;     // 0-63 (Total spheres)
     } llut_entry_t;
 
     llut_entry_t [15:0] llut;
@@ -42,6 +48,7 @@ module local_geom_sram import scopu_pkg::*; (
 
     // -------------------------------------------------------------------------
     // 3. Main SRAM (256-bit x 16)
+    // 16 rows * 4 spheres/row = 64 spheres total (MAX_SPHERES)
     // -------------------------------------------------------------------------
     logic [255:0] mem [15:0];
 
@@ -52,29 +59,36 @@ module local_geom_sram import scopu_pkg::*; (
         if (!rst_n) begin
             asm_ptr <= '0;
             sram_we <= 1'b0;
-            // Reset LLUT? Maybe not necessary if cfg overwrites.
+            sram_wr_addr <= '0;
+            asm_buf <= '0;
+            for (int i=0; i<16; i++) begin
+                llut[i] <= '0;
+            end
         end else begin
-            sram_we <= 1'b0; // Pulse
+            sram_we <= 1'b0; // Default
 
             if (cfg_we_i) begin
                 // Decode Address
-                // 0x000 - 0x07F: LLUT Config (128 bytes)
-                // 0x080 - .... : Sphere Data
+                // 0x000 - 0x07F: LLUT Config (128 bytes) -> 16 entries * 4 bytes (padded) ? 
+                // Let's assume simple mapping: addr[5:2] is link index.
                 
                 if (cfg_addr_i < 12'h080) begin
-                    // Writing LLUT (Each entry is 16 bits?)
-                    // Simplified: Assume 32-bit write updates one entry
-                    // Addr >> 2 = Index
-                    int idx = cfg_addr_i[5:2];
-                    llut[idx] <= cfg_wdata_i[9:0]; // {start_row, count}
+                    // Writing LLUT
+                    // Format of wdata: {22'b0, start_row[3:0], count[5:0]}
+                    // Assign directly to the packed struct element
+                    llut[cfg_addr_i[5:2]] <= cfg_wdata_i[9:0];
                 end else begin
                     // Writing Sphere Data to Buffer
-                    // Simplistic Assembly: Fill buffer then write
+                    // 0x080 base. 
+                    // We fill asm_buf 32-bits at a time.
+                    // asm_ptr counts 0..7.
                     asm_buf[32*asm_ptr +: 32] <= cfg_wdata_i;
                     
-                    if (asm_ptr == 7) begin
-                        asm_ptr <= 0;
-                        sram_wr_addr <= (cfg_addr_i - 12'h080) >> 5; // Calculate Row
+                    if (asm_ptr == 3'd7) begin
+                        asm_ptr <= '0;
+                        // Calculate SRAM Row Address from config address
+                        // (Addr - Base) / 32 bytes per row
+                        sram_wr_addr <= (cfg_addr_i - 12'h080) >> 5; 
                         sram_we <= 1'b1;
                     end else begin
                         asm_ptr <= asm_ptr + 1;
@@ -84,26 +98,33 @@ module local_geom_sram import scopu_pkg::*; (
         end
     end
 
-    if (sram_we) begin
-        mem[sram_wr_addr] <= asm_buf;
+    // Synchronous Write to Memory
+    always_ff @(posedge clk) begin
+        if (sram_we) begin
+            mem[sram_wr_addr] <= asm_buf;
+        end
     end
 
     // -------------------------------------------------------------------------
     // Read Logic (SGU)
     // -------------------------------------------------------------------------
-    logic [3:0] start_row;
+    
+    logic [3:0] abs_row_addr;
     
     always_comb begin
-        start_row = llut[link_id_i].start_row;
-        total_spheres_o = llut[link_id_i].count;
+        // Calculate absolute row address
+        // Start Row of Link + Relative Row Index
+        abs_row_addr = llut[link_id_i].start_row + row_idx_i[3:0];
+        count_o      = llut[link_id_i].count;
     end
 
-    logic [3:0] final_addr;
-    assign final_addr = start_row + burst_cnt_i;
-
-    always_ff @(posedge clk) begin
-        if (read_req_i) begin
-            rdata_o <= mem[final_addr];
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rdata_o <= '0;
+        end else begin
+            if (read_req_i) begin
+                rdata_o <= mem[abs_row_addr];
+            end
         end
     end
 

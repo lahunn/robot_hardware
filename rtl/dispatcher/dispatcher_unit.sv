@@ -1,10 +1,19 @@
 // =============================================================================
 // File: dispatcher_unit.sv
-// Description: Dispatcher Top Level
+// Description: Dispatcher Top Level - Task routing and load balancing
 //              Contains Q_COLL, Q_NONCOLL, and Arbitration Logic
+// Notes:
+// - Receives pred_packet_t from predictor pipeline
+// - Routes to cdu_task_t output toward CDU cluster
+// - Implements fairness and priority queuing
+// - Imports scopu_pkg (sphere_geo_t, pred_packet_t, cdu_task_t, PARALLELISM)
 // =============================================================================
 
-module dispatcher_unit import scopu_pkg::*; (
+`timescale 1ns/1ps
+
+module dispatcher_unit 
+    import scopu_pkg::*;
+(
     input  logic        clk,
     input  logic        rst_n,
     input  logic        global_stop,
@@ -12,12 +21,6 @@ module dispatcher_unit import scopu_pkg::*; (
     // Control from Global CSR
     input  logic        all_preds_done_i,
 
-    // From Predictor
-    input  logic        pred_valid, // Ignored in wide interface? 
-    // Actually, Predictor connects directly to Queues via specialized interfaces
-    // See spec 5.2.1: CP outputs directly to Queues.
-    // This wrapper needs to expose Queue write ports to the outside.
-    
     // Queue Write Interfaces (From Predictor)
     input  logic            q_coll_we_i,
     input  cdu_task_t       q_coll_wdata_i,
@@ -65,7 +68,8 @@ module dispatcher_unit import scopu_pkg::*; (
         .full    (q_coll_full_o),
         .re      (q_coll_re),
         .rdata   (q_coll_rdata),
-        .empty   (q_coll_empty)
+        .empty   (q_coll_empty),
+        .count   ()
     );
 
     // Q_NONCOLL (Asymmetric FIFO, Depth 16 lines = 64 tasks)

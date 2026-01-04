@@ -1,0 +1,6 @@
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <property name="random_seed" value="1767514163" />
+    <testcase name="test_sgu_basic_flow" classname="tests.test_sgu" file="/home/lanh/project/robot_hardware/s_copu_project/dv/cocotb/tests/test_sgu.py" lineno="89" time="0.002712726593017578" sim_time_ns="180.001" ratio_time="66354.27265811215" />
+  </testsuite>
+</testsuites>

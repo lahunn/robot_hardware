@@ -29,8 +29,8 @@ module asymmetric_fifo import scopu_pkg::*; (
     logic [319:0] mem [DEPTH-1:0];
 
     // Pointers
-    logic [ADDR_WIDTH:0] wr_ptr; // Line pointer
-    logic [ADDR_WIDTH+1:0] rd_ptr; // Entry pointer (2 bits for sub-word selection)
+    logic [ADDR_WIDTH:0] wr_ptr; // Line pointer (with wrap bit)
+    logic [ADDR_WIDTH+2:0] rd_ptr; // Entry pointer (with wrap bit)
 
     // Internal Signals
     logic [ADDR_WIDTH:0] wr_addr, rd_line_addr;
@@ -38,7 +38,7 @@ module asymmetric_fifo import scopu_pkg::*; (
     logic [319:0]        rd_line_data;
 
     assign wr_addr = wr_ptr[ADDR_WIDTH:0];
-    assign rd_line_addr = rd_ptr[ADDR_WIDTH+1:2]; // Upper bits are line index
+    assign rd_line_addr = rd_ptr[ADDR_WIDTH+2:2]; // Upper bits are line index
     assign rd_sub_addr  = rd_ptr[1:0];          // Lower 2 bits are sub-word index
 
     // -------------------------------------------------------------------------
@@ -89,17 +89,10 @@ module asymmetric_fifo import scopu_pkg::*; (
     // Full/Empty Logic (Careful with different pointer widths)
     // Convert rd_ptr to line units for comparison
     logic [ADDR_WIDTH:0] rd_ptr_line;
-    assign rd_ptr_line = rd_ptr[ADDR_WIDTH+1:2];
+    assign rd_ptr_line = rd_ptr[ADDR_WIDTH+2:2];
 
     assign full_o  = (wr_ptr[ADDR_WIDTH-1:0] == rd_ptr_line[ADDR_WIDTH-1:0]) && 
                      (wr_ptr[ADDR_WIDTH] != rd_ptr_line[ADDR_WIDTH]);
-    
-    assign empty_o = (wr_ptr[ADDR_WIDTH:0] == rd_ptr_line[ADDR_WIDTH:0]) &&
-                     (rd_ptr[1:0] == 2'b00); // Only empty if we are at start of line? 
-                     // Wait, this is tricky. 
-                     // Simplified: Empty if Write Ptr == Read Ptr (Line) AND Read Sub == 0
-                     // Actually, if we wrote 1 line, we have 4 items. 
-                     // Read ptr increments 0,1,2,3. At 4, it matches Write Ptr 1 (in line units).
     
     // Better Full/Empty logic:
     // Compare Rd_Ptr (Entry units) with Wr_Ptr * 4 (Entry units)
@@ -107,12 +100,8 @@ module asymmetric_fifo import scopu_pkg::*; (
     logic [ADDR_WIDTH+2:0] rd_ptr_extended;
     
     assign wr_ptr_expanded = {wr_ptr, 2'b00};
-    assign rd_ptr_extended = {1'b0, rd_ptr};
+    assign rd_ptr_extended = rd_ptr;
 
-    // This is getting complicated. Let's stick to Line-based Full, Entry-based Empty.
-    // FIFO is Full if Lines are full.
-    // FIFO is Empty if Rd catches up to Wr (in total entries).
-    
     assign empty_o = (wr_ptr_expanded == rd_ptr_extended);
     
     // Prog Full
