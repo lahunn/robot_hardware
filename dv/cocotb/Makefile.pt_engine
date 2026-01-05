@@ -1,0 +1,19 @@
+# Makefile for Parallel Transform Engine Verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+
+VERILOG_SOURCES = $(shell cat utils/pt_engine.f)
+
+# TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
+TOPLEVEL ?= parallel_transform_engine
+
+# MODULE is the basename of the Python test file
+MODULE ?= tests.test_pt_engine
+
+SIM_BUILD ?= sim_build
+COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

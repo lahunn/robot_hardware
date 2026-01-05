@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: skid_buffer.sv
 // Description: Pipeline handshake buffer (Skid Buffer)

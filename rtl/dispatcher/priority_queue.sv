@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: priority_queue.sv
 // Description: Priority/Collision Queue for dispatcher

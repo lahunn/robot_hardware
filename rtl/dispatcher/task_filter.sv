@@ -1,3 +1,4 @@
+// Implementation Stage: Placeholder
 // =============================================================================
 // File: task_filter.sv
 // Description: Filters out Safe spheres

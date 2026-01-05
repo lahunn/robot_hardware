@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: fixed_point_pkg.sv
 // Description: Fixed point math utilities (saturation, rounding, format convert)

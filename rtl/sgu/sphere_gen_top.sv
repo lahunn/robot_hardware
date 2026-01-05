@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: sphere_gen_top.sv
 // Description: Sphere Generation Unit Top Level (FK + Parallel Transform)
@@ -63,11 +64,17 @@ module sphere_gen_top
   // 1. FK Engine Instance
   // -------------------------------------------------------------------------
   fk_engine u_fk_engine (
-    .clk         (clk),
-    .rst_n       (rst_n),
-    .valid_i     (angles_valid_i),
-    .ready_o     (angles_ready_o),
-    .angles_i    (angles_data_i),
+    .clk     (clk),
+    .rst_n   (rst_n),
+    .valid_i (angles_valid_i),
+    .ready_o (angles_ready_o),
+    .angles_i(angles_data_i),
+
+    // Config Interface
+    .cfg_we_i   (cfg_we_i),
+    .cfg_addr_i (cfg_addr_i),
+    .cfg_wdata_i(cfg_wdata_i),
+
     .pose_valid_o(fk_pose_valid),
     .pose_ready_i(fk_pose_ready),
     .pose_data_o (fk_pose_data)
@@ -111,7 +118,8 @@ module sphere_gen_top
     fk_pose_ready  = 1'b0;
     sram_read_req  = 1'b0;
     sram_link_id   = fk_pose_data.link_id;
-    sram_row_idx   = current_row;
+    // In IDLE, we always start reading from relative row 0.
+    sram_row_idx   = (state == IDLE) ? 6'd0 : current_row;
 
     // Pipeline inputs (default)
     pt_valid_in    = sram_req_d1;
@@ -123,8 +131,6 @@ module sphere_gen_top
     case (state)
       IDLE: begin
         if (fk_pose_valid) begin
-          // Start fetching if there are spheres on this link
-          // Note: sram_count is available combinatorially from sram_link_id
           if (sram_count > 0) begin
             next_state    = FETCH;
             sram_read_req = 1'b1;  // Request first row immediately
@@ -137,23 +143,9 @@ module sphere_gen_top
 
       FETCH: begin
         // Continue fetching rows
-        // We assume downstream is always ready for now (no backpressure from PT yet)
-        // If we need backpressure, we check ready_i (but PT has 1 cycle latency)
-
-        // Calculate if this is the last row
-        // spheres_processed tracks how many we HAVE processed (initially 0)
-        // In this cycle we are requesting 'current_row'
-
-        // Logic:
-        // We request one row per cycle.
-        // We stop when all spheres are requested.
-
         sram_read_req = 1'b1;
-
+        
         // Check if we are done requesting
-        // Each row has 4 spheres.
-        // If (current_row + 1) * 4 >= sram_count, this is the last request.
-
         if (((current_row + 1) << 2) >= sram_count) begin
           // Done requesting for this link
           fk_pose_ready = 1'b1;  // Consume the pose
@@ -174,12 +166,7 @@ module sphere_gen_top
       state             <= IDLE;
       current_row       <= '0;
       spheres_processed <= '0;
-      global_sphere_cnt <= '0;  // Reset per robot? Or per frame? 
-                                // Ideally reset per frame (angles_valid_i start)
-                                // For now, let's assume it resets when angles_valid_i comes?
-                                // Actually, fk_engine handles the frame. 
-                                // We need to know when a new frame starts to reset global_sphere_cnt.
-                                // Let's assume link_id == 0 means new frame for now.
+      global_sphere_cnt <= '0;
     end else begin
       state <= next_state;
 
@@ -221,13 +208,6 @@ module sphere_gen_top
       if (sram_read_req) begin
         pose_d1     <= fk_pose_data;
         base_idx_d1 <= global_sphere_cnt;  // Base index for this batch
-
-        // Calculate Valid Mask
-        // Total spheres on link: sram_count
-        // Spheres processed so far (before this batch): spheres_processed (in FETCH state logic, this is updated next cycle)
-        // Wait, 'spheres_processed' in the state machine is updated for the NEXT cycle.
-        // In the current cycle, we need to know how many are left.
-        // Let's use a temporary variable.
 
         // Logic:
         // remaining = sram_count - (current_row * 4)

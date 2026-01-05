@@ -5,7 +5,7 @@
 ../../rtl/common/arbiter_rr.sv
 ../../rtl/common/skid_buffer.sv
 ../../rtl/common/sync_fifo.sv
-../../rtl/sgu/sin_cos_lut.sv
+../../rtl/sgu/sin_cos_poly.sv
 ../../rtl/sgu/fk_engine.sv
 ../../rtl/sgu/local_geom_sram.sv
 ../../rtl/sgu/parallel_transform_engine.sv

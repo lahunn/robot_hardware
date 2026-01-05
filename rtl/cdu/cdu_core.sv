@@ -1,3 +1,4 @@
+// Implementation Stage: Placeholder
 // =============================================================================
 // File: cdu_core.sv
 // Description: Collision Detection Unit (AABB + Octree traversal)

@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: arbiter_rr.sv
 // Description: Round-Robin Arbiter

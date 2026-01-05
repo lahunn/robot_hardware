@@ -368,9 +368,6 @@ SGU 的主要功能分为两个阶段：
 ### 5.1.2 Module Interface (接口定义)
 
 SGU 接口增加了 **Configuration Port**，用于通过 AXI4-Lite 总线或本地适配器初始化机器人模型参数（包括 DH 参数和球体几何）。
-
-
-
 ```
 module sphere_gen_unit import scopu_pkg::*; (
     input  logic           clk,
@@ -445,9 +442,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 2. **Burst Reading**: 启动一个计数器 `burst_cnt`。
 
    - SRAM Read Address:
-
-     
-
+   
      $$Addr_{SRAM} = Start\_Row\_Addr + burst\_cnt$$
 
    - 每周期 `burst_cnt` 加 1，直到读取的球体数量覆盖 `Sphere_Count`。
@@ -469,102 +464,11 @@ module sphere_gen_unit import scopu_pkg::*; (
   3. 当 Buffer 填满，或检测到 Host 发出的 `COMMIT` 指令（或地址跳转）时，SGU 触发一次宽字 SRAM 写操作 (`mem_we = 1`)，将 Buffer 内容写入 `Start_Row_Addr` 指向的物理行。
 - **Alignment Constraint**: 软件需保证每个 Link 的球体数据从新的物理行起始位置开始写入 (256-bit Aligned)。
 
-### 5.1.4 Parallel Transform Engine (并行变换引擎)
-
-该引擎是 SGU 的算力核心。为了在保持 $P=4$ 高吞吐率的同时最小化硬件复杂度，引擎采用 **"Single Pose Per Cycle" (SPPC)** 的 SIMD 执行策略。
-
-#### 1. Architecture Strategy (架构策略)
-
-为了避免在计算流水线中引入昂贵的多路选择器 (MUX) 和多套位姿寄存器，我们制定如下数据流规则：
-
-- **Pose Consistency Constraint (位姿一致性约束)**: 在任意给定的时钟周期内，所有 4 个计算通道 (Lanes) 只能使用**同一套**位姿矩阵 ($\mathbf{R}, \mathbf{t}$)。
-- **Boundary Padding (边界填充)**: 当某个 Link 的球体数量不是 4 的倍数时（例如 Link N 只有 3 个球），该周期的剩余通道 (Lane 3) 将被标记为无效 (Invalid/Bubble)。Link N+1 的数据将在**下一个**时钟周期，等待位姿寄存器更新为 Pose N+1 后开始处理。
-
-#### 2. Hardware Structure (硬件结构)
-
-每个计算通道包含 2 级流水线，配合全局广播的位姿影子寄存器。
-
-- **Global Components (Shared by all lanes)**:
-  - **Active Pose Register**: 存储当前正在处理的 Link 的变换矩阵。
-    - `curr_R` (9 x 16-bit Q2.14)
-    - `curr_t` (3 x 16-bit Q2.14)
-  - **Pose Buffer**: 预取下一个 Link 的位姿，掩盖 Pose 切换带来的延迟。
-- **Per-Lane Micro-architecture (Lane 0 ~ 3)**:
-  - **Input**: `loc_x`, `loc_y`, `loc_z` (来自 SRAM), 以及全局广播的 `curr_R`, `curr_t`。
-  - **Stage 1: Rotation (Multiplication & Summation)**:
-    - 执行 9 次乘法并累加: $rot\_val = \sum (coord \times r_{ij})$。
-    - *Format*: Q2.14 $\times$ Q2.14 $\to$ Q4.28 $\to$ Q2.14。
-  - **Stage 2: Translation & Rounding**:
-    - 加平移并截断输出: $res = rot\_val + t$。
-  - **Data Gating**: 如果 `valid_mask[lane]` 为 0，该 Lane 的流水线寄存器时钟被门控 (Clock Gated) 以节省动态功耗，输出强制为 0。
-
-#### 3. Execution Flow Example (执行流示例)
-
-假设 Link A 有 3 个球体，Link B 有 4 个球体。
-
-- **Cycle $T$ (Processing Link A)**:
-  - **Pose Reg**: Loaded with **Pose A**.
-  - **SRAM**: 读取 Link A 的 Row 0 (包含 Sphere 0, 1, 2, x).
-  - **Lanes**:
-    - Lane 0: Transform Sphere A_0 (Valid)
-    - Lane 1: Transform Sphere A_1 (Valid)
-    - Lane 2: Transform Sphere A_2 (Valid)
-    - Lane 3: **Idle / Invalid Bubble**
-  - **Control**: 检测到 Link A 结束，触发 Pose Update。
-- **Cycle $T+1$ (Switching)**:
-  - *Pipeline Flush/Stall*: 如果 Pose Buffer 已准备好 Pose B，只需 1 个周期的切换开销；否则等待 Host 输入。
-- **Cycle $T+2$ (Processing Link B)**:
-  - **Pose Reg**: Updated to **Pose B**.
-  - **SRAM**: 读取 Link B 的 Row 0 (包含 Sphere 0, 1, 2, 3).
-  - **Lanes**:
-    - Lane 0~3: Transform Sphere B_0 ~ B_3 (All Valid).
-
-#### 4. Control Logic & Valid Masking (控制逻辑与掩码)
-
-为了实现上述策略，SGU 控制器维护以下逻辑：
-
-
-
-```
-// 伪代码描述 Valid Mask 生成逻辑
-always_comb begin
-    // 计算当前 Burst 理论上包含的剩余球体数
-    logic [signed_width:0] rem_spheres;
-    rem_spheres = Current_Link_Total_Count - (burst_cnt * 4);
-
-    if (rem_spheres >= 4) begin
-        lane_mask = 4'b1111;
-    end else if (rem_spheres <= 0) begin
-        lane_mask = 4'b0000;
-    end else begin
-        case (rem_spheres[1:0])
-            2'd1: lane_mask = 4'b0001;
-            2'd2: lane_mask = 4'b0011;
-            2'd3: lane_mask = 4'b0111;
-            default: lane_mask = 4'b0000;
-        endcase
-    end
-end
-```
-
-- **Lane Mask** 信号会伴随数据流经 2 级流水线，最终驱动 `sphere_geo_t.valid` 输出。
-- **Predictor** 和 **Dispatcher** 会根据这个 valid 信号，忽略无效的 Bubble 数据，不进行哈希计算和任务分发。
-
-#### 5. DSP Resource Analysis (资源分析)
-
-- **Multipliers**: $4 \text{ Lanes} \times 9 \text{ Muls} = 36$ DSPs.
-
-- **Efficiency**: 虽然在 Link 边界处可能有 1-3 个乘法器空闲（Bubble），但避免了复杂的 MUX 网络，使得这 36 个 DSP 能运行在更高的频率（例如 800MHz），从而获得更高的总吞吐量 (Total OPS)。
-
-  
-
-------
-
-### 5.1.5 Forward Kinematics (FK) Engine (正运动学引擎)
+### 5.1.4 Forward Kinematics (FK) Engine (正运动学引擎)
 
 **Forward Kinematics (FK) Engine** 是 S-COPU 几何流水线的起点。它负责执行机器人的正运动学解算，将输入的 **关节角度 (Joint Angles, $\mathcal{Q}$)** 实时转换为各连杆在世界坐标系下的 **位姿矩阵 (Link Poses, $SE(3)$)**。
 
-该模块采用硬连线（Hardwired）优化的流水线架构，专门针对标准 **DH (Denavit-Hartenberg)** 参数模型设计，能够以极低的延迟为后续的球体生成单元 (SGU) 提供骨架信息。
+该模块采用硬连线（Hardwired）优化的流水线架构，专门针对标准 **DH (Denavit-Hartenberg)** 参数模型设计，能够以极低的延迟为后续的Parallel Transform Engine 提供骨架信息。
 
 #### 1. Mathematical Model (数学模型)
 
@@ -592,31 +496,34 @@ FK Engine 基于改进的 DH 参数法。对于一个 $N$ 自由度的串联机�
 
 #### 2. Hardware Microarchitecture (硬件微架构)
 
-为了满足 800MHz 的时序要求并最小化延迟，FK Engine 摒弃了通用的 CPU 迭代计算模式，转而采用 **深度流水线化的脉动阵列 (Deeply Pipelined Systolic Array)** 结构。
+为了在满足 800MHz 时序要求的同时最小化面积，FK Engine 采用 **迭代式链式乘法 (Iterative Chain Multiplier)** 架构。
 
 #### A. Trigonometry Unit (三角函数单元)
 
-- **Implementation**: **Dual-Port ROM LUT (查找表)**。
-- **Precision**: 16-bit Q3.13 输入 (Radians) $\rightarrow$ 16-bit Q2.14 输出 (Sin/Cos)。
-- **Parallelism**: 7 个关节的正余弦值在 **1 个时钟周期** 内并行查表完成。无需使用高延迟的 CORDIC 算法。
+- **Implementation**: **Time-multiplexed 5th-Order Polynomial Approximation (分时复用五阶近似)**。
+- **Logic**: 系统仅实例化 **1 组** 高性能五阶多项式近似电路。
+- **Throughput**: 在 7 个时钟周期内依次计算并产出 $\theta_1 \dots \theta_7$ 的正余弦值。
 
 #### B. Local Matrix Generator (LMG, 局部矩阵生成器)
 
-- 每个关节拥有一个专用的 LMG 单元。
-- **Logic**: 根据查表得到的 $\sin q_i, \cos q_i$ 以及预存储在寄存器中的常量 $(a, d, \sin \alpha, \cos \alpha)$，组装 $T_{i-1}^i$。
-- **Optimization**: 由于机械臂的结构参数 $(a, d, \alpha)$ 是**编译时常量**：
-  - 若 $\alpha = 0$ 或 $90^\circ$，乘法退化为移位或取反，无需 DSP。
-  - 稀疏矩阵优化：仅计算非零元素。
+- **Input**: 接收来自 Trigonometry Unit 逐个产出的 $\sin\theta_i, \cos\theta_i$。
+- **Logic**: 将三角函数结果与预存储的常数 DH 参数（$a, d, \sin\alpha, \cos\alpha$）组装为局部变换矩阵 $T_{i-1}^i$。
+- **Optimization**: 利用 $\alpha$ 常量折叠优化，对于 $\alpha=0^\circ$ 或 $90^\circ$ 的关节，直接通过布线或取反实现，消除冗余乘法。
 
-#### C. Chain Multiplier Pipeline (链式乘法流水线)
+#### C. Iterative Chain Multiplier (迭代链式乘法器)
 
-这是计算的核心。为了计算 $T_0^1 \dots T_0^7$，我们需要 7 级级联的矩阵乘法器。
+这是实现 **“每周期一个连杆”** 吞吐目标的核心。
 
-- **Structure**: 级联结构。第 $k$ 级乘法器的输入是第 $k-1$ 级的输出 ($T_0^{k-1}$) 和当前的局部矩阵 ($T_{k-1}^k$)。
-- **Arithmetic**: **4x4 Matrix Multiplication**。
-  - 虽然是 4x4，但最后一行总是 $[0, 0, 0, 1]$，因此只需维护前三行 ($3 \times 4$)。
-  - 每个节点包含 12 个并行乘加单元 (MACs)。
-- **Latency**: 每级乘法器消耗 2-3 个流水线周期。总延迟约为 $7 \times 3 = 21$ 个周期。
+- **Implementation**: **Single Shared Matrix Multiplier (单共享矩阵乘法器)**。
+- **Structure**: 包含 1 个 4x4 矩阵乘法核心（实际优化为 3x4，节省资源）。
+- **Iterative Logic**:
+  - **Cycle 1**: 计算 $T_0^1 = T_{base} \cdot T_0^1(q_1)$。输出 $T_0^1$。
+  - **Cycle 2**: 计算 $T_0^2 = T_0^1 \cdot T_1^2(q_2)$。输出 $T_0^2$。
+  - **...**
+  - **Cycle 7**: 计算 $T_0^7 = T_0^6 \cdot T_6^7(q_7)$。输出 $T_0^7$。
+- **Flow Control**: FK Engine 作为 Master，每周期产出一个 Link Pose。如果下游 SGU 忙于处理当前 Link 的球体（Backpressure），FK Engine 将 **暂停 (Stall)** 并保持当前输出不变。
+- **Direct Streaming**: 计算结果 **直接输出** 给 SGU。
+
 
 #### 3. Precision & Data Format (精度与数据格式)
 
@@ -629,9 +536,7 @@ FK 计算对累积误差非常敏感，因此内部采用高精度，输出采�
 
 #### 4. Interface Definition (接口定义)
 
-FK Engine 连接在 Dispatcher 的最前端任务队列之后，SGU 之前。
-
-
+FK Engine 连接在 Dispatcher 的最前端任务队列之后，Parallel Transform Engine 之前。
 
 ```
 module fk_engine import scopu_pkg::*; (
@@ -639,273 +544,152 @@ module fk_engine import scopu_pkg::*; (
     input  logic           rst_n,
 
     // Input: Joint Angles from Task Queue
-    input  logic           task_valid_i,
-    input  logic [15:0]    batch_id_i,
-    input  angle_t         q_i [6:0],      // 7 Joint Angles (Q3.13)
+    input  logic           angles_valid_i,
+    output logic           angles_ready_o,
+    input  joint_angles_t  angles_i,      // 7 Joint Angles (Q3.13)
     
-    // Output: Link Poses to Sphere Generation Unit (SGU)
-    output logic           pose_valid_o,
-    output logic [15:0]    batch_id_o,
-    // 7 transforms, each containing a 3x4 matrix (Rotation + Translation)
-    output pose_matrix_t   link_poses_o [6:0] 
+    // Output: Link Poses Stream to Parallel Transform Engine (1 Link per Cycle)
+    output logic           pose_valid_o,   // 1 = Valid Link Transform
+    output pose_t          pose_data_o,    // Rotation + Translation
+    output logic [3:0]     link_id_o,      // 0..6
+    output logic           last_link_o,    // 1 = Link 7 (End of Pose)
+    
+    // Backpressure from SGU
+    input  logic           next_link_req_i // SGU Ready for next link
 );
 ```
 
-#### 5. Summary of Optimizations (优化总结)
 
-1. **Constant Folding (常量折叠)**: 利用机器人几何参数固定的特点，将通用矩阵乘法简化为特定常数乘法，减少约 40% 的 DSP 消耗。
-2. **Shared LUTs (共享查找表)**: 所有关节共享同一份正弦/余弦 ROM 副本（或双副本），利用多端口减少面积。
-3. **Output Pruning (输出剪枝)**: 仅计算 SGU 需要用到的连杆。如果某些连杆上没有挂载碰撞球体（例如基座 Link 0），则不输出其完整矩阵，仅作为中间变量传递。
+
+### 5.1.5 Parallel Transform Engine (并行变换引擎)
+
+该引擎是 SGU 的算力核心。为了在保持 $P=4$ 高吞吐率的同时最小化硬件复杂度。
+
+#### 1. Architecture Strategy (架构策略)
+
+为了避免在计算流水线中引入昂贵的多路选择器 (MUX) 和多套位姿寄存器，我们制定如下数据流规则：
+
+- **Pose Consistency Constraint (位姿一致性约束)**: 在任意给定的时钟周期内，所有 4 个计算通道 (Lanes) 只能使用**同一套**位姿矩阵 ($\mathbf{R}, \mathbf{t}$)。
+- **Boundary Padding (边界填充)**: 当某个 Link 的球体数量不是 4 的倍数时（例如 Link N 只有 3 个球），该周期的剩余通道 (Lane 3) 将被标记为无效 (Invalid/Bubble)。Link N+1 的数据将在**下一个**时钟周期，等待位姿寄存器更新为 Pose N+1 后开始处理。
+
+#### 2. Hardware Structure (硬件结构)
+
+每个计算通道包含 2 级流水线，配合全局广播的位姿影子寄存器。
+
+- **Global Components (Shared by all lanes)**:
+  - **Active Pose Register**: 存储当前正在处理的 Link 的变换矩阵。
+    - `curr_R` (9 x 16-bit Q2.14)
+    - `curr_t` (3 x 16-bit Q2.14)
+  - **Direct Interface**: 直接连接 FK Engine 的输出端口，无中间大容量 Buffer。
+- **Per-Lane Micro-architecture (Lane 0 ~ 3)**:
+  - **Input**: `loc_x`, `loc_y`, `loc_z` (来自 SRAM), 以及全局广播的 `curr_R`, `curr_t`。
+  - **Stage 1: Rotation (Multiplication & Summation)**:
+    - 执行 9 次乘法并累加: $rot\_val = \sum (coord \times r_{ij})$。
+    - *Format*: Q2.14 $\times$ Q2.14 $\to$ Q4.28 $\to$ Q2.14。
+  - **Stage 2: Translation & Rounding**:
+    - 加平移并截断输出: $res = rot\_val + t$。
+  - **Data Gating**: 如果 `valid_mask[lane]` 为 0，该 Lane 的流水线寄存器时钟被门控 (Clock Gated) 以节省动态功耗，输出强制为 0。
+
+#### 3. Execution Flow Example (执行流示例)
+
+假设 Link A 有 3 个球体，Link B 有 4 个球体。
+
+- **Cycle $T$ (Handshake Link A)**:
+  - SGU Assert `next_link_req_i`. FK Engine provides **Pose A** (Ready).
+  - SGU Latches **Pose A** and `is_last_link` flag.
+- **Cycle $T+1$ (Processing Link A)**:
+  - **SGU**: Reads SRAM (Link A, Row 0) and executes transform.
+  - **FK Engine**: Starts computing **Pose B** in parallel.
+  - **Lanes**:
+    - Lane 0~2: Valid (Sphere A_0 ~ A_2).
+    - Lane 3: Invalid Bubble.
+  - **Control**: End of Link A detected. Assert `next_link_req_i`.
+- **Cycle $T+2$ (Handshake Link B)**:
+  - FK Engine provides **Pose B** (Already computed or ready).
+  - SGU Latches **Pose B**.
+- **Cycle $T+3$ (Processing Link B)**:
+  - **SGU**: Reads SRAM (Link B, Row 0).
+  - **Lanes**: Lane 0~3 Valid.
+
+#### 4. DSP Resource Analysis (资源分析)
+
+- **Multipliers**: $4 \text{ Lanes} \times 9 \text{ Muls} = 36$ DSPs.
+
+- **Efficiency**: 虽然在 Link 边界处可能有 1-3 个乘法器空闲（Bubble），但避免了复杂的 MUX 网络，使得这 36 个 DSP 能运行在更高的频率（例如 800MHz），从而获得更高的总吞吐量 (Total OPS)。
+------
+
 
 ### 5.1.6 Control Logic & FSM (控制逻辑与状态机)
 
 SGU 控制器是一个集中式的有限状态机 (FSM)，负责管理配置与计算模式，并协调关节输入、FK 触发、SRAM 读取及流水线流控。
 
-#### 1. FSM State Definition (状态定义)
+#### FSM State Definition (状态定义)
 
 控制器维护一个 **Link 迭代计数器 (`link_idx`)** 和核心状态机：
 
 - **IDLE (空闲)**: 系统复位后的默认状态。
   - 监听 `cfg_we_i`：若有效 $\rightarrow$ `CONFIG_ACCESS`。
-  - 监听 `angles_valid_i`：若有效且无配置请求 $\rightarrow$ 锁存输入，复位 `link_idx = 0`，跳转至 `RUN_FK`。
+  - 监听 `angles_valid_i`：若有效且无配置请求 $\rightarrow$ 锁存输入，复位 `link_idx = 0`，跳转至 `WAIT_POSE`。
 - **CONFIG_ACCESS (配置访问)**: 处理 AXI4-Lite 写请求，更新 Assembly Buffer 或寄存器。
-- **RUN_FK (执行正运动学)**:
-  - *Action*: 启动 FK 引擎。
-  - *Transition*: 等待 FK 引擎完成所有 Link 的计算并写入 **Pose Buffer** 后，跳转至 `FETCH_PARAMS`。
-- **FETCH_PARAMS (参数获取)**:
-  - *Action 1*: 根据 `link_idx` 从 Pose Buffer 获取位姿 $(\mathbf{R}, \mathbf{t})$ 存入 Shadow Registers。
-  - *Action 2*: 根据 `link_idx` **异步读取** Link Look-Up Table (LLUT) 获取 `Start_Addr` 和 `Total_Count`。*(注：LLUT 实现为寄存器阵列以支持单周期读取)*
+- **WAIT_POSE (等待位姿)**:
+  - *Action*: Assert `next_link_req_i` to request next link pose from FK Engine.
+  - *Transition*: Wait for `pose_valid_o` from FK Engine.
+    - If `pose_valid_o == 1`: Latch `pose_data_o` and `last_link_o` into internal registers, then jump to `LATCH_PARAMS`.
+- **LATCH_PARAMS (参数锁存)**:
+  - *Action 1*: Update Shadow Registers with latched pose and `is_last_link` flag.
+  - *Action 2*: 根据 `link_id_o` (from FK) **异步读取** Link Look-Up Table (LLUT) 获取 `Start_Addr` 和 `Total_Count`。
   - *Pre-fetch*: 利用获取的 `Start_Addr`，**提前发出 `STREAM_RUN` 所需的第一个 SRAM 读地址**。
   - *Transition*: 下一周期无条件跳转至 `STREAM_RUN`。
 - **STREAM_RUN (流式运行)**:
   - *Action*: 持续读取 SRAM，递增 `burst_cnt`。
   - *Exit Condition*: 当当前 Link 的所有球体处理完毕：
-    - 若 `link_idx < Max_Link_Num`：`link_idx++`，返回 `FETCH_PARAMS`。
-    - 若 `link_idx == Max_Link_Num`：跳转至 `DONE`。
+    - Assert `next_link_req_i` to FK Engine (Pre-request next link).
+    - 若 `is_last_link` (Latched) 为 1：跳转至 `DONE`。
+    - 若 `is_last_link` 为 0：返回 `WAIT_POSE`。
 - **DONE (完成)**:
   - *Action*: 断言 `angles_ready_o`，完成握手。
   - *Transition*: 返回 `IDLE`。
-
-
-
 ------
 
-##### Detailed Operation in `STREAM_RUN` State
-
-`STREAM_RUN` 是 SGU 的稳态执行模式。在此状态下，FSM 将 SRAM 带宽转换为持续的球体数据流，驱动并行变换引擎。
-
-##### 1. SRAM Access Behavior (SRAM 访问行为)
-
-在 `STREAM_RUN` 状态的每个时钟周期（且无反压时），SGU 执行一次 **宽字读取 (Wide-Word Fetch)**。
-
-- Address Generation (AGU):
-
-  地址生成逻辑在当前时钟上升沿计算下一周期的读地址：
-
-  $$Addr_{next} = LLUT.Start\_Addr + burst\_cnt$$
-
-  - `burst_cnt`: 内部计数器，进入该状态时复位为 0，每成功读取一次（`!stall`）加 1。
-  - **Pre-fetch Logic**: 由于同步 SRAM 通常具有 1 个周期的读取延迟 ($T_{latency}$)，FSM 在 `FETCH_PARAMS` 状态的最后一个周期就会预发出 `burst_cnt=0` 的地址，确保进入 `STREAM_RUN` 的第一个周期 (`T0`) 数据即刻就绪。
-
-- Read Enable Control:
-
-  信号 sram_re (Read Enable) 由下游反压信号门控：
-
-  assign sram_re = (state == STREAM_RUN) && ready_i;
-
-
-
-#### 2. Lane Mapping & Workload Distribution (通道映射与负载分配)
-
-从 SRAM 读回的 **256-bit** 数据总线 (`sram_rdata`) 在逻辑上被拆分为 4 个 **64-bit** 的切片 (Chunks)，硬连线到 4 个计算通道。
-
-- **Physical Mapping**:
-
-  - **Lane 0**: `sram_rdata[63:0]`   $\rightarrow$ Transform Unit 0
-  - **Lane 1**: `sram_rdata[127:64]` $\rightarrow$ Transform Unit 1
-  - **Lane 2**: `sram_rdata[191:128]` $\rightarrow$ Transform Unit 2
-  - **Lane 3**: `sram_rdata[255:192]` $\rightarrow$ Transform Unit 3
-
-- Operational Status (通道工作状态):
-
-  在任意给定的 Burst 周期中，通道处于 Active (活跃) 或 Masked (掩蔽) 两种状态之一。这完全取决于 Valid Mask Generator 的输出。
-
-  - **Scenario A: Full Burst (中间段数据)**
-    - 条件: `Remaining_Spheres >= 4`.
-    - Status: Lane 0~3 全部 Active。`valid_o = 4'b1111`。
-    - 行为: 所有 4 个乘法流水线全速运行。
-  - **Scenario B: Tail Burst (尾部非对齐数据)**
-    - 条件: `Remaining_Spheres < 4` (例如剩余 2 个).
-    - Status:
-      - Lane 0, 1: **Active**. 执行有效变换，`valid=1`。
-      - Lane 2, 3: **Masked (Gated)**.
-        - **Input Gating**: 输入数据被强制置 0，防止无效数据在乘法器中翻转消耗动态功耗。
-        - **Output Tagging**: 输出 `valid` 位被置 0。下游模块将忽略这些数据包。
-
-#### 3. Dual-Level Pipeline Structure (双层流水线结构)
-
-几何引擎 (Geometry Engine) 采用 **“宏观-微观”双层流水线** 设计，以解决正运动学计算（高延迟）与球体生成（高吞吐）之间的速率失配问题。
-
-##### 3.1 Level 1: Macro-Pipeline (FK Execution / Setup Phase)
-
-此阶段处理 **连杆级 (Per-Link)** 数据。它构成了 SGU 的“建立时间”。
-
-- **Trigger**: FSM 状态 `RUN_FK`。
-- **Pipeline Depth**: **~21 Cycles** (取决于 5.1.5 中定义的链式乘法器深度)。
-- **Operation**:
-  1. **Input**: 7 个关节角度 (Joint Angles).
-  2. **Process**: 7 级级联矩阵乘法 ($T_0^1 \dots T_0^7$).
-  3. **Output**: 7 个连杆的位姿矩阵 ($\mathbf{R}, \mathbf{t}$)。
-- **Buffering**: 计算结果存入 **Pose Buffer**。
-- **Hiding Strategy**: 为了隐藏这 21 个周期的延迟，系统采用 **Double Buffering (双缓冲)** 机制。当 SGU 正在流式处理 **Batch $N$** 的球体时，FK 引擎已经在预计算 **Batch $N+1$** 的位姿。
-
-##### 3.2 Level 2: Micro-Pipeline (SGU Streaming Phase)
-
-此阶段处理 **球体级 (Per-Sphere)** 数据。这是 5.1.6 之前描述的核心 SIMD 流水线。
-
-- **Trigger**: FSM 状态 `STREAM_RUN`。
-- **Throughput**: 4 Spheres / Cycle。
-- **Latency**: 2 Cycles。
-- **Operation (Per Lane)**:
-  - **Stage 1 (EX1): Rotation**: $\mathbf{P} = \mathbf{R}_{curr} \cdot \mathbf{c}_{loc}$ (Multiplication & Summation).
-  - **Stage 2 (EX2): Translation & Assembly**: $\mathbf{c}_{world} = \mathbf{P} + \mathbf{t}_{curr}$ (Addition & Packing).
-
-##### 3.3 Integrated Timing Diagram (综合时序图)
-
-为了掩盖 FK 引擎较长的计算延迟（Latency），系统采用了 **Ping-Pong Buffer (双缓冲)** 机制。以下时序图展示了系统从 **Batch N (当前帧)** 过渡到 **Batch N+1 (下一帧)** 的并行操作流程。
-
-- **假设场景**:
-  - FK 计算延迟 $\approx 20$ 周期。
-  - SGU 处理完一个 Batch (所有 Link 的所有球体) 耗时 $\gg 20$ 周期（通常为 50~100 周期）。
-  - **结论**: FK 的计算延迟被 SGU 的吞吐时间完全掩盖。
-
-| **Cycle**          | **FK Engine Status (Producer)**                              | **SGU Status (Consumer)**                                    | **Description**                                              |
-| ------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| **T0 $\dots$ T19** | **Busy (Batch N)** 正在计算 Batch N 的连杆位姿矩阵 ($T_0^1 \dots T_0^7$)。 | **Idle** 等待 Batch N 的位姿数据就绪。                       | **Cold Start (冷启动)** 系统刚启动，SGU 必须等待。           |
-| **T20**            | **Write Back** 将 Batch N 的 7 个位姿写入 **Pose Buffer [Ping]**。 | **Idle** 监测到 Buffer [Ping] 有效信号。                     | **Handoff (交接)** FK 完成当前任务。                         |
-| **T21**            | **Busy (Batch N+1)** 立即开始从 Input Queue 读取 Batch N+1 的角度，开始首级矩阵乘法。 | **Fetch (Batch N)** 从 **Pose Buffer [Ping]** 读取 Link 0 的位姿参数 $(\mathbf{R}, \mathbf{t})$。 | **Parallelism Starts (并行开始)** FK 算“未来”，SGU 算“现在”。 |
-| **T22**            | **Busy (Batch N+1)** 流水线推进，计算第 2 级变换。           | **Stream (Batch N)** 根据 Link 0 位姿，发出第一组球体 (Spheres 0-3) 进入 SIMD 流水线。 | **Dual Busy (双忙)** 硬件利用率最大化。                      |
-| **T23**            | **Busy (Batch N+1)** 流水线推进...                           | **Stream (Batch N)** 发出第二组球体 (Spheres 4-7)。          | **Dual Busy**                                                |
-| $\dots$            | $\dots$                                                      | $\dots$                                                      | $\dots$                                                      |
-| **T50**            | **Busy (Batch N+1)** FK 尚未算完（假设复杂情况）或者已经算完并在等待。 | **Fetch (Batch N)** Link 0 处理完毕，切换读取 Link 1 的位姿参数。 | **Link Switching** SGU 内部状态切换。                        |
-| $\dots$            | $\dots$                                                      | $\dots$                                                      | $\dots$                                                      |
-| **T_End**          | **Idle / Wait** Batch N+1 早已算完存入 **Pose Buffer [Pong]**，等待 SGU 释放。 | **Done (Batch N)** Batch N 所有球体处理完毕，释放 Buffer [Ping]。 | **Batch Completion** 准备下一轮交接。                        |
-
-**图解分析 (Timing Analysis)**:
-
-1. **并行窗口 (Parallel Window)**: 从 **T21** 开始，FK 和 SGU 同时处于 Busy 状态。FK 利用这段时间“预取”了下一帧的计算量。
-2. **延迟隐藏 (Latency Hiding)**: 只要 SGU 处理一个 Batch 的时间长于 FK 计算一个 Batch 的时间（即 $T_{SGU\_Batch} > T_{FK\_Latency}$），FK 的 20 个周期延迟对系统吞吐率即为 **零影响**。
-3. **资源冲突 (No Conflict)**:
-   - FK 写入 Pose Buffer [Pong] (Batch N+1)。
-   - SGU 读取 Pose Buffer [Ping] (Batch N)。
-   - 两者访问不同的存储区域，无读写冲突。
-
-#### 4. Handling Downstream Back-pressure (反压处理)
-
-当 `ready_i` 变低（下游 Predictor 忙碌或 FIFO 满）时，SGU 必须在单周期内响应，以防数据丢失。
-
-- **Behavior in Stall**:
-  1. **Freeze Counter**: `burst_cnt` 保持当前值不变。
-  2. **Hold Address**: SRAM 地址总线保持当前读地址。
-  3. **Pipeline Pause**: 全局流水线使能信号 `pipe_en` 拉低。
-     - Transform Engine 中的所有寄存器（乘法输入、累加器、结果）禁止时钟翻转。
-     - Pose Shadow Register 保持锁定。
-  4. **Skid Buffer Action**: 如果使用了 Skid Buffer，SGU 可以在 `ready_i` 变低后继续吸纳 1 个周期的 SRAM 数据存入 Buffer，从而缓解 SRAM 读取延迟带来的时序压力。
-  5. **Link Switching Guard**: 在从 `STREAM_RUN` 切换回 `FETCH_PARAMS` 的过程中，FSM 会自动插入气泡或通过握手信号防止 Pose Shadow Register 在流水线清空前过早更新，确保上一个 Link 的最后几个球体使用正确的位姿计算。
-
-#### 5. Exit Condition (退出机制)
-
-控制器在每个周期检查完成条件：
-
-if ((burst_cnt + 1) * 4 >= Current_Link_Sphere_Count) && !stall
-
-一旦满足：
-
-- **SRAM 读取停止**：`sram_re` 拉低。
-- **状态跳转判定**：检查 `link_idx` 决定是回跳 `FETCH_PARAMS` 还是 `DONE`。
-
-#### 6. Critical Logic Blocks (关键逻辑块)
-
-为了支持上述状态机，控制器维护以下三个关键逻辑块：
-
-##### 6.1 Valid Mask Generator (有效掩码生成器)
-
-处理 "Link-Aligned" 策略中的尾部填充问题。
-
-- **Input**: `Total_Sphere_Count` (来自 LLUT), `current_burst_idx`.
-
-- Logic:
-
-  计算当前 Burst 剩余的球体数：rem_spheres = Total_Sphere_Count - (burst_cnt * 4).
-
-  Verilog
-
-  ```
-  always_comb begin
-      // 计算当前 Burst 理论上包含的剩余球体数
-      // 注意：需使用有符号数或扩展位宽防止下溢
-      logic [signed_width:0] rem_spheres;
-      rem_spheres = Total_Sphere_Count - (burst_cnt * 4);
-  
-      if (rem_spheres >= 4) 
-          valid_mask = 4'b1111;
-      else if (rem_spheres <= 0)
-          valid_mask = 4'b0000; // 保护逻辑：防止空 Link 或计数器异常
-      else case (rem_spheres[1:0])
-          2'd1: valid_mask = 4'b0001;
-          2'd2: valid_mask = 4'b0011;
-          2'd3: valid_mask = 4'b0111;
-          default: valid_mask = 4'b0000;
-      endcase
-  end
-  ```
-
-- **Output**: 该掩码随数据流水线传递，最终驱动 `sphere_geo_t.valid`。
-
-**6.2 SRAM Address Generation Unit (AGU)**
-
-- **Logic**: `SRAM_Addr = LLUT_Start_Addr + burst_cnt`.
-- **Optimization**: 由于 SRAM 读取有 1 周期延迟，AGU 必须提前 1 个周期发出地址。当发生 Stall 时，AGU 必须保持地址线稳定。
-
-**6.3 Assembly Buffer Controller (拼包控制器)**
-
-- **Structure**: 256-bit 寄存器 + 3-bit 计数器 (记录已写入的 32-bit 字数)。
-- **Byte Select Support**: 支持非对齐写入，通过 `cfg_word_idx` 直接映射到 Buffer 的对应段。
-
-#### 7. Handshake & Back-pressure Timing (握手与反压时序)
-
-SGU 处于流水线源头，其反压处理至关重要：
-
-- **Upstream (Joint Interface)**:
-  - `angles_ready_o` 仅在 `IDLE` 或 `DONE` 状态下为高。
-  - 一旦进入 `RUN_FK` 或 `STREAM_RUN`，SGU **不再接收** 新的 Joint Angles，直到当前 Pose 的所有 Link 处理完毕。这确保了计算的一致性。
-- **Downstream (Predictor Interface)**:
-  - 如果 `ready_i` (来自 Predictor) 变低：
-    1. **FSM**: 停留在 `STREAM_RUN` 状态，不跳转。
-    2. **Counters**: `burst_cnt` 保持不变。
-    3. **Pipeline**: 全局流水线使能信号 `pipe_en` 拉低，冻结所有内部寄存器。
-  - **Skid Buffer**: 为了改善时序，SGU 输出级建议增加一个 **Skid Buffer (微型 FIFO)**，将 SRAM 读取路径与外部 IO 路径解耦。
-
-#### 8. Summary of Control Signals (控制信号汇总)
-
-| **Signal Name**   | **Source**      | **Destination**    | **Description**                               |
-| ----------------- | --------------- | ------------------ | --------------------------------------------- |
-| `pose_latch_en`   | FSM (Fetch)     | Shadow Regs        | 更新 Pose 寄存器 ($\mathbf{R}, \mathbf{t}$)。 |
-| `sram_re`         | FSM (Stream)    | SRAM               | 读使能，受 `ready_i` 门控。                   |
-| `lane_valid_mask` | Mask Gen        | Transform Engine   | 标记当前 4 个通道的数据有效性。               |
-| `pipe_stall`      | Logic (Ready_i) | All DFFs           | 全局流水线冻结信号。                          |
-| `llut_rd_addr`    | FSM (Fetch)     | LLUT               | 查询当前 Link 的存储参数。                    |
-| `link_idx`        | FSM             | LLUT / Pose Buffer | 当前处理的连杆索引                            |
-
-------
-
-**设计意图说明 (Architect's Note):**
-
-- **无缝气泡 (Seamless Bubbles)**: 通过 `Valid Mask Generator`，我们允许在 Link 切换边界产生无效数据，而不是复杂的控制逻辑跳转。这种设计对于高频 ASIC/FPGA 实现非常友好。
-- **配置优先**: FSM 设计中隐含了配置优先原则。如果 Host 试图在计算过程中写入配置，SGU 会在当前 Pose 处理完后进入 `IDLE` 响应配置，或者设计成配置端口具有更高优先级（视具体系统总线协议而定，建议在 System Ready 握手时保证互斥）。
-- **Link 迭代的零开销**: 通过将 LLUT 设计为寄存器型存储，我们确保了 `FETCH_PARAMS` 状态只需一个时钟周期即可完成参数加载和 SRAM 预取。这意味着在处理多 Link 机器人时，Link 切换带来的流水线停顿仅为 1 个周期，极大优化了整体吞吐率。
-
-
+### 5.1.7 Pipeline Details (流水线详解)
+
+本节详细描述 SGU 从接收到新任务（Joint Angles）到流水线进入满载状态的时序行为，重点阐述 FK Engine 与 Parallel Transform Engine 之间的握手与并行机制。
+
+#### 1. Pipeline Stages (流水线级数)
+
+整个几何生成流水线可以划分为以下几个逻辑阶段：
+
+1.  **FK Calculation (FK)**: 正向运动学计算。计算一个 Link 的位姿 ($T_0^i$)。
+2.  **Pose Handshake (HS)**: 1 Cycle。FK 将世界坐标系下的变换矩阵传递给Parallel Transform Engine，Parallel Transform Engine锁存并查找 LLUT。
+3.  **SRAM Fetch (MEM)**: 1 Cycle。根据 LLUT 信息读取球体几何参数。
+4.  **Transform (EX1/EX2)**: 2 Cycles。旋转与平移计算。
+5.  **Output (WB)**: 1 Cycle。输出有效球体数据。
+
+#### 2. Startup Sequence (启动序列)
+
+当 SGU 处于 `IDLE` 状态并接收到一组新的关节角度时，启动过程如下：
+-   **T0 (Input Latch)**: SGU 锁存 `angles_i`，状态转为 `WAIT_POSE`。同时 FK Engine 开始计算 Link 0 的位姿。
+-   **T1...Tk (FK Latency)**: FK Engine 正在计算 Link 0。Parallel Transform Engine 处于等待状态 (Stall)。
+    -   *注：Link 0 通常是基座，计算很快或为固定值。*
+-   **Tk+1 (Pose Ready)**: FK Assert `pose_valid_o`。
+-   **Tk+2 (Latch & Lookup)**: Parallel Transform Engine 锁存 Link 0 的世界坐标系1，同时读取 LLUT 获取 Link 0 的球体数量 ($N_0$) 和起始地址。状态转为 `LATCH_PARAMS`。
+-   **Tk+3 (Pre-fetch)**: Parallel Transform Engine 发出 Link 0 第一个 Burst 的 SRAM 读地址。状态转为 `STREAM_RUN`。
+-   **Tk+4 (Stream Start)**: Link 0 的第一组数据从 SRAM 读出。
+-   **Tk+6 (First Output)**: Link 0 的第一组变换结果输出到 `sphere_o`。
+
+#### 3. Steady State & Link Switching (稳态与切换)
+
+一旦进入 `STREAM_RUN`，Parallel Transform Engine 满载工作。同时，FK Engine 并行计算下一个 Link 的位姿。
+-   **Parallel Execution (并行执行)**:
+    -   Parallel Transform Engine: 正在处理 Link $i$ 的球体 (Burst Reading)。
+    -   FK: 正在计算 Link $i+1$ 的位姿。
+-   **Seamless Switching (无缝切换)**:
+    -   如果 FK 计算 Link $i+1$ 的时间 **小于** Parallel Transform Engine 处理 Link $i$ 的时间：
+        -   FK 会在 Parallel Transform Engine 完成 Link $i$ 之前就绪，并等待 (Stall)。
+        -   当 Parallel Transform Engine 完成 Link $i$ (Last Burst)，立即握手接收 Link $i+1$。
+        -   **Pipeline Bubble**: 仅存在 1-2 个周期的切换开销 (Latch & Pre-fetch)，几乎实现无缝流式输出。
+    -   如果 FK 计算慢于 Parallel Transform Engine (例如 Link $i$ 只有很少球体)：
+        -   Parallel Transform Engine 完成 Link $i$ 后，必须等待 FK 完成 Link $i+1$。流水线将插入气泡。
 
 ------
 
@@ -2422,9 +2206,6 @@ module query_update_unit import scopu_pkg::*; (
     
     // Note: A state machine is needed here to handle the Read -> Wait -> Write cycle
 ```
-
-
-
 
 
 # 6. System Integration & Implementation (系统集成与实现)

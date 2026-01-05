@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: sram_banked.sv
 // Description: Banked SRAM Wrapper

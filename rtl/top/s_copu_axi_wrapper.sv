@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: s_copu_axi_wrapper.sv
 // Description: AXI4-Lite Slave Wrapper for S-COPU

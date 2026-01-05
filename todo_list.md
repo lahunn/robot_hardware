@@ -1,12 +1,29 @@
-  先读包与常量：看 include/scopu_pkg.sv 和 fixed_point_pkg.sv，核对与规格书的数值格式、数据包定义一致性，列出缺口与 TODO。
-  明确顶层接口：快速通读 top/s_copu_top.sv 与 s_copu_axi_wrapper.sv，核对 AXI4-Lite、rx/tx 流接口、irq 与文档 3.x 的要求，补全端口占位与寄存器映射框架。
-  定义全局寄存器框架：在 global_csr.sv 搭好寄存器地址表和复位值（G_CTRL/G_STATUS/...）,也能保证顶层端口与后续模块对齐。
-  从无外设依赖的流控模块入手：common/skid_buffer.sv、sync_fifo.sv、arbiter_rr.sv，确认时序/握手范式，便于在后续模块复用。
-  优先实现/梳理前端数据路径骨架：sgu/sphere_gen_top.sv + fk_engine.sv + parallel_transform_engine.sv + local_geom_sram.sv。先把状态机、握手和宽度打通，算术可以用占位或简化版，确保 4-lane 流水线和 valid mask 路径跑通。
-  Dispatcher & 队列：dispatcher_unit.sv、priority_queue.sv、asymmetric_fifo.sv，先实现路由与反压，再细化策略。
-  Predictor 骨架：predictor_subsystem.sv、cht_memory_controller.sv、spatial_hasher.sv、prediction_logic.sv。先拉通接口与 CHT 存取协议，评分/阈值可先固定值。
-  CDU 与结果回收：cdu_core.sv/cdu_cluster_top.sv、result_collector.sv。先实现最小求交路径或占位（始终“安全/无碰撞”），验证整体流程。
-  
-  早建仿真支撑：dv/cocotb/tests 下挑一个最小 top（比如 s_copu_top 包装的烟雾测试），先把 AXI 写寄存器、喂一帧 rx_data、观察 tx_valid/irq 行为。
-  持续校对地址映射：对照 spec 3.6 的 0x0000/0x1000/0x2000 区，确保全局 CSR、SGU 配置、DEM 区在 RTL 中占位一致。
-  版本化 TODO：在各模块顶部列出实现阶段（占位/功能/优化），逐步替换占位逻辑。
+根据目前的代码检查结果，以下模块仍处于 Placeholder（占位） 阶段，需要进一步细化实现以达到系统规格要求：
+
+  1. 核心计算模块 (Execution Core)
+   * `rtl/cdu/intersection_unit.sv` (求交单元):
+       * 现状: 目前仅包含一个简单的状态机，始终返回“无碰撞”。
+       * 细化需求: 实现真实的 Sphere-AABB 求交算法。包括计算球心到 AABB 的最近点、距离平方计算以及与半径平方的比较（Q2.14 定点数运算）。
+   * `rtl/cdu/cdu_core.sv` (CDU 核心控制):
+       * 现状: 使用 5 个周期的固定计数器模拟延迟，且使用硬编码的 Dummy AABB。
+       * 细化需求: 实现完整的 八叉树遍历状态机 (DFS Traversal)。包括从 env_memory_wrapper 读取节点数据、解析节点状态位、维护遍历堆栈、以及根据 intersection_unit 的结果决定回溯或继续深入。
+
+  2. 球体生成模块 (Front-End)
+   * `rtl/sgu/parallel_transform_engine.sv` (并行变换引擎):
+       * 现状: 目前仅实现了坐标平移 ($P_{global} = P_{local} + T$)，忽略了旋转矩阵 $R$。
+       * 细化需求: 实现完整的 SIMD 矩阵乘加运算 ($P_{global} = R \cdot P_{local} + T$)。需要利用 DSP 资源高效执行 4 路并行的 3x3 矩阵与向量乘法。
+
+  3. 任务调度与分发 (Back-End)
+   * `rtl/dispatcher/load_balancer.sv` (负载均衡器):
+       * 现状: 空模块。
+       * 细化需求: 在 dispatcher_unit 内部或作为独立模块实现 Round-robin 或 Least-Busy 调度算法，确保 4 个 CDU 核心的负载均匀，提高系统整体吞吐率。
+   * `rtl/dispatcher/task_filter.sv` (任务过滤器):
+       * 现状: 空模块。
+       * 细化需求: 实现基于 Predictor 结果的过滤逻辑（尽管目前部分逻辑已在 dispatcher_unit 中实现，但可能需要独立的模块化处理）。
+
+  4. 预测与状态更新 (待补充)
+   * `rtl/predictor/predictor_subsystem.sv`:
+       * 现状: 虽然标记为 Functional，但其内部的 CHT 写回更新路径 (Query Update Unit, QUU) 尚未完全实现。目前仅支持读取预测，缺乏闭环更新历史表的功能。
+
+  总结建议：
+  接下来的开发重心应放在 `cdu_core.sv` 和 `intersection_unit.sv`，因为这两个模块决定了碰撞检测的正确性和硬件加速的实际性能。

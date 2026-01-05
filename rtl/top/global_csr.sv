@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: global_csr.sv
 // Description: Global Control & Status Registers (CSR)

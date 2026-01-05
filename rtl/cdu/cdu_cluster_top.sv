@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: cdu_cluster_top.sv
 // Description: Cluster Wrapper for 4 parallel Collision Detection Units

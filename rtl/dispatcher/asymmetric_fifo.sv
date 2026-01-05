@@ -1,3 +1,4 @@
+// Implementation Stage: Optimized
 // =============================================================================
 // File: asymmetric_fifo.sv
 // Description: Asymmetric FIFO (320-bit Write / 80-bit Read)

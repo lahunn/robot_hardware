@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: sync_fifo.sv
 // Description: Synchronous FIFO with parameterizable width and depth

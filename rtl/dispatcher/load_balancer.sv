@@ -1,3 +1,4 @@
+// Implementation Stage: Placeholder
 // =============================================================================
 // File: load_balancer.sv
 // Description: Load distribution to CDU cluster (fair/round-robin)

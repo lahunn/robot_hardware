@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: local_geom_sram.sv
 // Description: Wide-word (256-bit) SRAM wrapper for Sphere Geometry
@@ -69,17 +70,17 @@ module local_geom_sram
 
             if (cfg_we_i) begin
                 // Decode Address
-                // 0x000 - 0x07F: LLUT Config (128 bytes) -> 16 entries * 4 bytes (padded) ? 
-                // Let's assume simple mapping: addr[5:2] is link index.
+                // 0x000 - 0x07F: LLUT Config
+                // 0x200 - ...  : SRAM Data
                 
                 if (cfg_addr_i < 12'h080) begin
                     // Writing LLUT
                     // Format of wdata: {22'b0, start_row[3:0], count[5:0]}
                     // Assign directly to the packed struct element
                     llut[cfg_addr_i[5:2]] <= cfg_wdata_i[9:0];
-                end else begin
+                end else if (cfg_addr_i >= 12'h200) begin
                     // Writing Sphere Data to Buffer
-                    // 0x080 base. 
+                    // 0x200 base. 
                     // We fill asm_buf 32-bits at a time.
                     // asm_ptr counts 0..7.
                     asm_buf[32*asm_ptr +: 32] <= cfg_wdata_i;
@@ -88,7 +89,7 @@ module local_geom_sram
                         asm_ptr <= '0;
                         // Calculate SRAM Row Address from config address
                         // (Addr - Base) / 32 bytes per row
-                        sram_wr_addr <= (cfg_addr_i - 12'h080) >> 5; 
+                        sram_wr_addr <= (cfg_addr_i - 12'h200) >> 5; 
                         sram_we <= 1'b1;
                     end else begin
                         asm_ptr <= asm_ptr + 1;

@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: env_memory_wrapper.sv
 // Description: Wrapper for Private Local Octree SRAM

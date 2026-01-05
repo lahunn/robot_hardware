@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: result_collector.sv
 // Description: Result aggregation from CDU cluster and global stop control

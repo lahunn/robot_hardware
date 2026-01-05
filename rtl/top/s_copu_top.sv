@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: s_copu_top.sv
 // Description: S-COPU Accelerator Top Level

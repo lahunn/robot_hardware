@@ -1,0 +1,19 @@
+# Makefile for sin_cos_poly verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+
+VERILOG_SOURCES = $(shell cat utils/sin_cos.f)
+
+# TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
+TOPLEVEL ?= sin_cos_poly
+
+# MODULE is the basename of the Python test file
+MODULE ?= tests.test_sin_cos_poly
+
+SIM_BUILD ?= sim_build
+COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

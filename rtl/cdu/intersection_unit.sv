@@ -1,3 +1,4 @@
+// Implementation Stage: Placeholder
 // =============================================================================
 // File: intersection_unit.sv
 // Description: Sphere-AABB Intersection Math Pipeline

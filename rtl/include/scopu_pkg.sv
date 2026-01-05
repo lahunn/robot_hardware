@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: scopu_pkg.sv
 // Description: Global types, constants, and structs for S-COPU Accelerator

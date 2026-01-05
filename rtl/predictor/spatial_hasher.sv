@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: spatial_hasher.sv
 // Description: Maps 3D sphere coordinates to a CHT address (Hash Index).

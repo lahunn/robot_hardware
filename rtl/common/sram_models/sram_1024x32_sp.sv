@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: sram_1024x32_sp.sv
 // Description: Behavioral Single Port SRAM Model

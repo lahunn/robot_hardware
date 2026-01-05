@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: prediction_logic.sv
 // Description: Decides whether to generate a CDU task based on CHT lookup.

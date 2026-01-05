@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: dispatcher_unit.sv
 // Description: Dispatcher Top Level - Task routing and load balancing

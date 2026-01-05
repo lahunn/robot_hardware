@@ -1,3 +1,4 @@
+// Implementation Stage: Functional
 // =============================================================================
 // File: cht_memory_controller.sv
 // Description: Controller for Collision History Table (CHT) SRAM.
