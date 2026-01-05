@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/lanh/project/robot_sim/coll_prediction_artifact/trace_generation/core/collision/cpp_collision/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
