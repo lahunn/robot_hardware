@@ -142,13 +142,13 @@ module fk_engine
       T_local.r00      <= c;
       T_local.r01      <= -((32'(s) * ca) >>> 14);
       T_local.r02      <= ((32'(s) * sa) >>> 14);
-      T_local.tx       <= curr_dh.a;
+      T_local.tx       <= ((32'(curr_dh.a) * c) >>> 14);
 
       // Row 1
       T_local.r10      <= s;
       T_local.r11      <= ((32'(c) * ca) >>> 14);
       T_local.r12      <= -((32'(c) * sa) >>> 14);
-      T_local.ty       <= '0;
+      T_local.ty       <= ((32'(curr_dh.a) * s) >>> 14);
 
       // Row 2
       T_local.r20      <= '0;

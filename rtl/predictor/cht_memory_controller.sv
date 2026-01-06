@@ -1,8 +1,8 @@
 // Implementation Stage: Functional
 // =============================================================================
 // File: cht_memory_controller.sv
-// Description: Controller for Collision History Table (CHT) SRAM.
-//              Arbitrates between Configuration (AXI) and Runtime (Predictor) access.
+// Description: Multi-bank controller for Collision History Table (CHT).
+//              Supports 8 parallel banks with conflict resolution.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -13,70 +13,104 @@ module cht_memory_controller
   input logic clk,
   input logic rst_n,
 
-  // Configuration Port (Priority High)
-  input  logic        cfg_we_i,
-  input  logic [11:0] cfg_addr_i,   // Byte offset from AXI
-  input  logic [31:0] cfg_wdata_i,
-  output logic [31:0] cfg_rdata_o,
+  // 1. Configuration / Update Port (Priority: Highest)
+  // Shared by AXI (for init) and QUU (for runtime updates).
+  input logic       update_we_i,
+  input logic [2:0] update_bank_i,
+  input logic [8:0] update_addr_i,
+  input logic [7:0] update_wdata_i,
 
-  // Runtime Read Port (From Predictor Pipeline)
-  input  logic                  read_req_i,
-  input  logic [CHT_ADDR_W-1:0] read_addr_i,
-  output logic                  read_valid_o,
-  output logic [          31:0] read_data_o
+  // 2. Parallel Prediction Ports (4 Lanes from Predictor)
+  input logic      [3:0] lane_req_i,
+  input logic [3:0][2:0] lane_bank_i,
+  input logic [3:0][8:0] lane_addr_i,
+
+  // Output status and data back to lanes
+  output logic      [3:0] lane_grant_o,  // 1 if lane access succeeded
+  output logic [3:0][7:0] lane_rdata_o
 );
 
   // -------------------------------------------------------------------------
-  // Signal Definitions
+  // 1. Bank Arbitration Logic (Per Bank)
   // -------------------------------------------------------------------------
-  logic                  ram_en;
-  logic                  ram_we;
-  logic [CHT_ADDR_W-1:0] ram_addr;
-  logic [          31:0] ram_wdata;
-  logic [          31:0] ram_rdata;
 
-  // Address mapping: AXI byte address to Word address
-  logic [CHT_ADDR_W-1:0] cfg_word_addr;
-  assign cfg_word_addr = cfg_addr_i[CHT_ADDR_W+1:2];
+  logic [7:0]      bank_en;
+  logic [7:0]      bank_we;
+  logic [7:0][8:0] bank_addr;
+  logic [7:0][7:0] bank_wdata;
+  logic [7:0][7:0] bank_rdata;
+
+  always_comb begin
+    // Defaults: No access, no grant
+    bank_en      = 8'b0;
+    bank_we      = 8'b0;
+    bank_addr    = '{default: 9'd0};
+    bank_wdata   = '{default: 8'd0};
+    lane_grant_o = 4'b0;
+
+    // A. Handle Update Channel (Preemptive)
+    if (update_we_i) begin
+      bank_en[update_bank_i]    = 1'b1;
+      bank_we[update_bank_i]    = 1'b1;
+      bank_addr[update_bank_i]  = update_addr_i;
+      bank_wdata[update_bank_i] = update_wdata_i;
+    end
+
+    // B. Handle Lane Read Requests (Priority: L0 > L1 > L2 > L3)
+    for (int l = 0; l < 4; l++) begin
+      if (lane_req_i[l]) begin
+        logic [2:0] target_bank = lane_bank_i[l];
+
+        // Grant if the target bank is not yet occupied in this cycle
+        if (!bank_en[target_bank]) begin
+          bank_en[target_bank]   = 1'b1;
+          bank_we[target_bank]   = 1'b0;  // Prediction is always a read
+          bank_addr[target_bank] = lane_addr_i[l];
+          lane_grant_o[l]        = 1'b1;
+        end
+      end
+    end
+  end
 
   // -------------------------------------------------------------------------
-  // Arbitration (Config > Runtime)
+  // 2. SRAM Bank Instances (8 x 512x8)
   // -------------------------------------------------------------------------
-  assign ram_en        = cfg_we_i || read_req_i;  // Simple OR, assuming cfg_we_i implies request
-  assign ram_we        = cfg_we_i;
-  assign ram_addr      = cfg_we_i ? cfg_word_addr : read_addr_i;
-  assign ram_wdata     = cfg_wdata_i;
+  generate
+    for (genvar i = 0; i < 8; i++) begin : gen_cht_banks
+      sram_1024x32_sp #(
+        .ADDR_WIDTH(9),
+        .DATA_WIDTH(8)
+      ) u_bank (
+        .clk   (clk),
+        .rst_n (rst_n),
+        .addr_i(bank_addr[i]),
+        .we_i  (bank_we[i]),
+        .data_i(bank_wdata[i]),
+        .data_o(bank_rdata[i])
+      );
+    end
+  endgenerate
 
   // -------------------------------------------------------------------------
-  // SRAM Instance (Using generic model)
+  // 3. Output Data Alignment
   // -------------------------------------------------------------------------
-  // Assuming sram_1024x32_sp is available or using a parameterizable model.
-  // Since CHT_DEPTH might be 4096, we use parameters.
+  // Since SRAM has 1-cycle read latency, we must latch the bank selection 
+  // to route the data back to the correct lane in the next cycle.
 
-  sram_1024x32_sp #(
-    .ADDR_WIDTH(CHT_ADDR_W),
-    .DATA_WIDTH(32)
-  ) u_cht_sram (
-    .clk   (clk),
-    .addr_i(ram_addr),
-    .we_i  (ram_we),
-    .data_i(ram_wdata),
-    .data_o(ram_rdata)
-  );
+  logic [3:0][2:0] lane_bank_q;
 
-  // -------------------------------------------------------------------------
-  // Output Logic
-  // -------------------------------------------------------------------------
-  assign cfg_rdata_o = ram_rdata;  // Readback for config (latency 1 cycle)
-  assign read_data_o = ram_rdata;
-
-  // Generate valid signal for runtime read (1 cycle latency)
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      read_valid_o <= 1'b0;
+      lane_bank_q <= '0;
     end else begin
-      // Valid if we requested AND it wasn't hijacked by config write
-      read_valid_o <= read_req_i && !cfg_we_i;
+      lane_bank_q <= lane_bank_i;
+    end
+  end
+
+  always_comb begin
+    for (int l = 0; l < 4; l++) begin
+      // Route the read data from the bank requested by this lane
+      lane_rdata_o[l] = bank_rdata[lane_bank_q[l]];
     end
   end
 

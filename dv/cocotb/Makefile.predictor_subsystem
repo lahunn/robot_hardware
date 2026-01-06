@@ -1,0 +1,24 @@
+# Makefile for Predictor Subsystem verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+# Trace signals for debugging
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+
+# Source files
+VERILOG_SOURCES = $(shell cat utils/predictor_subsystem.f)
+
+# Top level module name
+TOPLEVEL = predictor_subsystem
+
+# Python test module name
+MODULE = tests.test_predictor_subsystem
+
+SIM_BUILD ?= sim_build
+
+include $(shell cocotb-config --makefiles)/Makefile.sim
+
+.PHONY: run
+run: sim
+	@[ -f dump.vcd ] && mv dump.vcd $(SIM_BUILD)/ || echo "No dump.vcd to move"

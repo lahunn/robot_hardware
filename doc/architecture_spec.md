@@ -836,25 +836,6 @@ module collision_predictor_top #(
 
 首先，对 4 个并行通道执行独立的预测判决。算法采用 Shah et al. (2024) 提出的比率比较法，并针对硬件进行了移位优化。
 
-- **Logic Description (Per Lane)**:
-
-  ```
-  // Config: cfg_shift_k (2-bit) corresponds to S parameter (1, 0.5, 0.25...)
-  
-  always_comb begin
-      // Unpack counters
-      logic [3:0] cnt_coll    = sram_rdata[7:4];
-      logic [3:0] cnt_noncoll = sram_rdata[3:0];
-  
-      // Ratio-based Prediction: COLL > (NONCOLL * S)
-      // Equivalent to: COLL > (NONCOLL >> k)
-      logic [3:0] threshold = cnt_noncoll >> cfg_shift_k;
-  
-      // Decision
-      // Note: If cnt_coll is non-zero, we lean towards collision for safety
-      is_potential_coll[lane] = (cnt_coll > threshold) || (cnt_coll > 0 && force_safe_mode);
-  end
-  ```
 
 #### 2. Hybrid Routing Architecture (混合路由架构)
 
@@ -896,24 +877,6 @@ module collision_predictor_top #(
 
 安全路径是纯组合逻辑，无状态，不阻塞（除非下游 FIFO 满）。
 
-- **Logic**:
-
-  
-
-  ```
-  // Parallel mapping
-  assign q_noncoll_we_o = |safe_mask && !q_noncoll_full_i;
-  
-  for (int i=0; i<4; i++) begin
-      // 仅当 Lane 有效且预测安全时置位
-      assign safe_mask[i] = input_valid[i] && !is_potential_coll[i];
-  
-      // 数据直接映射到宽总线 (Valid bit embedded in .valid field)
-      assign q_noncoll_wdata_o[i] = construct_task(lane_data[i]);
-      assign q_noncoll_wdata_o[i].valid = safe_mask[i]; 
-  end
-  ```
-
 #### 5. Back-pressure Aggregation (反压聚合)
 
 CP 何时能接收 SGU 的新数据？必须满足三个条件：
@@ -922,16 +885,6 @@ CP 何时能接收 SGU 的新数据？必须满足三个条件：
 2. **Q_COLL Ready**: 如果有碰撞任务，Q_COLL 必须不满。
 3. **Q_NONCOLL Ready**: 如果有安全任务，Q_NONCOLL 必须不满。
 
-```
-assign stall_upstream = (state == REPLAY) || 
-                        (|coll_mask && q_coll_full_i) || 
-                        (|safe_mask && q_noncoll_full_i) ||
-                        (pop_count(coll_mask) > 1); // 如果当前有>1个碰撞，下个周期必然Stall
-
-assign ready_o = !stall_upstream;
-```
-
-------
 
 **设计意图总结 (Architect's Note):**
 
@@ -1016,8 +969,6 @@ assign ready_o = !stall_upstream;
 Architect's Note:
 
 这种 3 级流水线 + 串行化停顿 的机制，通过牺牲极少数“多碰撞”周期的吞吐率（如 C2-C3），换取了在绝大多数“全安全”周期（如 C5）下的 4 Spheres/Cycle 全速性能。这是处理稀疏异常事件（Sparse Exception）的经典硬件设计模式。
-
-
 
 
 
