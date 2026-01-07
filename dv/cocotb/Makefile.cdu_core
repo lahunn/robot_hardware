@@ -1,0 +1,18 @@
+# Makefile for cdu_core verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+EXTRA_ARGS += -I$(shell pwd)/rtl/include
+EXTRA_ARGS += --top-module cdu_core
+
+VERILOG_SOURCES = $(shell cat utils/cdu_core.f)
+
+TOPLEVEL = cdu_core
+MODULE = tests.test_cdu
+
+SIM_BUILD = sim_build
+COCOTB_RESULTS_FILE = $(SIM_BUILD)/results.xml
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

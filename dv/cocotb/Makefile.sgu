@@ -1,4 +1,4 @@
-# Makefile for SGU verification
+# Makefile for SGU Top Verification
 
 SIM ?= verilator
 TOPLEVEL_LANG ?= verilog
@@ -7,17 +7,10 @@ EXTRA_ARGS += --trace --trace-structs --Wno-fatal
 
 VERILOG_SOURCES = $(shell cat utils/sgu.f)
 
-# TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
 TOPLEVEL ?= sphere_gen_top
-
-# MODULE is the basename of the Python test file
-MODULE ?= tests.test_sgu
+MODULE ?= tests.test_sgu_iiwa
 
 SIM_BUILD ?= sim_build
 COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
-
-.PHONY: run
-run: sim
-	@[ -f dump.vcd ] && mv dump.vcd $(SIM_BUILD)/ || echo "No dump.vcd to move"

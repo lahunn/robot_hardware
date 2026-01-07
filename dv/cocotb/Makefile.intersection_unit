@@ -1,0 +1,22 @@
+# Makefile for intersection_unit verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+
+# Add include directories
+EXTRA_ARGS += -I$(shell pwd)/rtl/include
+
+VERILOG_SOURCES = $(shell cat utils/intersection_unit.f)
+
+# TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
+TOPLEVEL ?= intersection_unit
+
+# MODULE is the basename of the Python test file
+MODULE ?= tests.test_intersection_unit
+
+SIM_BUILD ?= sim_build
+COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

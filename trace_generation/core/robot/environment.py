@@ -283,6 +283,7 @@ class RobotEnv:
             关节或末端执行器位置列表
         """
         points = []
+        self.set_config(config)
         for i in range(len(self.valid_joints)):
             pose = self._get_link_pose(self.valid_joints[i])
             points.append(pose[:3])  # 只取位置

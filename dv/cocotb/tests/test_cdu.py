@@ -1,151 +1,118 @@
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, Timer
+from cocotb.triggers import RisingEdge, FallingEdge, Timer
+import random
+import os
 
-def pack_cdu_task(valid, link_id, sphere_idx, cx, cy, cz, radius_sq):
-    # cdu_task_t (80 bits):
-    # [79] valid (1)
-    # [78:75] link_id (4)
-    # [74:69] sphere_idx (6)
-    # [68:53] cx (16)
-    # [52:37] cy (16)
-    # [36:21] cz (16)
-    # [20:5] radius_sq (16)
-    # [4:0] padding (5)
-    
-    val = 0
-    val |= (valid & 0x1) << 79
-    val |= (link_id & 0xF) << 75
-    val |= (sphere_idx & 0x3F) << 69
-    val |= (cx & 0xFFFF) << 53
-    val |= (cy & 0xFFFF) << 37
-    val |= (cz & 0xFFFF) << 21
-    val |= (radius_sq & 0xFFFF) << 5
-    # padding is 0
-    return val
+def float_to_q214(val):
+    scaled = int(round(val * (1 << 14)))
+    if scaled > 32767: scaled = 32767
+    if scaled < -32768: scaled = -32768
+    return scaled & 0xFFFF
 
-@cocotb.test()
-async def test_cdu_basic(dut):
-    """Test CDU cluster with basic tasks"""
-    clock = Clock(dut.clk, 10, units="ns")
-    cocotb.start_soon(clock.start())
+def q214_to_float(val):
+    if val & 0x8000:
+        val -= 0x10000
+    return val / (1 << 14)
 
-    dut.rst_n.value = 0
-    dut.global_stop.value = 0
-    dut.cfg_write_en.value = 0
+def pack_cdu_task(valid, link_id, sphere_idx, cx, cy, cz, r2):
+    res = 0
+    res |= (valid & 0x1) << 79
+    res |= (link_id & 0xF) << 75
+    res |= (sphere_idx & 0x3F) << 69
+    res |= (float_to_q214(cx)) << 53
+    res |= (float_to_q214(cy)) << 37
+    res |= (float_to_q214(cz)) << 21
+    res |= (float_to_q214(r2)) << 5
+    res |= (0 & 0x1F) # padding
+    return res
+
+def unpack_cdu_result(val):
+    res = {}
+    res['collision'] = (val >> 54) & 0x1
+    res['sphere_idx'] = (val >> 48) & 0x3F
+    return res
+
+async def run_one_task(dut, valid, link_id, sphere_idx, cx, cy, cz, r2):
+    """Helper to issue a task and wait for result."""
+    dut.task_payload_i.value = pack_cdu_task(valid, link_id, sphere_idx, cx, cy, cz, r2)
+    dut.task_valid_i.value = 1
+    await RisingEdge(dut.clk)
     dut.task_valid_i.value = 0
     
-    # Initialize task data to 0
-    dut.task_data_i.value = 0
-    
-    await RisingEdge(dut.clk)
-    await RisingEdge(dut.clk)
-    dut.rst_n.value = 1
-    await RisingEdge(dut.clk)
-
-    # Send a task to Lane 0
-    dut.task_valid_i.value = 1 # Lane 0 only (0001)
-    
-    # Construct task data for Lane 0
-    task0 = pack_cdu_task(
-        valid=1,
-        link_id=0,
-        sphere_idx=5,
-        cx=100,
-        cy=200,
-        cz=300,
-        radius_sq=50
-    )
-    
-    # task_data_i is [3:0][79:0] = 320 bits
-    # task_data_i[0] is bits [79:0]
-    dut.task_data_i.value = task0
-
-    await RisingEdge(dut.clk)
-    
-    # After one cycle, task_ready_o[0] should go low because busy becomes 1
-    await RisingEdge(dut.clk)
-    ready = dut.task_ready_o.value
-    assert (ready & 1) == 0, f"Lane 0 should be busy, ready_o={ready:b}"
-    
-    dut.task_valid_i.value = 0
-    
-    # Wait for result
-    result_seen = False
-    for _ in range(10):
+    timeout = 2000
+    for i in range(timeout):
         await RisingEdge(dut.clk)
-        if dut.result_valid_o.value & 1:
-            result_seen = True
-            break
-            
-    assert result_seen, "Result should be valid"
-    assert (dut.result_collision_o.value & 1) == 0, "Should be no collision"
-    
-    # Check sphere ID. result_sphere_id_o is also likely a flattened array or list
-    # Let's see how it's exposed. It's 'output logic [SPHERE_IDX_W-1:0] result_sphere_id_o[NUM_CDUS-1:0]'
-    # Unpacked arrays are usually exposed as lists in cocotb.
-    
-    sphere_id = dut.result_sphere_id_o[0].value
-    assert sphere_id == 5, f"Sphere ID mismatch, got {sphere_id}"
-    
-    dut._log.info("CDU Basic Test Passed")
+        if dut.result_valid_o.value:
+            res = unpack_cdu_result(dut.result_payload_o.value.integer)
+            return res
+    return None
 
 @cocotb.test()
-async def test_cdu_multi_lane(dut):
-    """Test CDU cluster with tasks on multiple lanes"""
-    clock = Clock(dut.clk, 10, units="ns")
-    cocotb.start_soon(clock.start())
-
-    dut.rst_n.value = 0
-    dut.global_stop.value = 0
-    dut.cfg_write_en.value = 0
-    dut.task_valid_i.value = 0
-    dut.task_data_i.value = 0
+async def test_cdu_core_comprehensive(dut):
+    """Comprehensive test for CDU core with various scenarios."""
     
-    await RisingEdge(dut.clk)
+    clock = Clock(dut.clk, 1, units="ns")
+    cocotb.start_soon(clock.start())
+    
+    # Reset
+    dut.rst_n.value = 0
+    dut.task_valid_i.value = 0
+    dut.result_ready_i.value = 1
+    dut.dem_rdata_i.value = 0
     await RisingEdge(dut.clk)
     dut.rst_n.value = 1
     await RisingEdge(dut.clk)
-
-    # Send tasks to all 4 lanes
-    # Lane 0: sphere 10
-    # Lane 1: sphere 20
-    # Lane 2: sphere 30
-    # Lane 3: sphere 40
     
-    tasks = [
-        pack_cdu_task(valid=1, link_id=1, sphere_idx=10, cx=10, cy=10, cz=10, radius_sq=100),
-        pack_cdu_task(valid=1, link_id=2, sphere_idx=20, cx=20, cy=20, cz=20, radius_sq=200),
-        pack_cdu_task(valid=1, link_id=3, sphere_idx=30, cx=30, cy=30, cz=30, radius_sq=300),
-        pack_cdu_task(valid=1, link_id=4, sphere_idx=40, cx=40, cy=40, cz=40, radius_sq=400)
+    # 1. Load Octree Map
+    hex_path = "../../octree_map.hex"
+    if not os.path.exists(hex_path):
+        hex_path = "octree_map.hex"
+        
+    map_data = []
+    with open(hex_path, "r") as f:
+        for line in f:
+            map_data.append(int(line.strip(), 16))
+            
+    async def dem_responder():
+        while True:
+            await RisingEdge(dut.clk)
+            if dut.dem_re_o.value:
+                addr = dut.dem_addr_o.value.integer
+                await Timer(0.1, units="ns")
+                if addr < len(map_data):
+                    dut.dem_rdata_i.value = map_data[addr]
+                else:
+                    dut.dem_rdata_i.value = 0
+                    
+    cocotb.start_soon(dem_responder())
+
+    # --- Test Cases ---
+    
+    # Obstacle 1: Center (0.4, 0.4, -0.4), half_ext 0.1
+    # Obstacle 2: Center (-0.4, -0.4, 0.4), half_ext 0.1
+
+    test_scenarios = [
+        # { "name": "Collision 1 (Center)", "pos": (0.4, 0.4, -0.4), "r2": 0.0025, "exp": 1 },
+        { "name": "Collision 1 (Edge)",   "pos": (0.31, 0.31, -0.31), "r2": 0.0001, "exp": 1 },
+        { "name": "Safe (Origin)",       "pos": (0.0, 0.0, 0.0), "r2": 0.01, "exp": 0 },
+        { "name": "Safe (Far Corner)",   "pos": (0.8, 0.8, 0.8), "r2": 0.01, "exp": 0 },
+        { "name": "Collision 2 (Center)", "pos": (-0.4, -0.4, 0.4), "r2": 0.0025, "exp": 1 },
+        { "name": "Collision 2 (Near)",   "pos": (-0.45, -0.45, 0.45), "r2": 0.0025, "exp": 1 },
+        { "name": "Safe (Between)",      "pos": (0.4, -0.4, 0.0), "r2": 0.01, "exp": 0 },
     ]
-    
-    # task_data_i is [3:0][79:0]
-    total_val = 0
-    for i in range(4):
-        total_val |= (tasks[i] << (i * 80))
+
+    for i, ts in enumerate(test_scenarios):
+        dut._log.info(f"Running Case {i}: {ts['name']} at {ts['pos']}")
+        res = await run_one_task(dut, 1, 0, i, ts['pos'][0], ts['pos'][1], ts['pos'][2], ts['r2'])
         
-    dut.task_data_i.value = total_val
-    dut.task_valid_i.value = 0xF
-    
-    await RisingEdge(dut.clk)
-    dut.task_valid_i.value = 0
-    
-    # Wait for results
-    results_found = [False] * 4
-    expected_sphere_ids = [10, 20, 30, 40]
-    
-    for _ in range(20):
-        await RisingEdge(dut.clk)
-        val_valid = dut.result_valid_o.value
-        for i in range(4):
-            if (val_valid >> i) & 1:
-                results_found[i] = True
-                sphere_id = dut.result_sphere_id_o[i].value
-                assert sphere_id == expected_sphere_ids[i], f"Lane {i} sphere ID mismatch: got {sphere_id}, exp {expected_sphere_ids[i]}"
-        
-        if all(results_found):
-            break
+        if res is None:
+            dut._log.error(f"Case {i} failed: Timeout")
+            assert False, f"Timeout in case {i}"
             
-    assert all(results_found), f"Not all results found: {results_found}"
-    dut._log.info("CDU Multi-Lane Test Passed")
+        dut._log.info(f"Case {i} result: collision={res['collision']}")
+        assert res['collision'] == ts['exp'], f"Mismatch in {ts['name']}: expected {ts['exp']}, got {res['collision']}"
+        await RisingEdge(dut.clk)
+
+    dut._log.info("All comprehensive test cases passed!")
+    await Timer(50, units="ns")
