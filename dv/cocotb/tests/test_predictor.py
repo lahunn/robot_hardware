@@ -1,16 +1,16 @@
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, Timer
+from cocotb.triggers import RisingEdge, FallingEdge, Timer
+import random
 
 class PredictorDriver:
     def __init__(self, dut):
         self.dut = dut
-        self.dut.cfg_we_i.value = 0
-        self.dut.cfg_addr_i.value = 0
-        self.dut.cfg_wdata_i.value = 0
+        self.dut.update_we_i.value = 0
         self.dut.sgu_valid_i.value = 0
-        self.dut.sgu_data_i.value = 0
-        self.dut.task_ready_i.value = 0
+        self.dut.q_coll_full_i.value = 0
+        self.dut.q_noncoll_full_i.value = 0
+        self.dut.cfg_shift_i.value = 1 # S=1 -> ratio 0.5
 
     async def reset(self):
         self.dut.rst_n.value = 0
@@ -19,128 +19,65 @@ class PredictorDriver:
         self.dut.rst_n.value = 1
         await RisingEdge(self.dut.clk)
 
-    async def write_cht(self, addr, data):
+    async def update_cht(self, bank, addr, data):
+        self.dut.update_we_i.value = 1
+        self.dut.update_bank_i.value = bank
+        self.dut.update_addr_i.value = addr
+        self.dut.update_wdata_i.value = data
         await RisingEdge(self.dut.clk)
-        self.dut.cfg_we_i.value = 1
-        self.dut.cfg_addr_i.value = addr * 4 # Byte address
-        self.dut.cfg_wdata_i.value = data
-        await RisingEdge(self.dut.clk)
-        self.dut.cfg_we_i.value = 0
+        self.dut.update_we_i.value = 0
 
-    async def send_spheres(self, spheres):
-        # spheres is a list of 4 sphere objects or packed integers
-        # For simplicity, assume packed integer for now
-        await RisingEdge(self.dut.clk)
-        self.dut.sgu_valid_i.value = 1
-        self.dut.sgu_data_i.value = spheres
-        
-        # Wait for ready
-        while True:
-            await RisingEdge(self.dut.clk)
-            if self.dut.sgu_ready_o.value:
-                break
-        
-        self.dut.sgu_valid_i.value = 0
+def pack_sphere(cx, cy, cz, r2, sid, lid, valid):
+    # sphere_geo_t: {cx, cy, cz, r2, sid, lid, valid}
+    # Bits: 16+16+16+16+6+4+1 = 75 bits
+    res = 0
+    res |= (int(cx) & 0xFFFF) << 59
+    res |= (int(cy) & 0xFFFF) << 43
+    res |= (int(cz) & 0xFFFF) << 27
+    res |= (int(r2) & 0xFFFF) << 11
+    res |= (sid & 0x3F) << 5
+    res |= (lid & 0xF) << 1
+    res |= (valid & 0x1)
+    return res
 
 @cocotb.test()
 async def test_predictor_basic(dut):
-    """Test basic predictor flow: Config CHT -> Input Sphere -> Output Task"""
+    """Test basic predictor flow: Update CHT -> Input Sphere -> Output Task."""
+    clock = Clock(dut.clk, 1, units="ns")
+    cocotb.start_soon(clock.start())
     
-    cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
     driver = PredictorDriver(dut)
     await driver.reset()
-    
-    dut._log.info("Step 1: Configure CHT")
-    # Write to CHT at index 0x10 (arbitrary)
-    # Hash function is (x^y^z) & mask.
-    # Let's pick coordinates that hash to 0x10.
-    # 0x10 = 16.
-    # x[15:4] = 16 => x = 16 << 4 = 256.
-    # y=0, z=0.
-    
-    target_hash = 0x10
-    cht_data = 0xDEADBEEF
-    await driver.write_cht(target_hash, cht_data)
-    
-    dut._log.info("Step 2: Send Sphere")
-    # Construct sphere that hashes to 0x10
-    # cx = 256 (0x0100), cy=0, cz=0.
-    # valid=1.
-    # sphere_geo_t:
-    # cx, cy, cz, r2, idx, link, valid
-    # 16, 16, 16, 16, 6, 4, 1
-    
-    # cx = 0x0100
-    sphere_val = (1 << 0) # Valid bit at LSB? No, let's check struct.
-    # typedef struct packed {
-    #     fp16_q214_t              cx;
-    #     fp16_q214_t              cy;
-    #     fp16_q214_t              cz;
-    #     fp16_q214_t              radius_sq;
-    #     logic [SPHERE_IDX_W-1:0] sphere_idx;
-    #     logic [LINK_IDX_W-1:0]   link_id;
-    #     logic                    valid;
-    # } sphere_geo_t;
-    
-    # Packed: cx is MSB?
-    # SystemVerilog packed struct: First field is MSB.
-    # So cx is at top.
-    # Total bits: 16*4 + 6 + 4 + 1 = 64 + 11 = 75 bits.
-    
-    # cx = 0x0100 (256)
-    # cy = 0
-    # cz = 0
-    # r2 = 0
-    # idx = 0
-    # link = 0
-    # valid = 1
-    
-    # Layout:
-    # [74:59] cx
-    # [58:43] cy
-    # [42:27] cz
-    # [26:11] r2
-    # [10:5]  idx
-    # [4:1]   link
-    # [0]     valid
-    
-    cx = 0x0100
-    sphere_int = (cx << 59) | 1 # Valid=1
-    
-    # We need to send 4 spheres. Put this in lane 0.
-    # sgu_data_i is [3:0][74:0]
-    # Packed: Lane 3 (MSB) ... Lane 0 (LSB)
-    
-    spheres_packed = sphere_int # Lane 0
-    
-    await driver.send_spheres(spheres_packed)
-    
-    dut._log.info("Step 3: Wait for Task Output")
-    
-    # Predictor pipeline latency:
-    # 1. Input Buffer (1 cycle)
-    # 2. Serializer (Lane 0 processed first)
-    # 3. Hasher (Comb) -> CHT Read Req
-    # 4. CHT Read (1 cycle) -> Pipeline Stage 1
-    # 5. Prediction Logic (Comb) -> Output
-    
-    # So expect output a few cycles after send.
-    
-    for _ in range(10):
-        await RisingEdge(dut.clk)
-        if dut.task_valid_o.value:
-            dut._log.info("Task Received!")
-            # Check data
-            # task_data_o should have padding = cht_data[4:0] = 0x0F (from DEADBEEF -> F)
-            # 0xDEADBEEF & 0x1F = 0x0F = 15.
-            
-            # cdu_task_t:
-            # valid, link, sphere, cx, cy, cz, r2, padding
-            # padding is LSB [4:0]
-            
-            task_val = dut.task_data_o.value.integer
-            padding = task_val & 0x1F
-            assert padding == (cht_data & 0x1F), f"Padding mismatch: {hex(padding)}"
-            return
 
-    assert False, "Timeout waiting for task"
+    # 1. Setup CHT: Mark a cell as high collision
+    # Let's use cell (0,0,0) -> Index 0, Bank 0
+    # Data format: 8-bit (e.g. 0xFF = 255 coll, 0 non-coll)
+    await driver.update_cht(0, 0, 0xFF)
+    
+    # 2. Input a sphere that hashes to (0,0,0)
+    # COORD hash: idx = {cx[15:12], cy[15:12], cz[15:12]}
+    # If cx=0, cy=0, cz=0, index is 0.
+    sphere_coll = pack_sphere(0, 0, 0, 100, 1, 0, 1)
+    
+    # Fill all 4 lanes
+    dut.sgu_data_i.value = (sphere_coll << 225) | (sphere_coll << 150) | (sphere_coll << 75) | sphere_coll
+    dut.sgu_valid_i.value = 1
+    
+    await RisingEdge(dut.clk)
+    while not dut.sgu_ready_o.value:
+        await RisingEdge(dut.clk)
+    dut.sgu_valid_i.value = 0
+
+    # 3. Monitor Output
+    # Should see tasks in q_coll_wdata_o because CHT score is high
+    timeout = 100
+    found_coll = False
+    for i in range(timeout):
+        await RisingEdge(dut.clk)
+        if dut.q_coll_we_o.value:
+            found_coll = True
+            dut._log.info(f"Detected collision task at T={cocotb.utils.get_sim_time('ns')}ns")
+            break
+            
+    assert found_coll, "Should have predicted a collision for the high-score cell"
+    dut._log.info("Predictor basic test passed!")

@@ -19,3 +19,5 @@ bin-release/
 dv/cocotb/sim_build/*
 dv/cocotb/dump.vcd
 dv/cocotb/results.xml
+results.xml
+octree_map.hex

@@ -21,6 +21,7 @@ module dispatcher_unit
 
   // Control from Global CSR
   input logic all_preds_done_i,
+  output logic idle_o,
 
   // Queue Write Interfaces (From Predictor)
   input  logic      q_coll_we_i,
@@ -93,75 +94,61 @@ module dispatcher_unit
   // -------------------------------------------------------------------------
 
   // Strategy:
-  // 1. Prioritize q_coll.
-  // 2. If q_coll has data, find first available CDU.
-  // 3. If q_noncoll has data, find next available CDU.
-  // 4. Max 2 tasks dispatched per cycle (1 from each queue).
+  // 1. Find the first available CDU core.
+  // 2. Prioritize q_coll: if not empty, dispatch to the available CDU.
+  // 3. Else if q_noncoll: if not empty, dispatch to the available CDU.
+  // 4. Max 1 task dispatched per cycle.
 
-  // Find first ready CDU
-  logic [CDU_IDX_W-1:0] first_ready_idx;
-  logic                 first_ready_found;
+  logic [CDU_IDX_W-1:0] target_cdu_idx;
+  logic                 cdu_available;
 
   always_comb begin
-    first_ready_found = 1'b0;
-    first_ready_idx   = '0;
+    cdu_available  = 1'b0;
+    target_cdu_idx = '0;
     for (int i = 0; i < NUM_CDUS; i++) begin
       if (cdu_ready_i[i]) begin
-        first_ready_idx   = i[CDU_IDX_W-1:0];
-        first_ready_found = 1'b1;
+        target_cdu_idx = i[CDU_IDX_W-1:0];
+        cdu_available  = 1'b1;
         break;
       end
     end
   end
-
-  // Find second ready CDU (must be different from first)
-  logic [CDU_IDX_W-1:0] second_ready_idx;
-  logic                 second_ready_found;
-
-  always_comb begin
-    second_ready_found = 1'b0;
-    second_ready_idx   = '0;
-    for (int i = 0; i < NUM_CDUS; i++) begin
-      if (cdu_ready_i[i] && (!first_ready_found || i[CDU_IDX_W-1:0] != first_ready_idx)) begin
-        second_ready_idx   = i[CDU_IDX_W-1:0];
-        second_ready_found = 1'b1;
-        break;
-      end
-    end
-  end
-
-  // Dispatch Logic
-  // Strategy:
-  // 1. Prioritize q_coll.
-  // 2. If q_coll has data, find first available CDU.
-  // 3. If q_noncoll has data, find next available CDU.
-  // 4. Max 2 tasks dispatched per cycle (1 from each queue).
 
   // Combinational Routing
   always_comb begin
     q_coll_re    = 1'b0;
     q_noncoll_re = 1'b0;
     cdu_valid_o  = '0;
-    cdu_task_o   = {NUM_CDUS{cdu_task_t'(0)}};  // Default 0
+    cdu_task_o   = {NUM_CDUS{cdu_task_t'(0)}};
 
-    // Priority 1: Collision Queue
-    if (!q_coll_empty && first_ready_found) begin
-      // Route to first ready CDU
-      cdu_valid_o[first_ready_idx] = 1'b1;
-      cdu_task_o[first_ready_idx]  = q_coll_rdata;
-      q_coll_re                    = 1'b1;
-
-      // Priority 2: Non-Collision Queue (if second CDU available)
-      if (!q_noncoll_empty && second_ready_found) begin
-        cdu_valid_o[second_ready_idx] = 1'b1;
-        cdu_task_o[second_ready_idx]  = q_noncoll_rdata;
-        q_noncoll_re                  = 1'b1;
+    if (cdu_available) begin
+      if (!q_coll_empty) begin
+        // Priority 1: Collision Queue (Preemptive)
+        cdu_valid_o[target_cdu_idx] = 1'b1;
+        cdu_task_o[target_cdu_idx]  = q_coll_rdata;
+        q_coll_re                   = 1'b1;
+      end else if (!q_noncoll_empty && (q_noncoll_prog_full_o || all_preds_done_i)) begin
+        // Priority 2: Non-Collision Queue (Gated by Pressure or EOF)
+        q_noncoll_re = 1'b1; // Advance queue pointer
+        
+        // Bubble Filtering: Only trigger CDU if the task is valid
+        if (q_noncoll_rdata.valid) begin
+          cdu_valid_o[target_cdu_idx] = 1'b1;
+          cdu_task_o[target_cdu_idx]  = q_noncoll_rdata;
+        end
       end
-    end else if (!q_noncoll_empty && first_ready_found) begin
-      // Only Non-Collision Queue has data (or Coll queue empty)
-      cdu_valid_o[first_ready_idx] = 1'b1;
-      cdu_task_o[first_ready_idx]  = q_noncoll_rdata;
-      q_noncoll_re                 = 1'b1;
+    end
+  end
+
+  // Status Output
+  assign idle_o = all_preds_done_i && q_coll_empty && q_noncoll_empty;
+
+  always_ff @(posedge clk) begin
+    if (all_preds_done_i && !idle_o && $time % 100 == 0) begin
+        $display("[DISPATCHER] Waiting for drain: CollEmpty=%b, NonCollEmpty=%b", q_coll_empty, q_noncoll_empty);
+    end
+    if (all_preds_done_i && idle_o && $past(!idle_o)) begin
+        $display("[DISPATCHER] IDLE (All tasks drained)");
     end
   end
 

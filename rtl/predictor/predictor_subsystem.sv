@@ -52,10 +52,16 @@ module predictor_subsystem
     logic [3:0][8:0] s1_lane_addr;
     logic [3:0]      s1_lane_grant;
     
+    // Bank Conflict Handling
+    logic [3:0]      lane_done_mask;
+    logic [3:0]      s1_lane_grant_d1;
+    logic [3:0][7:0] s2_cht_data_out;      // Raw from SRAM
+    logic [3:0][7:0] s2_cht_data_gathered; // Registers
+    logic [3:0][7:0] s2_cht_data_comb;     // Muxed result
+    
     // Stage 2 Signals (Latched from Stage 1)
     sphere_geo_t [3:0] s2_sphere;
     logic        [3:0] s2_valid;
-    logic        [3:0] s2_grant;
     logic        [3:0][7:0] s2_cht_data;
     
     // Stage 3 Signals (Latched from Stage 2)
@@ -80,7 +86,8 @@ module predictor_subsystem
                 .bank_id_o  (s1_lane_bank[i]),
                 .row_addr_o (s1_lane_addr[i])
             );
-            assign s1_lane_req[i] = sgu_valid_i && sgu_data_i[i].valid;
+            // Request only if valid and not already done
+            assign s1_lane_req[i] = sgu_valid_i && sgu_data_i[i].valid && !lane_done_mask[i];
         end
     endgenerate
 
@@ -95,22 +102,64 @@ module predictor_subsystem
         .lane_bank_i   (s1_lane_bank),
         .lane_addr_i   (s1_lane_addr),
         .lane_grant_o  (s1_lane_grant),
-        .lane_rdata_o  (s2_cht_data) // SRAM data comes out in Stage 2
+        .lane_rdata_o  (s2_cht_data_out) 
     );
+    
+    // -------------------------------------------------------------------------
+    // 1.5 Data Gathering & Stall Logic
+    // -------------------------------------------------------------------------
+    
+    // Track Grants for Data Capture (1 cycle latency)
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) s1_lane_grant_d1 <= '0;
+        else        s1_lane_grant_d1 <= s1_lane_grant;
+    end
+
+    // Done Mask
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            lane_done_mask <= '0;
+        end else if (sgu_valid_i) begin
+            if (!stall_pipeline) 
+                lane_done_mask <= '0; // Accepted, clear for next
+            else 
+                lane_done_mask <= lane_done_mask | s1_lane_grant;
+        end else begin
+            lane_done_mask <= '0;
+        end
+    end
+    
+    // Data Buffer
+    always_ff @(posedge clk) begin
+        for (int k=0; k<4; k++) begin
+            if (s1_lane_grant_d1[k]) begin
+                s2_cht_data_gathered[k] <= s2_cht_data_out[k];
+            end
+        end
+    end
+    
+    // Mux: Use fresh data if just arriving, else gathered data
+    always_comb begin
+        for (int k=0; k<4; k++) begin
+            s2_cht_data_comb[k] = s1_lane_grant_d1[k] ? s2_cht_data_out[k] : s2_cht_data_gathered[k];
+        end
+    end
 
     // -------------------------------------------------------------------------
-    // 2. Stage 2: Prediction Logic (SRAM Read Latency)
+    // 2. Stage 2: Prediction Logic
     // -------------------------------------------------------------------------
     
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             s2_sphere <= '0;
             s2_valid  <= '0;
-            s2_grant  <= '0;
+            s2_cht_data <= '0;
         end else if (!stall_pipeline) begin
             s2_sphere <= sgu_data_i;
-            s2_valid  <= {4{sgu_valid_i}} & s1_lane_req;
-            s2_grant  <= s1_lane_grant;
+            for (int k=0; k<4; k++) begin
+                s2_valid[k] <= sgu_valid_i && sgu_data_i[k].valid;
+            end
+            s2_cht_data <= s2_cht_data_comb;
         end
     end
 
@@ -123,13 +172,12 @@ module predictor_subsystem
                 .is_potential_coll_o (s3_is_coll[i]),
                 .task_o              (s3_task[i])
             );
-            // Task is valid if the input was valid and bank access was granted
-            assign s3_valid[i] = s2_valid[i] && s2_grant[i];
+            assign s3_valid[i] = s2_valid[i];
         end
     endgenerate
 
     // -------------------------------------------------------------------------
-    // 3. Stage 3: Routing & Serializer (Spec 5.2.5.3)
+    // 3. Stage 3: Routing & Serializer
     // -------------------------------------------------------------------------
     
     logic [3:0] coll_mask_wire;
@@ -160,14 +208,12 @@ module predictor_subsystem
         end else if (!q_coll_full_i) begin
             case (state)
                 PASS: begin
-                    // If more than 1 collision, enter REPLAY mode to handle others
                     if ($countones(coll_mask_wire) > 1) begin
                         state <= REPLAY;
                         remaining_coll_mask <= coll_mask_wire & ~(4'b1 << sel_idx);
                     end
                 end
                 REPLAY: begin
-                    // Clear one bit at a time
                     remaining_coll_mask <= remaining_coll_mask & ~(4'b1 << sel_idx);
                     if ($countones(remaining_coll_mask) <= 1) begin
                         state <= PASS;
@@ -177,11 +223,10 @@ module predictor_subsystem
         end
     end
 
-    // Path A: Collision Queue (Serial)
+    // Output Assigments
     assign q_coll_we_o    = any_coll && !q_coll_full_i;
     assign q_coll_wdata_o = s3_task[sel_idx];
 
-    // Path B: Safe Queue (Parallel Packer)
     assign q_noncoll_we_o = |safe_mask_wire && !q_noncoll_full_i && (state == PASS);
     always_comb begin
         for (int j=0; j<4; j++) begin
@@ -191,14 +236,13 @@ module predictor_subsystem
     end
 
     // -------------------------------------------------------------------------
-    // 4. Flow Control (Back-pressure)
+    // 4. Flow Control
     // -------------------------------------------------------------------------
+    // Stall if requests pending, OR grants in flight (data not returned yet)
+    // s1_lane_req depends on !done.
+    // s1_lane_grant != 0 means we are fetching data now.
     
-    // Pipeline stalls if:
-    // 1. Any lane failed bank arbitration (Bank Conflict)
-    // 2. Serializer is busy (multiple collisions)
-    // 3. Downstream queues are full
-    assign stall_pipeline = (sgu_valid_i && |(s1_lane_req & ~s1_lane_grant)) || 
+    assign stall_pipeline = (sgu_valid_i && (|s1_lane_req || |s1_lane_grant)) || 
                             (state == REPLAY) || 
                             (any_coll && q_coll_full_i) || 
                             (|safe_mask_wire && q_noncoll_full_i);

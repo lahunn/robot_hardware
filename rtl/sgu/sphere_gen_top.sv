@@ -25,8 +25,9 @@ module sphere_gen_top
 
   // Output Stream (Spheres)
   output logic                          sphere_valid_o,
-  input  logic                          ready_i,
-  output sphere_geo_t [PARALLELISM-1:0] sphere_data_o
+  input  logic                          ready_i, // Back-pressure from Predictor
+  output sphere_geo_t [PARALLELISM-1:0] sphere_data_o,
+  output logic                          all_preds_done_o
 );
 
   // -------------------------------------------------------------------------
@@ -37,6 +38,8 @@ module sphere_gen_top
   logic                     fk_pose_valid;
   logic                     fk_pose_ready;
   pose_t                    fk_pose_data;
+  logic [3:0]               fk_link_id;
+  logic                     fk_last_link;
 
   // SRAM Interface
   logic                     sram_read_req;
@@ -58,7 +61,6 @@ module sphere_gen_top
   pose_t                    pose_d1;
   logic  [             3:0] mask_d1;
   logic  [SPHERE_IDX_W-1:0] base_idx_d1;
-  logic  [             6:0] remaining;  // Signed/wider to be safe
 
   // -------------------------------------------------------------------------
   // 1. FK Engine Instance
@@ -77,7 +79,9 @@ module sphere_gen_top
 
     .pose_valid_o(fk_pose_valid),
     .pose_ready_i(fk_pose_ready),
-    .pose_data_o (fk_pose_data)
+    .pose_data_o (fk_pose_data),
+    .link_id_o   (fk_link_id),
+    .last_link_o (fk_last_link)
   );
 
   // -------------------------------------------------------------------------
@@ -99,29 +103,26 @@ module sphere_gen_top
   // -------------------------------------------------------------------------
   // 3. Control Logic (SRAM Fetch Controller)
   // -------------------------------------------------------------------------
-  // State Machine to iterate through rows of spheres for each link
-
   typedef enum logic [1:0] {
     IDLE,
     FETCH,
-    WAIT_PIPELINE
+    DONE_LINK
   } state_t;
 
   state_t state, next_state;
   logic [             5:0] current_row;
-  logic [             5:0] spheres_processed;
-  logic [SPHERE_IDX_W-1:0] global_sphere_cnt;  // Tracks global index for this robot
+  logic [SPHERE_IDX_W-1:0] global_sphere_cnt;
+  logic                    row_requested; // Tracks if current row request is sent
 
   // Combinatorial Logic for Next State & Outputs
   always_comb begin
     next_state     = state;
     fk_pose_ready  = 1'b0;
     sram_read_req  = 1'b0;
-    sram_link_id   = fk_pose_data.link_id;
-    // In IDLE, we always start reading from relative row 0.
-    sram_row_idx   = (state == IDLE) ? 6'd0 : current_row;
+    sram_link_id   = fk_link_id;
+    sram_row_idx   = current_row;
 
-    // Pipeline inputs (default)
+    // Pipeline inputs
     pt_valid_in    = sram_req_d1;
     pt_pose_in     = pose_d1;
     pt_spheres_in  = sram_rdata;
@@ -132,28 +133,31 @@ module sphere_gen_top
       IDLE: begin
         if (fk_pose_valid) begin
           if (sram_count > 0) begin
-            next_state    = FETCH;
-            sram_read_req = 1'b1;  // Request first row immediately
+            next_state = FETCH;
           end else begin
-            // No spheres on this link, skip
             fk_pose_ready = 1'b1;
+            next_state    = IDLE;
           end
         end
       end
 
       FETCH: begin
-        // Continue fetching rows
-        sram_read_req = 1'b1;
-        
-        // Check if we are done requesting
-        if (((current_row + 1) << 2) >= sram_count) begin
-          // Done requesting for this link
-          fk_pose_ready = 1'b1;  // Consume the pose
-          next_state    = IDLE;
-        end else begin
-          // More rows needed
-          next_state = FETCH;
+        // Only issue request if not already done for this row and downstream is ready
+        if (!row_requested && ready_i) begin
+          sram_read_req = 1'b1;
+          
+          if (((current_row + 6'd1) << 2) >= sram_count) begin
+            next_state = DONE_LINK;
+          end else begin
+            next_state = FETCH;
+          end
         end
+      end
+
+      DONE_LINK: begin
+        // Wait for FK to acknowledge we are finished with this pose
+        fk_pose_ready = 1'b1;
+        next_state    = IDLE;
       end
 
       default: next_state = IDLE;
@@ -165,63 +169,79 @@ module sphere_gen_top
     if (!rst_n) begin
       state             <= IDLE;
       current_row       <= '0;
-      spheres_processed <= '0;
       global_sphere_cnt <= '0;
+      row_requested     <= 1'b0;
     end else begin
       state <= next_state;
 
-      if (fk_pose_valid && fk_pose_data.link_id == 0 && state == IDLE) begin
+      // Reset global counter at robot start
+      if (fk_pose_valid && fk_link_id == 4'd0 && state == IDLE) begin
         global_sphere_cnt <= '0;
       end
 
       case (state)
         IDLE: begin
-          current_row       <= '0;
-          spheres_processed <= '0;
-          if (fk_pose_valid && sram_count > 0) begin
-            // Transitioning to FETCH, we requested row 0.
-            current_row       <= 1;
-            spheres_processed <= 4;  // We just requested 4 (or less)
-          end
+          current_row   <= '0;
+          row_requested <= 1'b0;
         end
 
         FETCH: begin
           if (sram_read_req) begin
-            current_row       <= current_row + 1;
-            spheres_processed <= spheres_processed + 4;
-            global_sphere_cnt <= global_sphere_cnt + 4;  // Increment base index
+            // Move to next row
+            current_row       <= current_row + 6'd1;
+            global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(4);
+            row_requested     <= 1'b0; // Redundant but safe
           end
         end
+        
+        DONE_LINK: begin
+            row_requested <= 1'b0;
+            if (next_state == IDLE) begin
+                $display("[SGU] Finished Link %0d", fk_link_id);
+            end
+        end
+        default: ;
       endcase
     end
   end
 
-  // Pipeline Stage 1 Logic (SRAM Latency Compensation)
+  // Pipeline Stage 1 Logic
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      sram_req_d1 <= 1'b0;
-      pose_d1     <= '0;
-      mask_d1     <= '0;
-      base_idx_d1 <= '0;
+      sram_req_d1     <= 1'b0;
+      pose_d1         <= '0;
+      mask_d1         <= '0;
+      base_idx_d1     <= '0;
     end else begin
-      sram_req_d1 <= sram_read_req;
-      if (sram_read_req) begin
-        pose_d1     <= fk_pose_data;
-        base_idx_d1 <= global_sphere_cnt;  // Base index for this batch
+      if (ready_i) begin
+        sram_req_d1 <= sram_read_req;
+        if (sram_read_req) begin
+          logic [6:0] remaining; 
+          pose_d1         <= fk_pose_data;
+          base_idx_d1     <= global_sphere_cnt;
 
-        // Logic:
-        // remaining = sram_count - (current_row * 4)
-        // if remaining >= 4, mask = 1111
-        // else mask = (1 << remaining) - 1
+          remaining = 7'(sram_count) - 7'(current_row << 2);
 
-        remaining = sram_count - (current_row << 2);
-
-        if (remaining >= 4) mask_d1 <= 4'b1111;
-        else if (remaining == 3) mask_d1 <= 4'b0111;
-        else if (remaining == 2) mask_d1 <= 4'b0011;
-        else if (remaining == 1) mask_d1 <= 4'b0001;
-        else mask_d1 <= 4'b0000;  // Should not happen if logic is correct
+          if (remaining >= 7'd4)   mask_d1 <= 4'b1111;
+          else if (remaining == 7'd3) mask_d1 <= 4'b0111;
+          else if (remaining == 7'd2) mask_d1 <= 4'b0011;
+          else if (remaining == 7'd1) mask_d1 <= 4'b0001;
+          else                     mask_d1 <= 4'b0000;
+        end else begin
+          sram_req_d1 <= 1'b0;
+        end
       end
+    end
+  end
+
+  // EOF Detection Logic
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) all_preds_done_o <= 1'b0;
+    else begin
+        all_preds_done_o <= fk_pose_ready && fk_last_link;
+        if (fk_pose_ready && fk_last_link) begin
+            $display("[SGU] ALL PREDICTIONS DONE (EOF) at Link %0d", fk_link_id);
+        end
     end
   end
 

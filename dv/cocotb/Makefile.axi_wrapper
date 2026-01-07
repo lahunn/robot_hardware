@@ -1,0 +1,18 @@
+# Makefile for s_copu_axi_wrapper verification
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+EXTRA_ARGS += -I$(shell pwd)/rtl/include
+EXTRA_ARGS += --top-module s_copu_axi_wrapper
+
+VERILOG_SOURCES = $(shell cat utils/axi_system.f)
+
+TOPLEVEL = s_copu_axi_wrapper
+MODULE = tests.test_axi_wrapper
+
+SIM_BUILD = sim_build
+COCOTB_RESULTS_FILE = $(SIM_BUILD)/results.xml
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

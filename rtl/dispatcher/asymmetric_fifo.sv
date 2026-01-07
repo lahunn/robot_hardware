@@ -132,6 +132,6 @@ module asymmetric_fifo
   // Simple approximation: Full if > (DEPTH - 2) lines used
   logic [ADDR_WIDTH:0] line_usage;
   assign line_usage = wr_ptr - rd_line_ptr_shifted;
-  assign prog_full_o = (line_usage >= (DEPTH - 2));
+  assign prog_full_o = (line_usage >= (ADDR_WIDTH+1)'(DEPTH - 2));
 
 endmodule

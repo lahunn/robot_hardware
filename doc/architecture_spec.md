@@ -152,7 +152,7 @@ S-COPU 作为 AXI4-Lite Slave 占用系统总线上的 64KB 地址空间 (16-bit
 | **Address Range (Hex)** | **Region Name** | **Description** |
 | :--- | :--- | :--- |
 | `0x0000 - 0x0FFF` | **Global CSR** | 全局控制与状态寄存器 (Control, Status, IRQ, Performance Counters)。 |
-| `0x1000 - 0x1FFF` | **SGU Configuration** | 机器人模型配置区域。<br> - `0x1000 - 0x107F`: Sphere Geometry SRAM (Offset 0x000)<br> - `0x1100 - ...`: DH Parameters (Offset 0x100) |
+| `0x1000 - 0x1FFF` | **SGU Configuration** | 机器人模型配置区域。<br> - `0x1000 - 0x10FF`: Link Look-Up Table (LLUT) (Offset 0x000)<br> - `0x1100 - 0x14FF`: URDF Parameters (Offset 0x100)<br> - `0x1500 - 0x1FFF`: Sphere Geometry Data (Offset 0x500) |
 | `0x2000 - 0x2FFF` | **DEM Area** | 分布式环境存储器 (Distributed Environment Memory) 映射区。<br> - 支持最大 4KB 的 Octree 数据加载。 |
 | `0x3000 - 0xFFFF` | *Reserved* | 保留区域。 |
 
@@ -168,7 +168,7 @@ Global CSR 位于基地址 `0x0000`，用于控制 S-COPU 的运行模式、监�
 | :--- | :--- | :--- | :--- | :--- |
 | `0x000` | `G_CTRL` | RW | `0x0000_0000` | **Control Register**<br>`[0] SCOPU_EN`: 1 = Enable Core, 0 = Stop/Pause.<br>`[1] SOFT_RST`: Write 1 to trigger soft reset (self-clearing).<br>`[2] IRQ_EN`: Master Interrupt Enable.<br>`[3] CHT_UPDATE`: 1 = Enable CHT Update Mode.<br>`[31:4]`: Reserved. |
 | `0x004` | `G_STATUS` | RO/W1C | `0x0000_0000` | **Status Register**<br>`[0] BUSY`: 1 = Pipeline is active.<br>`[1] DONE`: 1 = Batch processing complete (Write 1 to Clear).<br>`[2] COLLISION`: 1 = Collision detected (Write 1 to Clear).<br>`[3] ERROR`: 1 = Internal Error (FIFO Overflow etc.) (W1C). |
-| `0x008` | `G_RESULT` | RO | `0x0000_0000` | **Result Register**<br>`[0] IS_COLL`: 1 = Collision confirmed.<br>`[15:4] COLL_ID`: ID of the first colliding sphere.<br>`[31:16]`: Reserved. |
+| `0x008` | `G_RESULT` | RO | `0x0000_0000` | **Result Register**<br>`[0] IS_COLL`: 1 = Collision confirmed.<br>`[6:1] COLL_ID`: ID of the first colliding sphere (0~63).<br>`[31:7]`: Reserved. |
 | `0x00C` | `G_INT_MASK` | RW | `0x0000_0000` | **Interrupt Mask**<br>`[0] M_DONE`: Mask 'Done' IRQ.<br>`[1] M_COLL`: Mask 'Collision' IRQ.<br>`[2] M_ERR`: Mask 'Error' IRQ. |
 | `0x010` | `G_PERF_CNT` | RO | `0x0000_0000` | **Cycle Counter**<br>Running cycle count since `SCOPU_EN` asserted. |
 | `0x0FC` | `G_VERSION` | RO | `0x0100_0000` | **Version ID**<br>Returns hardware version (e.g., v1.0). |
@@ -179,7 +179,7 @@ Global CSR 位于基地址 `0x0000`，用于控制 S-COPU 的运行模式、监�
 
 1. **Back-pressure Handling**: 模块内部必须实现 Skid Buffer 或 FIFO。当 `tx_ready` 为低时，S-COPU 必须暂停流水线，这将反向传递导致 `rx_ready` 拉低。
 2. **Throughput Matching**: 输入接口的带宽 (224-bit/cycle) 远高于处理速度 (S-COPU 需要多个周期处理一个 Pose)，因此 `rx_ready` 在大多数周期可能为低电平，这是正常行为。
-3. **Coordinate System**: 所有输入关节角度假定符合 DH 参数定义，内部计算将在世界坐标系 (World Frame) 下进行。
+3. **Coordinate System**: 所有输入关节角度假定符合机器人连杆坐标系定义，内部计算将在世界坐标系 (World Frame) 下进行。
 
 ------
 
@@ -215,7 +215,7 @@ Global CSR 位于基地址 `0x0000`，用于控制 S-COPU 的运行模式、监�
 - **Format**: **Q2.14** (Signed 2's Complement).
 - **Range**: $[-2, 2)$ (足以表示 $\sin/\cos$ 的 $[-1, 1]$ 范围).
 
-> **Design Note**: 选择 Q2.14 格式是为了适配机器人紧凑的工作空间（通常 $< 1.8m$），并提供亚毫米级的碰撞检测分辨能力（优于 0.1mm）。这比 Q2.14 提供了更高的精度，且足以覆盖机械臂活动范围。
+> **Design Note**: 选择 Q2.14 格式是为了适配机器人紧凑的工作空间（通常 $< 1.8m$），并提供亚毫米级的碰撞检测分辨能力（优于 0.1mm）。相比于常用的 Q2.10 格式，Q2.14 提供了更高的精度，且足以覆盖机械臂活动范围。
 
 ## 4.2 System Parameters (系统参数)
 
@@ -290,13 +290,27 @@ typedef struct packed {
 
 ```
 typedef struct packed {
-    sphere_geo_t geo;            // 原始几何信息 (83 bits)
-    logic [7:0]  cht_score;      // CHT History Score
-    logic        is_potential_coll; // 1 = Score >= Threshold
+    sphere_geo_t geo;            // 原始几何信息 (75 bits)
+    logic [7:0]  cht_counters;   // CHT History Counters {COLL[3:0], NONCOLL[3:0]}
+    logic        is_potential_coll; // 1 = Predict Collision
 } pred_packet_t;
+// Total Width: 75 + 8 + 1 = 84 bits
 ```
 
-### 4.3.4 CDU Task Packet (`cdu_task_t`)
+### 4.3.4 CDU Result Packet (`cdu_result_t`)
+
+用于 CDU -> Result Collector / QUU。
+
+```
+typedef struct packed {
+    logic [15:0] cx, cy, cz;     // 球心坐标 (用于 QUU 哈希)
+    logic        is_coll;        // 碰撞标志
+    logic [5:0]  sphere_id;      // 任务追踪 ID
+} cdu_result_t;
+// Total Width: 3*16 + 1 + 6 = 55 bits
+```
+
+### 4.3.5 CDU Task Packet (`cdu_task_t`)
 
 由 **Dispatcher** 发送给 **CDU (OOCD)**。仅包含 CDU 执行求交测试所需的最小数据集。
 
@@ -356,7 +370,7 @@ SGU 是 S-COPU 流水线的第一级，负责将输入的机器人关节角度�
 ### 5.1.1 Overview (概述)
 
 SGU 的主要功能分为两个阶段：
-1. **Forward Kinematics (FK)**: 接收 7-DOF 关节角度，根据预设的 DH 参数计算各连杆的世界位姿矩阵 (`pose_t`)。
+1. **Forward Kinematics (FK)**: 接收 7-DOF 关节角度，根据配置的机器人几何参数计算各连杆的世界位姿矩阵 (`pose_t`)。
 2. **Parallel Rigid-Body Transform**: 接收位姿矩阵，并结合从 SRAM 读取的局部球体参数，计算出每个球体在世界坐标系下的绝对位置。
 
 - **Input**: 关节角度流 (`joint_angles_t`) 和 局部几何配置数据 (Local Geometry Config)。
@@ -367,7 +381,7 @@ SGU 的主要功能分为两个阶段：
 
 ### 5.1.2 Module Interface (接口定义)
 
-SGU 接口增加了 **Configuration Port**，用于通过 AXI4-Lite 总线或本地适配器初始化机器人模型参数（包括 DH 参数和球体几何）。
+SGU 接口增加了 **Configuration Port**，用于通过 AXI4-Lite 总线或本地适配器初始化机器人模型参数（包括连杆位姿参数和球体几何）。
 ```
 module sphere_gen_unit import scopu_pkg::*; (
     input  logic           clk,
@@ -375,7 +389,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
     // 1. Configuration Interface (SRAM/Register Write Access)
     input  logic           cfg_we_i,      
-    input  logic [11:0]    cfg_addr_i,    // Local Offset (Base 0x1000 removed). 0x000: Sphere SRAM, 0x100: DH Params
+    input  logic [11:0]    cfg_addr_i,    // Local Offset (Base 0x1000 removed). 0x000: Sphere SRAM, 0x100: URDF Parameters
     input  logic [63:0]    cfg_data_i,    
 
     // 2. Joint Input Interface (From Top rx_data)
@@ -401,8 +415,8 @@ module sphere_gen_unit import scopu_pkg::*; (
 为了最大化存储效率并降低计算开销，每个球体的几何参数被压缩为 **64-bit** 的数据包。硬件将其视为 4 个连续的 16-bit 定点数。
 
 - **Numeric Format**: **16-bit Fixed-Point (Q2.14)**.
-  - Range: $\pm 32$ meters/radians.
-  - Resolution: $\approx 1 \text{ mm}$.
+  - Range: $\pm 2$ meters.
+  - Resolution: $\approx 0.06 \text{ mm}$.
 
 | **Bits**  | **Field Name** | **Type** | **Description**           |
 | --------- | -------------- | -------- | ------------------------- |
@@ -468,75 +482,63 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 **Forward Kinematics (FK) Engine** 是 S-COPU 几何流水线的起点。它负责执行机器人的正运动学解算，将输入的 **关节角度 (Joint Angles, $\mathcal{Q}$)** 实时转换为各连杆在世界坐标系下的 **位姿矩阵 (Link Poses, $SE(3)$)**。
 
-该模块采用硬连线（Hardwired）优化的流水线架构，专门针对标准 **DH (Denavit-Hartenberg)** 参数模型设计，能够以极低的延迟为后续的Parallel Transform Engine 提供骨架信息。
+该模块经过重新设计，以原生支持 **URDF (Unified Robot Description Format)** 标准，并针对 **串联机械臂 (Serial Chain Manipulators)** 进行了深度优化。
 
 #### 1. Mathematical Model (数学模型)
 
-FK Engine 基于改进的 DH 参数法。对于一个 $N$ 自由度的串联机械臂（本设计针对 $N=7$），我们需要计算每个连杆坐标系 $\{i\}$ 相对于基座坐标系 $\{0\}$ 的齐次变换矩阵 $T_0^i$。
+FK Engine 采用了更通用的基于 URDF 定义的树状（简化为串联）变换累积法。
 
-- 单关节变换 (Local Transformation):
+对于串联结构中的第 $i$ 个连杆：
 
-  连杆 $i-1$ 到连杆 $i$ 的变换矩阵 $T_{i-1}^i$ 由关节角 $q_i$ 和固有的连杆参数 $(a_{i-1}, \alpha_{i-1}, d_i)$ 决定：
+$$T_{world, i} = T_{world, i-1} \times T_{local, i}$$
 
-  $$T_{i-1}^i = \begin{bmatrix} \cos q_i & -\sin q_i \cos \alpha_{i-1} & \sin q_i \sin \alpha_{i-1} & a_{i-1} \\ \sin q_i & \cos q_i \cos \alpha_{i-1} & -\sin q_i \sin \alpha_{i-1} & 0 \\ 0 & \sin \alpha_{i-1} & \cos \alpha_{i-1} & d_i \\ 0 & 0 & 0 & 1 \end{bmatrix}$$
+其中局部变换 $T_{local, i}$ 定义为：
 
-  *(注：这里采用标准 DH 或改进 DH 均可，具体取决于机器人参数定义。此处展示标准 DH 简化形式)*
+$$T_{local, i} = T_{fixed, i} \times T_{joint, i}(q_i)$$
 
-- 全局变换 (Global Transformation):
+- **$T_{fixed, i}$**: 对应 URDF 中的 `<origin>` 标签。描述关节坐标系相对于父连杆的固定位姿（包含旋转 $R_{fix}$ 和平移 $t_{fix}$）。
+- **$T_{joint, i}(q_i)$**: 对应 URDF 中的 `<axis>` 标签。描述关节随角度 $q_i$ 的运动。为简化硬件，**仅支持标准轴 (X, Y, Z)** 旋转。
 
-  通过级联乘法获得：
-
-  $$T_0^1 = T_{base} \cdot T_0^1(q_1)$$
-
-  $$T_0^2 = T_0^1 \cdot T_1^2(q_2)$$
-
-  $$...$$
-
-  $$T_0^7 = T_0^6 \cdot T_6^7(q_7)$$
+**计算优化**:
+利用 $T_{joint}$ 的稀疏性（仅旋转部分非单位阵），$T_{local}$ 的计算被简化为对 $T_{fixed}$ 的列向量进行混合：
+$$R_{local} = R_{fixed} \cdot R_{axis}(q_i)$$
+$$t_{local} = t_{fixed}$$
 
 #### 2. Hardware Microarchitecture (硬件微架构)
 
-为了在满足 800MHz 时序要求的同时最小化面积，FK Engine 采用 **迭代式链式乘法 (Iterative Chain Multiplier)** 架构。
+为了在 **800 MHz** 时序约束下实现高吞吐率，FK Engine 采用 **三级流水线 (3-Stage Pipeline)** 架构。
 
-#### A. Trigonometry Unit (三角函数单元)
+**Stage 1: Trig Preparation & Fetch (三角函数与取指)**
+- **Function**: 
+  - 分时复用 `Sin/Cos Unit` 计算当前批次所有关节角 ($q_0 \dots q_6$) 的正余弦值。
+  - 从配置 SRAM 中读取当前连杆的静态参数 ($R_{fix}, t_{fix}$, Axis Type)。
+- **Latency**: 启动延迟约 12 周期，随后进入流式处理。
 
-- **Implementation**: **Time-multiplexed 5th-Order Polynomial Approximation (分时复用五阶近似)**。
-- **Logic**: 系统仅实例化 **1 组** 高性能五阶多项式近似电路。
-- **Throughput**: 在 7 个时钟周期内依次计算并产出 $\theta_1 \dots \theta_7$ 的正余弦值。
+**Stage 2: Local Transform Mixing (局部变换混合)**
+- **Function**: 执行 $R_{local} = R_{fixed} \cdot R_{axis}(q)$。
+- **Implementation**: 
+  - 根据轴类型 (X/Y/Z) 选择 $\sin/\cos$ 因子。
+  - 利用 12 个并行乘法器对 $R_{fixed}$ 的特定列进行加权求和（混合）。
+  - 平移向量 $t_{fixed}$ 直接透传。
 
-#### B. Local Matrix Generator (LMG, 局部矩阵生成器)
+**Stage 3: World Pose Accumulation (全局位姿累积)**
+- **Function**: 执行 $T_{world, i} = T_{world, i-1} \times T_{local, i}$。
+- **Implementation**: 
+  - 维护一个 **全局累加寄存器 (Global Accumulator)** `T_world_reg`。
+  - 每个周期将 Stage 2 的输出与 `T_world_reg` 相乘，并更新寄存器。
+  - 乘法结果同时被输出给下游 SGU。
 
-- **Input**: 接收来自 Trigonometry Unit 逐个产出的 $\sin\theta_i, \cos\theta_i$。
-- **Logic**: 将三角函数结果与预存储的常数 DH 参数（$a, d, \sin\alpha, \cos\alpha$）组装为局部变换矩阵 $T_{i-1}^i$。
-- **Optimization**: 利用 $\alpha$ 常量折叠优化，对于 $\alpha=0^\circ$ 或 $90^\circ$ 的关节，直接通过布线或取反实现，消除冗余乘法。
+#### 3. Configuration Memory (配置存储)
 
-#### C. Iterative Chain Multiplier (迭代链式乘法器)
+存储 URDF 原始参数。
 
-这是实现 **“每周期一个连杆”** 吞吐目标的核心。
-
-- **Implementation**: **Single Shared Matrix Multiplier (单共享矩阵乘法器)**。
-- **Structure**: 包含 1 个 4x4 矩阵乘法核心（实际优化为 3x4，节省资源）。
-- **Iterative Logic**:
-  - **Cycle 1**: 计算 $T_0^1 = T_{base} \cdot T_0^1(q_1)$。输出 $T_0^1$。
-  - **Cycle 2**: 计算 $T_0^2 = T_0^1 \cdot T_1^2(q_2)$。输出 $T_0^2$。
-  - **...**
-  - **Cycle 7**: 计算 $T_0^7 = T_0^6 \cdot T_6^7(q_7)$。输出 $T_0^7$。
-- **Flow Control**: FK Engine 作为 Master，每周期产出一个 Link Pose。如果下游 SGU 忙于处理当前 Link 的球体（Backpressure），FK Engine 将 **暂停 (Stall)** 并保持当前输出不变。
-- **Direct Streaming**: 计算结果 **直接输出** 给 SGU。
-
-
-#### 3. Precision & Data Format (精度与数据格式)
-
-FK 计算对累积误差非常敏感，因此内部采用高精度，输出采用标准精度。
-
-- **Intermediate (中间态)**: **32-bit Fixed-Point (Q16.16)**。
-  - 在矩阵连乘过程中保留高精度，防止多次旋转带来的精度坍塌。
-- **Output (输出态)**: **16-bit Fixed-Point (Q2.14)**。
-  - 最终输出给 SGU 的位姿矩阵被截断回系统标准格式，以节省后续带宽。
+- **Memory Layout (Per Link)**:
+  - **Rotation ($R_{fixed}$)**: 9 x 16-bit (Q2.14).
+  - **Translation ($t_{fixed}$)**: 3 x 16-bit (Q2.14).
+  - **Meta Info**: 32-bit Config Word (包含 Axis Type, Joint Index, Active Flag).
+- **Total Size**: 约 224 bits/Link。
 
 #### 4. Interface Definition (接口定义)
-
-FK Engine 连接在 Dispatcher 的最前端任务队列之后，Parallel Transform Engine 之前。
 
 ```
 module fk_engine import scopu_pkg::*; (
@@ -548,14 +550,14 @@ module fk_engine import scopu_pkg::*; (
     output logic           angles_ready_o,
     input  joint_angles_t  angles_i,      // 7 Joint Angles (Q3.13)
     
-    // Output: Link Poses Stream to Parallel Transform Engine (1 Link per Cycle)
+    // Output: Link Poses Stream to Parallel Transform Engine
     output logic           pose_valid_o,   // 1 = Valid Link Transform
     output pose_t          pose_data_o,    // Rotation + Translation
-    output logic [3:0]     link_id_o,      // 0..6
-    output logic           last_link_o,    // 1 = Link 7 (End of Pose)
+    output logic [3:0]     link_id_o,      // Link Index
+    output logic           last_link_o,    // 1 = Last active link in chain
     
-    // Backpressure from SGU
-    input  logic           next_link_req_i // SGU Ready for next link
+    // Backpressure from SGU (Currently ignored in serial streaming mode)
+    input  logic           pose_ready_i 
 );
 ```
 
@@ -754,26 +756,8 @@ module collision_predictor_top #(
   直接提取输入坐标的高 4 位：
   $$\mathcal{Q}(v) = v[15:12]$$
 
-#### 2. Hardware Implementation (硬件实现)
 
-由于算法被简化为固定位拼接，硬件实现完全由 **硬连线 (Hard-wired)** 构成，无需任何逻辑门或算术运算单元。
-
-- **Per-Lane Logic (Verilog Description)**:
-
-  ```
-  // Input: sphere_i.cx, cy, cz (16-bit)
-  
-  // Bit Extraction (Bits [15:12])
-  logic [3:0] idx_x, idx_y, idx_z;
-  assign idx_x = sphere_i.cx[15:12];
-  assign idx_y = sphere_i.cy[15:12];
-  assign idx_z = sphere_i.cz[15:12];
-  
-  // Output: 12-bit CHT Address
-  assign hash_idx_o = {idx_x, idx_y, idx_z}; 
-  ```
-
-#### 3. Address Mapping to Banked Memory (地址映射策略)
+#### 2. Address Mapping to Banked Memory (地址映射策略)
 
 为了在 8-Bank 存储架构下最大化并行访问效率，我们采用 **三维交错 (3D Interleaving)** 映射策略。
 
@@ -795,7 +779,7 @@ module collision_predictor_top #(
 
     - 我们将 x, y, z 剩余的 3 个高位 (MSBs) 拼接，形成 9-bit 的 Bank 内部寻址 ($2^9 = 512$ Rows)。
 
-#### 4. Area & Timing (PPA 预估)
+#### 3. Area & Timing (PPA 预估)
 
 - **Area**: 接近 **零**。每个通道仅涉及信号线的重新物理映射，不消耗任何逻辑单元（如移位器）。
 - **Timing**: 纯布线延迟。这使得 Hash 级完全透明，不占用任何时钟周期或建立时间时间。
@@ -974,7 +958,7 @@ Architect's Note:
 
 ------
 
-# 5.3 Q_COLL & Q_NONCOLL (Task Buffering Queues) 
+## 5.3 Q_COLL & Q_NONCOLL (Task Buffering Queues) 
 
 本节定义连接推测前端 (SGU + Predictor) 与执行后端 (CDU Cluster) 的中间存储子系统。由于前端产生任务的速率（高吞吐 Burst）与后端消耗任务的速率（高延迟计算）存在显著差异，且不同预测结果的任务具有截然不同的调度优先级，因此我们需要一组**不对称的缓冲队列**来实现流量隔离与整形。
 
@@ -1285,11 +1269,6 @@ Dispatcher 充当 CDU Cores 的发射器 (Issuer)。
   1. **Queue Pressure (队列压力)**: `q_noncoll_prog_full_i == 1`。队列已达到高水位线（例如 80%），必须“泄洪”以防止上游 Predictor 被阻塞。
   2. **All Predictions Done (预测完成)**: `all_preds_done_i == 1`。前端工作已结束，此时 CDU 处于收尾阶段，不再有新的碰撞任务产生风险。
 
-  ```
-  logic allow_safe_dispatch;
-  assign allow_safe_dispatch = q_noncoll_prog_full_i || all_preds_done_i;
-  ```
-
 #### 2. Priority Rules (优先级规则)
 
 每个时钟周期，仲裁器按照以下优先级顺序做出决策：
@@ -1320,72 +1299,6 @@ Dispatcher 充当 CDU Cores 的发射器 (Issuer)。
 - **操作**:
   - **Bubble (Valid=0)**: 这是一个来自上游并行打包产生的无效空隙。Dispatcher 必须置高 `re_o` 将其从 FIFO 中弹出，但**禁止**置高 `cdu_valid_o`。这消耗 1 个分发周期，但不占用 CDU 计算周期。
   - **Task (Valid=1)**: 这是一个有效任务，正常路由给 CDU。
-
-#### 3. Combined Logic Description (综合逻辑描述)
-
-以下是仲裁与分发逻辑的 RTL 行为描述：
-
-
-
-```
-    // -----------------------------------------------------------------
-    // 1. Resource Monitor (Combinational)
-    // -----------------------------------------------------------------
-    logic [1:0] target_core_idx;
-    logic       any_core_ready;
-
-    always_comb begin
-        // Find First Ready Logic
-        any_core_ready = |cdu_ready_i;
-        if      (cdu_ready_i[0]) target_core_idx = 2'd0;
-        else if (cdu_ready_i[1]) target_core_idx = 2'd1;
-        else if (cdu_ready_i[2]) target_core_idx = 2'd2;
-        else                     target_core_idx = 2'd3;
-    end
-
-    // -----------------------------------------------------------------
-    // 2. Main Datapath Router (Combinational)
-    // -----------------------------------------------------------------
-    always_comb begin
-        // Default assignments (No latches)
-        q_coll_re_o    = 1'b0;
-        q_noncoll_re_o = 1'b0;
-        cdu_valid_o    = 4'b0;
-        cdu_task_o     = '{default: '0}; // Zero out data bus
-
-        // Only proceed if we have at least one worker available
-        if (any_core_ready) begin
-            
-            // [PRIORITY 1] Collision Queue (Preemptive)
-            if (!q_coll_empty_i) begin
-                q_coll_re_o = 1'b1; // Pop Q_COLL
-                
-                // Route to Target Core
-                cdu_task_o[target_core_idx]  = q_coll_rdata_i;
-                cdu_valid_o[target_core_idx] = 1'b1; // Trigger Execution
-            end
-            
-            // [PRIORITY 2] Safe Queue (Gated / Lazy)
-            else if (!q_noncoll_empty_i && allow_safe_dispatch) begin
-                q_noncoll_re_o = 1'b1; // Pop Q_NONCOLL (To advance pointer)
-
-                // Bubble Check: Only dispatch if bit [79] is 1
-                if (q_noncoll_rdata_i.valid) begin
-                    cdu_task_o[target_core_idx]  = q_noncoll_rdata_i;
-                    cdu_valid_o[target_core_idx] = 1'b1; // Trigger Execution
-                end
-                // Else: It's a bubble. cdu_valid_o remains 0.
-                // The cycle is spent popping the bubble, CDU stays IDLE.
-            end
-            
-            // [IDLE]
-            // If Q_COLL empty AND (Q_NONCOLL empty OR !allow_safe_dispatch)
-            // Do nothing. Preserve CDU availability.
-        end
-    end
-```
-
-
 
 ## 5.5 Collision Detection Unit (CDU)
 
@@ -2071,93 +1984,98 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 为了支持上述逻辑并解决“嗅探”接口无反压的问题，QUU 内部集成了一个缓冲队列：
 
 - **Update Buffer (FIFO)**: 
+
   - **Depth**: 16 Entries.
+
   - **Function**: 专门缓存待处理的 **碰撞 (Collision)** 事件。
-  - **Rationale**: 虽然平均更新率较低，但系统可能出现瞬时的“碰撞爆发” (Burst)。FIFO 确保在高负载下核心的 RMW 操作不会导致关键的碰撞记录丢失。*注：安全 (Non-Collision) 事件由于可丢弃，不进入 FIFO，遇到 Busy 直接抛弃。*
-- **Coordinate Hasher**: 输入球心坐标 $(x, y, z)$，输出 CHT 索引地址。
-  - $Addr = \text{Hash}(Cx, Cy, Cz) \ \% \ \text{TableSize}$
+
+  - **Rationale**: 虽然平均更新率较低，但系统可能出现瞬时的“碰撞爆发” (Burst)。FIFO 确保在高负载下核心的 RMW 操作不会导致关键的碰撞记录丢失。
+
+  - **Overflow Handling**: 若 FIFO 溢出，QUU 将设置全局状态寄存器的 `G_STATUS[3] ERROR` 位。
+
+- **Coordinate Hasher**: 采用与 5.2.2 节完全一致的 **COORD Strategy** (固定位提取与拼接)。
+
+  - 输入球心坐标 $(x, y, z)$，输出 12-bit CHT 线性索引。
+
+  - 该索引随后由 CHT 接口逻辑拆分为 `Bank_ID[2:0]` 和 `Row_Addr[8:0]` 进行多体存储器访问。
+
 - **PRNG (Pseudo-Random Number Generator)**: 一个简单的 LFSR (线性反馈移位寄存器)，用于生成随机数参与概率判决。
+
 - **Saturating Adder**: 4-bit 加法器，具有溢出保护功能 (`if val < 15, val++`).
 
+
+
 ### 5.7.5 Module Interface (接口定义)
+
+
 
 QUU 直接监听所有 CDU Cores 的输出总线。为了处理可能的并发更新，内部包含多路仲裁逻辑或顺序处理逻辑。
 
 
 
 ```
+
 module query_update_unit import scopu_pkg::*; (
+
     input  logic           clk,
+
     input  logic           rst_n,
 
+
+
     // ---------------------------------------------------------
+
     // 1. System Control
+
     // ---------------------------------------------------------
+
     // Global reset signal triggered after each Motion Planning Query
+
     input  logic           global_cht_reset_i, 
+
     // Tuning parameter U (e.g., 8-bit probability threshold)
+
     input  logic [7:0]     update_prob_threshold_i, 
 
+
+
     // ---------------------------------------------------------
+
     // 2. Sniffing Interface: From 4 CDU Cores
+
     // ---------------------------------------------------------
+
     // 直接监测 4 个核心的返回结果
+
     input  logic [3:0]     cdu_valid_i,
+
     input  cdu_result_t    cdu_result_i [3:0],
 
+
+
     // ---------------------------------------------------------
+
     // 3. Output: CHT Update Interface (Read-Modify-Write)
-    // CHT usually requires a read port and a write port
+
+    // CHT uses 8-bank interleaved memory
+
     output logic           cht_re_o,       // Read Request
-    output logic [11:0]    cht_addr_o,     // Hash Address
+
+    output logic [2:0]     cht_bank_o,     // Bank Select
+
+    output logic [8:0]     cht_row_o,      // Row Address
+
     input  logic [7:0]     cht_rdata_i,    // {COLL[3:0], NONCOLL[3:0]}
+
     
+
     output logic           cht_we_o,       // Write Enable
+
     output logic [7:0]     cht_wdata_o     // Updated Counts
+
 );
-```
-
-### 5.7.6 Implementation Logic (RTL逻辑片段)
 
 ```
-    // 1. LFSR for Probabilistic Update
-    logic [7:0] lfsr_val;
-    always_ff @(posedge clk) begin
-        lfsr_val <= {lfsr_val[6:0], lfsr_val[7] ^ lfsr_val[5] ^ lfsr_val[4] ^ lfsr_val[3]}; 
-    end
-
-    // 2. Decision Logic
-    logic do_update;
-    always_comb begin
-        if (selected_result.is_coll) begin
-            do_update = 1'b1; // Always update on collision
-        end else begin
-            do_update = (lfsr_val < update_prob_threshold_i); // Probabilistic
-        end
-    end
-
-    // 3. Saturating Add Logic (Combinational)
-    logic [3:0] next_coll, next_noncoll;
-    always_comb begin
-        // Unpack
-        logic [3:0] cur_coll    = cht_rdata_i[7:4];
-        logic [3:0] cur_noncoll = cht_rdata_i[3:0];
-
-        // Saturating Add
-        if (selected_result.is_coll) begin
-            next_coll    = (cur_coll == 4'd15) ? 4'd15 : cur_coll + 1;
-            next_noncoll = cur_noncoll;
-        end else begin
-            next_coll    = cur_coll;
-            next_noncoll = (cur_noncoll == 4'd15) ? 4'd15 : cur_noncoll + 1;
-        end
-        
-        cht_wdata_o = {next_coll, next_noncoll};
-    end
-    
-    // Note: A state machine is needed here to handle the Read -> Wait -> Write cycle
-```
-
 
 # 6. System Integration & Implementation (系统集成与实现)
 

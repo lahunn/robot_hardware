@@ -175,7 +175,8 @@ module parallel_transform_engine
             valid_o <= |v_s2; // Output is valid if any lane is valid
             
             if (|v_s2) begin
-                $display("[PT_ENGINE] Output Valid! Link ID: %0d", pose_s2.link_id);
+                $display("[PT_ENGINE] Output Valid! Link ID: %0d, Mask: %b, BaseID: %0d", 
+                         pose_s2.link_id, v_s2, base_idx_s2);
             end
 
             for (i=0; i<4; i++) begin

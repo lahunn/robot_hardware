@@ -29,6 +29,25 @@ package scopu_pkg;
   localparam int SRAM_WIDTH = 256;  // Wide-word geom SRAM
   localparam int OCTREE_ADDR_WIDTH = 10;  // Placeholder (configurable)
 
+  // -------------------------------------------------------------------------
+  // CDU & Octree Parameters
+  // -------------------------------------------------------------------------
+  localparam int CDU_STACK_DEPTH = 8;
+  localparam int MAX_OCTREE_LEVELS = 6;
+  localparam fp16_q214_t WORLD_SIZE = 16'sd29491; // 1.8m in Q2.14 (1.8 * 16384)
+
+  // Step LUT: World_Size >> (level + 2)
+  // level 0: 1.8/4 = 0.45    -> 7373
+  // level 1: 1.8/8 = 0.225   -> 3686
+  // level 2: 1.8/16 = 0.1125 -> 1843
+  // level 3: 0.05625         -> 921
+  // level 4: 0.028125        -> 460
+  // level 5: 0.0140625       -> 230
+  // level 6: 0.00703125      -> 115
+  const fp16_q214_t OCTREE_STEP_LUT [7] = '{
+    16'sd7373, 16'sd3686, 16'sd1843, 16'sd921, 16'sd460, 16'sd230, 16'sd115
+  };
+
   localparam int VERSION_ID = 32'h0100_0000;  // G_VERSION reset value
 
   // -------------------------------------------------------------------------
@@ -90,6 +109,15 @@ package scopu_pkg;
         fp16_q214_t              radius_sq;
         logic [4:0]              _padding; // Align to 80 bits (10 bytes)
     } cdu_task_t;
+
+    // CDU internal result packet
+    typedef struct packed {
+        logic                    collision;
+        logic [SPHERE_IDX_W-1:0] sphere_idx;
+        fp16_q214_t              cx;  // Needed for Predictor update
+        fp16_q214_t              cy;
+        fp16_q214_t              cz;
+    } cdu_result_t;
 
     // Result packet for tx_data
     typedef struct packed {

@@ -1,114 +1,289 @@
-// Implementation Stage: Placeholder
+// Implementation Stage: Functional
 // =============================================================================
 // File: cdu_core.sv
-// Description: Collision Detection Unit (AABB + Octree traversal)
+// Description: CDU Core - DFS Octree Traversal Engine
 // Project: S-COPU Hardware Accelerator
 // Notes:
-// - Performs AABB pruning and octree node intersection queries
-// - Uses Q2.14 fixed-point geometry
-// - Implements out-of-order execution FSM
+// - Implements Stack-based DFS for Linear Octree.
+// - Max depth = 6, Stack depth = 8 (one entry per level).
+// - Sequential child testing to minimize ALU area.
 // =============================================================================
 
 `timescale 1ns / 1ps
 
 module cdu_core
-  import scopu_pkg::*, fixed_point_pkg::*;
+  import scopu_pkg::*;
 (
   input logic clk,
   input logic rst_n,
 
-  // Config
-  input logic                         cfg_we_i,
-  input logic [OCTREE_ADDR_WIDTH-1:0] cfg_addr_i,
-  input logic [                 31:0] cfg_wdata_i,
-
-  // Task
+  // Dispatcher Interface
   input  logic      task_valid_i,
+  input  cdu_task_t task_payload_i,
   output logic      task_ready_o,
-  input  cdu_task_t task_data_i,
 
-  // Result
-  output logic                    res_valid_o,
-  output logic                    res_collision_o,
-  output logic [SPHERE_IDX_W-1:0] res_sphere_id_o
+  // Result Collector Interface
+  output logic        result_valid_o,
+  output cdu_result_t result_payload_o,
+  input  logic        result_ready_i,
+
+  // DEM Interface (SRAM)
+  output logic         [7:0] dem_addr_o,
+  output logic               dem_re_o,
+  input  octree_node_t       dem_rdata_i
 );
 
-  // Internal signals
-  logic                              busy;
-  logic      [                  2:0] timer;
-  cdu_task_t                         current_task;
+  // -------------------------------------------------------------------------
+  // 2. FSM States
+  // -------------------------------------------------------------------------
+  typedef enum logic [3:0] {
+    S_IDLE,
+    S_INIT_ROOT,
+    S_FETCH_DEM,
+    S_WAIT_DEM,
+    S_ITER_CHILDREN,
+    S_ALU_WAIT_1,
+    S_CHECK_RESULT,
+    S_DESCEND,
+    S_BACKTRACK,
+    S_REPORT
+  } state_t;
 
-  // Memory instance
-  logic                              mem_re;
-  logic      [OCTREE_ADDR_WIDTH-1:0] mem_addr;
-  logic      [                 31:0] mem_rdata;
+  state_t state, next_state;
 
-  env_memory_wrapper u_mem (
+  // -------------------------------------------------------------------------
+  // 3. Stack & Context
+  // -------------------------------------------------------------------------
+  typedef struct packed {
+    logic [7:0]   node_addr;
+    fp16_q214_t   cx,              cy, cz;
+    logic [2:0]   level;
+    logic [3:0]   next_child_idx;
+    logic [3:0]   popcount_offset;
+    octree_node_t node_data;
+  } stack_entry_t;
+
+  stack_entry_t       stack                                                [CDU_STACK_DEPTH];
+  logic         [3:0] sp;  // Stack Pointer (4-bit to include overflow bit)
+
+  // Current Traversal State
+  stack_entry_t       curr;
+  cdu_task_t          task_reg;
+  logic               is_collision;
+
+  // Intermediate signals for cleaner logic
+  logic         [3:0] active_child_idx;
+  logic         [3:0] active_popcount;
+  logic         [1:0] active_status;
+  logic         [3:0] last_child_idx;
+  logic [2:0] sp_idx, sp_dec_idx;
+  logic [3:0] sp_dec;
+
+  assign active_child_idx = curr.next_child_idx;
+  assign active_popcount  = curr.popcount_offset;
+  assign active_status    = curr.node_data.child_status[active_child_idx[2:0]*2+:2];
+
+  assign last_child_idx   = curr.next_child_idx - 4'd1;
+  assign sp_idx           = sp[2:0];
+  assign sp_dec           = sp - 4'd1;
+  assign sp_dec_idx       = sp_dec[2:0];
+
+  // -------------------------------------------------------------------------
+  // 3. ALU & Geometry
+  // -------------------------------------------------------------------------
+  logic  alu_start;
+  aabb_t alu_aabb;
+  logic  alu_done;
+  logic  alu_intersect;
+
+  intersection_unit i_alu (
     .clk        (clk),
     .rst_n      (rst_n),
-    .cfg_we_i   (cfg_we_i),
-    .cfg_addr_i (cfg_addr_i),
-    .cfg_wdata_i(cfg_wdata_i),
-    .re_i       (mem_re),
-    .raddr_i    (mem_addr),
-    .rdata_o    (mem_rdata)
+    .start_i    (alu_start),
+    .sphere_cx  (task_reg.cx),
+    .sphere_cy  (task_reg.cy),
+    .sphere_cz  (task_reg.cz),
+    .sphere_r2  (task_reg.radius_sq),
+    .aabb_i     (alu_aabb),
+    .done_o     (alu_done),
+    .intersect_o(alu_intersect)
   );
 
-  // Intersection Unit instance (Placeholder)
-  logic  iu_start;
-  logic  iu_done;
-  logic  iu_intersect;
+  // Helper: Child AABB calculation
+  function automatic fp16_q214_t get_center_off(fp16_q214_t parent_c, logic [2:0] level, logic bit_v);
+    fp16_q214_t step;
+    step = OCTREE_STEP_LUT[level];
+    return bit_v ? (parent_c + step) : (parent_c - step);
+  endfunction
 
-  // Dummy AABB
-  aabb_t dummy_aabb;
-  assign dummy_aabb = '0;
-
-  intersection_unit u_iu (
-    .clk        (clk),
-    .rst_n      (rst_n),
-    .start_i    (iu_start),
-    .sphere_cx  (current_task.cx),
-    .sphere_cy  (current_task.cy),
-    .sphere_cz  (current_task.cz),
-    .sphere_r2  (current_task.radius_sq),
-    .aabb_i     (dummy_aabb),
-    .done_o     (iu_done),
-    .intersect_o(iu_intersect)
-  );
-
-  // Simple FSM / Timer
-  // Accept task -> Wait 5 cycles -> Output Result
-
-  assign task_ready_o = !busy;
-  assign mem_re       = 1'b0;  // Not used in placeholder
-  assign mem_addr     = '0;
-  assign iu_start     = (timer == 1);
-
+  // -------------------------------------------------------------------------
+  // 4. Main FSM Logic
+  // -------------------------------------------------------------------------
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      busy            <= 1'b0;
-      timer           <= '0;
-      res_valid_o     <= 1'b0;
-      res_collision_o <= 1'b0;
-      res_sphere_id_o <= '0;
-      current_task    <= '0;
+      state        <= S_IDLE;
+      sp           <= 4'd0;
+      task_reg     <= '0;
+      curr         <= '0;
+      is_collision <= 1'b0;
     end else begin
-      res_valid_o <= 1'b0;  // Default pulse
+      state <= next_state;
 
-      if (!busy) begin
-        if (task_valid_i) begin
-          busy         <= 1'b1;
-          current_task <= task_data_i;
-          timer        <= 1;
+      case (state)
+        S_IDLE: begin
+          if (task_valid_i && task_ready_o) begin
+            task_reg     <= task_payload_i;
+            is_collision <= 1'b0;
+            sp           <= 4'd0;
+          end
         end
-      end else begin
-        timer <= timer + 1;
-        if (timer == 5) begin  // Simulate latency
-          busy            <= 1'b0;
-          res_valid_o     <= 1'b1;
-          res_collision_o <= 1'b0;  // Always safe
-          res_sphere_id_o <= current_task.sphere_idx;
+
+        S_INIT_ROOT: begin
+          curr <= '{
+              node_addr: 8'h0,
+              cx: 16'sd0,
+              cy: 16'sd0,
+              cz: 16'sd0,  // World Center
+              level: 3'd0,
+              next_child_idx: 4'd0,
+              popcount_offset: 4'd0,
+              node_data: '0
+          };
         end
+
+        S_FETCH_DEM: ;
+
+        S_WAIT_DEM: begin
+          curr.node_data <= dem_rdata_i;
+        end
+
+        S_ITER_CHILDREN: ;
+
+        S_ALU_WAIT_1: ;
+
+        S_CHECK_RESULT: begin
+          if (alu_intersect) begin
+            if (active_status == 2'b10) begin  // Leaf
+              is_collision <= 1'b1;
+            end
+          end
+
+          // Increment offsets for the NEXT iteration/child
+          if (active_status == 2'b01) begin
+            curr.popcount_offset <= curr.popcount_offset + 4'd1;
+          end
+          curr.next_child_idx <= curr.next_child_idx + 4'd1;
+        end
+
+        S_DESCEND: begin
+          stack[sp_idx]        <= curr;
+          sp                   <= sp + 4'd1;
+
+          // New current node
+          curr.node_addr       <= curr.node_data.child_base_idx + 8'(curr.popcount_offset - 4'd1);
+          curr.cx              <= get_center_off(curr.cx, curr.level, last_child_idx[0]);
+          curr.cy              <= get_center_off(curr.cy, curr.level, last_child_idx[1]);
+          curr.cz              <= get_center_off(curr.cz, curr.level, last_child_idx[2]);
+          curr.level           <= curr.level + 3'd1;
+          curr.next_child_idx  <= 4'd0;
+          curr.popcount_offset <= 4'd0;
+        end
+
+        S_BACKTRACK: begin
+          if (sp > 4'd0) begin
+            curr <= stack[sp_dec_idx];
+            sp   <= sp - 4'd1;
+          end
+        end
+
+        S_REPORT: begin
+          if (result_valid_o && result_ready_i) begin
+            is_collision <= 1'b0;
+          end
+        end
+        default: ;
+      endcase
+    end
+  end
+
+  // Next State Logic
+  always_comb begin
+    next_state = state;
+    case (state)
+      S_IDLE:      if (task_valid_i && task_ready_o) next_state = S_INIT_ROOT;
+      S_INIT_ROOT: next_state = S_FETCH_DEM;
+      S_FETCH_DEM: next_state = S_WAIT_DEM;
+      S_WAIT_DEM:  next_state = S_ITER_CHILDREN;
+
+      S_ITER_CHILDREN: begin
+        if (active_child_idx >= 4'd8) begin
+          next_state = (sp == 4'd0) ? S_REPORT : S_BACKTRACK;
+        end else begin
+          if (active_status == 2'b00) begin
+            next_state = S_CHECK_RESULT;  // Just increment idx
+          end else begin
+            next_state = S_ALU_WAIT_1;
+          end
+        end
+      end
+
+      S_ALU_WAIT_1: next_state = S_CHECK_RESULT;
+
+      S_CHECK_RESULT: begin
+        if (alu_intersect && active_status == 2'b10) next_state = S_REPORT;
+        else if (alu_intersect && active_status == 2'b01) next_state = S_DESCEND;
+        else next_state = S_ITER_CHILDREN;
+      end
+
+      S_DESCEND:   next_state = S_FETCH_DEM;
+      S_BACKTRACK: next_state = S_ITER_CHILDREN;
+      S_REPORT:    if (result_ready_i) next_state = S_IDLE;
+      default:     next_state = S_IDLE;
+    endcase
+  end
+
+  // -------------------------------------------------------------------------
+  // 5. Outputs & ALU Controls
+  // -------------------------------------------------------------------------
+  assign task_ready_o                = (state == S_IDLE);
+
+  assign dem_addr_o                  = curr.node_addr;
+  assign dem_re_o                    = (state == S_FETCH_DEM);
+
+  assign result_valid_o              = (state == S_REPORT);
+  assign result_payload_o.collision  = is_collision;
+  assign result_payload_o.sphere_idx = task_reg.sphere_idx;
+  assign result_payload_o.cx         = task_reg.cx;
+  assign result_payload_o.cy         = task_reg.cy;
+  assign result_payload_o.cz         = task_reg.cz;
+
+  // ALU Inputs
+  always_comb begin
+    // Defaults to avoid latches
+    alu_start = 1'b0;
+    alu_aabb  = '0;
+
+    begin
+      fp16_q214_t cx_c, cy_c, cz_c, h_c;
+      cx_c = 16'sd0;
+      cy_c = 16'sd0;
+      cz_c = 16'sd0;
+      h_c  = 16'sd0;
+
+      if (state == S_ITER_CHILDREN || state == S_ALU_WAIT_1) begin
+        alu_start      = (active_child_idx < 4'd8) && (active_status != 2'b00);
+
+        cx_c           = get_center_off(curr.cx, curr.level, active_child_idx[0]);
+        cy_c           = get_center_off(curr.cy, curr.level, active_child_idx[1]);
+        cz_c           = get_center_off(curr.cz, curr.level, active_child_idx[2]);
+        h_c            = OCTREE_STEP_LUT[curr.level];
+
+        alu_aabb.min_x = cx_c - h_c;
+        alu_aabb.max_x = cx_c + h_c;
+        alu_aabb.min_y = cy_c - h_c;
+        alu_aabb.max_y = cy_c + h_c;
+        alu_aabb.min_z = cz_c - h_c;
+        alu_aabb.max_z = cz_c + h_c;
       end
     end
   end

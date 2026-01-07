@@ -69,30 +69,25 @@ module local_geom_sram
             sram_we <= 1'b0; // Default
 
             if (cfg_we_i) begin
-                // Decode Address
-                // 0x000 - 0x07F: LLUT Config
-                // 0x200 - ...  : SRAM Data
+                // Decode Address (Updated for URDF range)
+                // 0x000 - 0x0FF: LLUT Config (Link Look-Up Table)
+                // 0x500 - ...  : Sphere Geometry SRAM Data
                 
-                if (cfg_addr_i < 12'h080) begin
-                    // Writing LLUT
-                    // Format of wdata: {22'b0, start_row[3:0], count[5:0]}
-                    // Assign directly to the packed struct element
-                    llut[cfg_addr_i[5:2]] <= cfg_wdata_i[9:0];
-                end else if (cfg_addr_i >= 12'h200) begin
-                    // Writing Sphere Data to Buffer
-                    // 0x200 base. 
-                    // We fill asm_buf 32-bits at a time.
-                    // asm_ptr counts 0..7.
+                if (cfg_addr_i < 12'h100) begin
+                    // Writing LLUT: 16 links * 4 bytes/entry
+                    // Addr format: 0x0[Link:4][Word:2]
+                    llut[cfg_addr_i[5:2]] <= llut_entry_t'(cfg_wdata_i[9:0]);
+                end else if (cfg_addr_i >= 12'h500) begin
+                    // Writing Sphere Data to Buffer: 0x500 base.
                     asm_buf[32*asm_ptr +: 32] <= cfg_wdata_i;
                     
                     if (asm_ptr == 3'd7) begin
                         asm_ptr <= '0;
-                        // Calculate SRAM Row Address from config address
-                        // (Addr - Base) / 32 bytes per row
-                        sram_wr_addr <= (cfg_addr_i - 12'h200) >> 5; 
+                        // Calculate SRAM Row Address: (Addr - 0x500) / 32 bytes per row
+                        sram_wr_addr <= 4'((cfg_addr_i - 12'h500) >> 5); 
                         sram_we <= 1'b1;
                     end else begin
-                        asm_ptr <= asm_ptr + 1;
+                        asm_ptr <= asm_ptr + 1'b1;
                     end
                 end
             end

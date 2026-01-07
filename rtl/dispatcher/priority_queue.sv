@@ -38,7 +38,9 @@ module priority_queue import scopu_pkg::*; (
         .re(re_i),
         .rdata(rdata_o),
         .empty(empty_o),
+        /* verilator lint_off PINCONNECTEMPTY */
         .count()
+        /* verilator lint_on PINCONNECTEMPTY */
     );
     
     always_ff @(posedge clk or negedge rst_n) begin

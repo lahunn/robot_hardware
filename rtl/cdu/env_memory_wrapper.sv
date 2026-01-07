@@ -1,43 +1,50 @@
 // Implementation Stage: Functional
 // =============================================================================
 // File: env_memory_wrapper.sv
-// Description: Wrapper for Private Local Octree SRAM
+// Description: Wrapper for CDU Distributed Environment Memory (DEM).
 // Project: S-COPU Hardware Accelerator
+// Notes:
+// - 24-bit wide, 256-depth synchronous SRAM.
+// - 1 cycle read latency.
 // =============================================================================
+
+`timescale 1ns / 1ps
 
 module env_memory_wrapper
   import scopu_pkg::*;
 (
-  input logic clk,
-  input logic rst_n,
+  input  logic        clk,
+  input  logic        rst_n,
 
-  // Config Port (Write Only)
-  input logic                         cfg_we_i,
-  input logic [OCTREE_ADDR_WIDTH-1:0] cfg_addr_i,
-  input logic [                 31:0] cfg_wdata_i,
+  // Write Port (from Config/Broadcaster)
+  input  logic        we_i,
+  input  logic [7:0]  addr_i,
+  input  logic [23:0] wdata_i,
 
-  // Core Port (Read Only)
-  input  logic                         re_i,
-  input  logic [OCTREE_ADDR_WIDTH-1:0] raddr_i,
-  output logic [                 31:0] rdata_o
+  // Read Port (from CDU Core)
+  input  logic        re_i,
+  output octree_node_t rdata_o
 );
 
-  // Simple inferred RAM
-  // 1024 depth x 32 bit width
-  logic [31:0] mem[0:1023];
+  // Behavioral RAM model for simulation/FPGA
+  logic [23:0] mem [256];
+  logic [23:0] rdata_reg;
 
-  // Write Port
   always_ff @(posedge clk) begin
-    if (cfg_we_i) begin
-      mem[cfg_addr_i] <= cfg_wdata_i;
+    if (we_i) begin
+        mem[addr_i] <= wdata_i;
+    end
+    
+    if (re_i) begin
+        rdata_reg <= mem[addr_i];
     end
   end
 
-  // Read Port
-  always_ff @(posedge clk) begin
-    if (re_i) begin
-      rdata_o <= mem[raddr_i];
-    end
+  assign rdata_o = octree_node_t'(rdata_reg);
+
+  // Optional: Initialization with zeros
+  initial begin
+    for (int i=0; i<256; i++) mem[i] = 24'h0;
   end
 
 endmodule

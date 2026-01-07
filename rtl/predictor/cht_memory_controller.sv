@@ -59,14 +59,12 @@ module cht_memory_controller
     // B. Handle Lane Read Requests (Priority: L0 > L1 > L2 > L3)
     for (int l = 0; l < 4; l++) begin
       if (lane_req_i[l]) begin
-        logic [2:0] target_bank = lane_bank_i[l];
-
         // Grant if the target bank is not yet occupied in this cycle
-        if (!bank_en[target_bank]) begin
-          bank_en[target_bank]   = 1'b1;
-          bank_we[target_bank]   = 1'b0;  // Prediction is always a read
-          bank_addr[target_bank] = lane_addr_i[l];
-          lane_grant_o[l]        = 1'b1;
+        if (!bank_en[lane_bank_i[l]]) begin
+          bank_en[lane_bank_i[l]]   = 1'b1;
+          bank_we[lane_bank_i[l]]   = 1'b0;  // Prediction is always a read
+          bank_addr[lane_bank_i[l]] = lane_addr_i[l];
+          lane_grant_o[l]           = 1'b1;
         end
       end
     end
@@ -115,3 +113,4 @@ module cht_memory_controller
   end
 
 endmodule
+
