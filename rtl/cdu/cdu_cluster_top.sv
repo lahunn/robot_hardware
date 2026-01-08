@@ -16,17 +16,14 @@ module cdu_cluster_top
   input logic clk,
   input logic rst_n,
 
-  // Control Signals (From Global Controller)
-  input  logic batch_start_i,     // Reset collector sticky bits
-  input  logic all_preds_done_i,  // Front-end finished dispatching
-  output logic cluster_idle_o,    // All cores idle and no tasks pending
-  output logic collision_o,       // Sticky collision flag
-  output logic done_o,            // Batch complete interrupt
-
   // Dispatcher Interface (4-Lane Dispatch)
   input  logic      [3:0] cdu_valid_i,
   input  cdu_task_t [3:0] cdu_task_i,
   output logic      [3:0] cdu_ready_o,
+
+  // Result Interface (Exposed to Top-Level Collector)
+  output logic      [3:0] result_valid_o,
+  output cdu_result_t [3:0] result_data_o,
 
   // Environment Config Interface (Broadcasting to all DEMs)
   input logic        cfg_we_i,
@@ -83,23 +80,12 @@ module cdu_cluster_top
   endgenerate
 
   // -------------------------------------------------------------------------
-  // 3. Result Collector
+  // 3. Output Wiring
   // -------------------------------------------------------------------------
-
-  result_collector i_collector (
-    .clk             (clk),
-    .rst_n           (rst_n),
-    .batch_start_i   (batch_start_i),
-    .dispatches_i    (cdu_valid_i & cdu_ready_o),
-    .all_tasks_sent_i(all_preds_done_i),
-    .cdu_valid_i     (core_result_valid),
-    .cdu_result_i    (core_result_data),
-    .irq_done_o      (done_o),
-    .final_result_o  (collision_o),
-    .is_busy_o       (cluster_idle_o)              // Note: inverted logic here in collector usually
-  );
-
-  // Ready is always 1 for cores reporting back to collector
+  assign result_valid_o = core_result_valid;
+  assign result_data_o  = core_result_data;
+  
+  // Ready is always 1 (Fire-and-forget to Collector)
   assign core_result_ready = 4'hF;
 
 endmodule

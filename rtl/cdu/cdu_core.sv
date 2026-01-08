@@ -163,8 +163,11 @@ module cdu_core
 
         S_CHECK_RESULT: begin
           if (alu_intersect) begin
-            if (active_status == 2'b10) begin  // Leaf
+            if (active_status == 2'b10 || curr.level >= 3'd5) begin  // Leaf or Max Depth
               is_collision <= 1'b1;
+              // $display("[CDU] LEAF HIT! SphereID: %0d, NodeAddr: %0h, Level: %0d, Center: (%f, %6.3f, %6.3f)", 
+              //          task_reg.sphere_idx, curr.node_addr, curr.level, 
+              //          real'(curr.cx)/16384.0, real'(curr.cy)/16384.0, real'(curr.cz)/16384.0);
             end
           end
 
@@ -230,7 +233,7 @@ module cdu_core
       S_ALU_WAIT_1: next_state = S_CHECK_RESULT;
 
       S_CHECK_RESULT: begin
-        if (alu_intersect && active_status == 2'b10) next_state = S_REPORT;
+        if (alu_intersect && (active_status == 2'b10 || curr.level >= 3'd5)) next_state = S_REPORT;
         else if (alu_intersect && active_status == 2'b01) next_state = S_DESCEND;
         else next_state = S_ITER_CHILDREN;
       end

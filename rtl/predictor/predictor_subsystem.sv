@@ -1,9 +1,9 @@
-// Implementation Stage: Functional
+// Implementation Stage: Functional (Robust Handshaking & One-shot Prediction)
 // =============================================================================
 // File: predictor_subsystem.sv
 // Description: Predictor Subsystem Top Level.
 //              Implements a 3-stage parallel pipeline for collision prediction.
-//              Follows Spec 5.2.
+//              Ensures each batch is processed exactly once using s2_fired flag.
 // =============================================================================
 
 `timescale 1ns/1ps
@@ -36,37 +36,35 @@ module predictor_subsystem
     // 4. Output: Low-Priority Safe Queue (Wide)
     output logic           q_noncoll_we_o,
     output cdu_task_t [3:0] q_noncoll_wdata_o,
-    input  logic           q_noncoll_full_i
+    input  logic           q_noncoll_full_i,
+
+    // 5. Status
+    output logic           idle_o
 );
 
     // -------------------------------------------------------------------------
     // Signal Definitions
     // -------------------------------------------------------------------------
     
-    // Global Stall Signal
-    logic stall_pipeline;
+    logic accept_new_batch;
     
     // Stage 1 Signals
     logic [3:0]      s1_lane_req;
     logic [3:0][2:0] s1_lane_bank;
     logic [3:0][8:0] s1_lane_addr;
     logic [3:0]      s1_lane_grant;
-    
-    // Bank Conflict Handling
     logic [3:0]      lane_done_mask;
-    logic [3:0]      s1_lane_grant_d1;
-    logic [3:0][7:0] s2_cht_data_out;      // Raw from SRAM
-    logic [3:0][7:0] s2_cht_data_gathered; // Registers
-    logic [3:0][7:0] s2_cht_data_comb;     // Muxed result
+    logic            all_lanes_done;
     
-    // Stage 2 Signals (Latched from Stage 1)
+    // Stage 2 Signals
     sphere_geo_t [3:0] s2_sphere;
     logic        [3:0] s2_valid;
-    logic        [3:0][7:0] s2_cht_data;
-    
-    // Stage 3 Signals (Latched from Stage 2)
+    logic        [3:0][7:0] s2_cht_data_out; 
+    logic        [3:0][7:0] s2_cht_data_reg;
+    logic              s2_fired; 
+
+    // Stage 3 Signals
     cdu_task_t [3:0] s3_task;
-    logic      [3:0] s3_valid;
     logic      [3:0] s3_is_coll;
     
     // Serializer State
@@ -75,19 +73,38 @@ module predictor_subsystem
     logic [3:0] remaining_coll_mask;
 
     // -------------------------------------------------------------------------
-    // 1. Stage 1: Hashing & Bank Arbitration
+    // 1. Handshake & Flow Control
     // -------------------------------------------------------------------------
     
+    assign all_lanes_done = &lane_done_mask;
+    
+    // Ready if: Previous batch fully read (all_lanes_done) AND processed (s2_fired)
+    // AND serializer is idle AND downstream queues have space.
+    assign sgu_ready_o = all_lanes_done && s2_fired && (state == PASS) && !q_coll_full_i && !q_noncoll_full_i;
+    assign accept_new_batch = sgu_valid_i && sgu_ready_o;
+
+    // Idle if we are ready for a new batch and NOT processing anything.
+    assign idle_o = sgu_ready_o;
+
+    // -------------------------------------------------------------------------
+    // 2. Stage 1: Hashing & Bank Arbitration
+    // -------------------------------------------------------------------------
+    
+    sphere_geo_t [3:0] s1_sphere_reg;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) s1_sphere_reg <= '0;
+        else if (accept_new_batch) s1_sphere_reg <= sgu_data_i;
+    end
+
     genvar i;
     generate
         for (i = 0; i < 4; i++) begin : gen_hashers
             spatial_hasher u_hasher (
-                .sphere_i   (sgu_data_i[i]),
+                .sphere_i   (s1_sphere_reg[i]),
                 .bank_id_o  (s1_lane_bank[i]),
                 .row_addr_o (s1_lane_addr[i])
             );
-            // Request only if valid and not already done
-            assign s1_lane_req[i] = sgu_valid_i && sgu_data_i[i].valid && !lane_done_mask[i];
+            assign s1_lane_req[i] = s1_sphere_reg[i].valid && !lane_done_mask[i];
         end
     endgenerate
 
@@ -104,62 +121,48 @@ module predictor_subsystem
         .lane_grant_o  (s1_lane_grant),
         .lane_rdata_o  (s2_cht_data_out) 
     );
-    
-    // -------------------------------------------------------------------------
-    // 1.5 Data Gathering & Stall Logic
-    // -------------------------------------------------------------------------
-    
-    // Track Grants for Data Capture (1 cycle latency)
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) s1_lane_grant_d1 <= '0;
-        else        s1_lane_grant_d1 <= s1_lane_grant;
-    end
 
-    // Done Mask
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            lane_done_mask <= '0;
-        end else if (sgu_valid_i) begin
-            if (!stall_pipeline) 
-                lane_done_mask <= '0; // Accepted, clear for next
-            else 
-                lane_done_mask <= lane_done_mask | s1_lane_grant;
+            lane_done_mask <= 4'hF; 
+        end else if (accept_new_batch) begin
+            for (int k=0; k<4; k++) lane_done_mask[k] <= !sgu_data_i[k].valid;
         end else begin
-            lane_done_mask <= '0;
-        end
-    end
-    
-    // Data Buffer
-    always_ff @(posedge clk) begin
-        for (int k=0; k<4; k++) begin
-            if (s1_lane_grant_d1[k]) begin
-                s2_cht_data_gathered[k] <= s2_cht_data_out[k];
-            end
-        end
-    end
-    
-    // Mux: Use fresh data if just arriving, else gathered data
-    always_comb begin
-        for (int k=0; k<4; k++) begin
-            s2_cht_data_comb[k] = s1_lane_grant_d1[k] ? s2_cht_data_out[k] : s2_cht_data_gathered[k];
+            lane_done_mask <= lane_done_mask | s1_lane_grant;
         end
     end
 
     // -------------------------------------------------------------------------
-    // 2. Stage 2: Prediction Logic
+    // 3. Stage 2: Prediction Logic (Registers)
     // -------------------------------------------------------------------------
     
+    logic [3:0] s1_lane_grant_q;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) s1_lane_grant_q <= '0;
+        else        s1_lane_grant_q <= s1_lane_grant;
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            s2_sphere <= '0;
-            s2_valid  <= '0;
-            s2_cht_data <= '0;
-        end else if (!stall_pipeline) begin
-            s2_sphere <= sgu_data_i;
+            s2_sphere       <= '0;
+            s2_valid        <= '0;
+            s2_fired        <= 1'b1; 
+            s2_cht_data_reg <= '0;
+        end else begin
             for (int k=0; k<4; k++) begin
-                s2_valid[k] <= sgu_valid_i && sgu_data_i[k].valid;
+                if (s1_lane_grant_q[k]) s2_cht_data_reg[k] <= s2_cht_data_out[k];
             end
-            s2_cht_data <= s2_cht_data_comb;
+
+            if (accept_new_batch) begin
+                s2_valid <= '0;
+                s2_fired <= 1'b0;
+            end else if (all_lanes_done && !s2_fired && !q_coll_full_i && !q_noncoll_full_i) begin
+                s2_sphere <= s1_sphere_reg;
+                for (int k=0; k<4; k++) s2_valid[k] <= s1_sphere_reg[k].valid;
+                s2_fired <= 1'b1;
+            end else begin
+                s2_valid <= '0;
+            end
         end
     end
 
@@ -168,16 +171,15 @@ module predictor_subsystem
             prediction_logic u_pred (
                 .cfg_shift_i         (cfg_shift_i),
                 .sphere_i            (s2_sphere[i]),
-                .cht_data_i          (s2_cht_data[i]),
+                .cht_data_i          (s2_cht_data_reg[i]),
                 .is_potential_coll_o (s3_is_coll[i]),
                 .task_o              (s3_task[i])
             );
-            assign s3_valid[i] = s2_valid[i];
         end
     endgenerate
 
     // -------------------------------------------------------------------------
-    // 3. Stage 3: Routing & Serializer
+    // 4. Stage 3: Routing & Serializer
     // -------------------------------------------------------------------------
     
     logic [3:0] coll_mask_wire;
@@ -185,22 +187,19 @@ module predictor_subsystem
     logic [1:0] sel_idx;
     logic       any_coll;
 
-    assign coll_mask_wire = s3_valid & s3_is_coll;
-    assign safe_mask_wire = s3_valid & ~s3_is_coll;
+    assign coll_mask_wire = s2_valid & s3_is_coll;
+    assign safe_mask_wire = s2_valid & ~s3_is_coll;
     assign any_coll       = (state == PASS) ? |coll_mask_wire : |remaining_coll_mask;
     
-    // Serializer Logic: Priority Encoder
     always_comb begin
         logic [3:0] current_mask;
         current_mask = (state == PASS) ? coll_mask_wire : remaining_coll_mask;
-        
         if      (current_mask[0]) sel_idx = 2'd0;
         else if (current_mask[1]) sel_idx = 2'd1;
         else if (current_mask[2]) sel_idx = 2'd2;
         else                      sel_idx = 2'd3;
     end
 
-    // Serializer FSM
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state <= PASS;
@@ -223,7 +222,6 @@ module predictor_subsystem
         end
     end
 
-    // Output Assigments
     assign q_coll_we_o    = any_coll && !q_coll_full_i;
     assign q_coll_wdata_o = s3_task[sel_idx];
 
@@ -231,22 +229,8 @@ module predictor_subsystem
     always_comb begin
         for (int j=0; j<4; j++) begin
             q_noncoll_wdata_o[j]       = s3_task[j];
-            q_noncoll_wdata_o[j].valid = safe_mask_wire[j];
+            q_noncoll_wdata_o[j].valid = safe_mask_wire[j] && (state == PASS);
         end
     end
-
-    // -------------------------------------------------------------------------
-    // 4. Flow Control
-    // -------------------------------------------------------------------------
-    // Stall if requests pending, OR grants in flight (data not returned yet)
-    // s1_lane_req depends on !done.
-    // s1_lane_grant != 0 means we are fetching data now.
-    
-    assign stall_pipeline = (sgu_valid_i && (|s1_lane_req || |s1_lane_grant)) || 
-                            (state == REPLAY) || 
-                            (any_coll && q_coll_full_i) || 
-                            (|safe_mask_wire && q_noncoll_full_i);
-
-    assign sgu_ready_o = !stall_pipeline;
 
 endmodule

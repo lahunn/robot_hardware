@@ -34,9 +34,8 @@ module prediction_logic
   always_comb begin
     // Decision: Ratio-based check
     // If collisions > (non-collisions / 2^S), we predict a potential collision.
-    // This allows high-confidence safe history to suppress rare collision noise.
-    is_potential_coll_o = (cnt_coll > threshold);
-  end
+        is_potential_coll_o = (cnt_coll > threshold);
+    end
 
   // -------------------------------------------------------------------------
   // 2. Task Construction (Spec 5.3.2)

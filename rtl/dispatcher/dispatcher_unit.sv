@@ -21,6 +21,7 @@ module dispatcher_unit
 
   // Control from Global CSR
   input logic all_preds_done_i,
+  input logic predictor_idle_i,
   output logic idle_o,
 
   // Queue Write Interfaces (From Predictor)
@@ -141,14 +142,14 @@ module dispatcher_unit
   end
 
   // Status Output
-  assign idle_o = all_preds_done_i && q_coll_empty && q_noncoll_empty;
+  assign idle_o = all_preds_done_i && q_coll_empty && q_noncoll_empty && predictor_idle_i;
 
   always_ff @(posedge clk) begin
     if (all_preds_done_i && !idle_o && $time % 100 == 0) begin
-        $display("[DISPATCHER] Waiting for drain: CollEmpty=%b, NonCollEmpty=%b", q_coll_empty, q_noncoll_empty);
+        // $display("[DISPATCHER] Waiting for drain: CollEmpty=%b, NonCollEmpty=%b", q_coll_empty, q_noncoll_empty);
     end
     if (all_preds_done_i && idle_o && $past(!idle_o)) begin
-        $display("[DISPATCHER] IDLE (All tasks drained)");
+        // $display("[DISPATCHER] IDLE (All tasks drained)");
     end
   end
 

@@ -1,11 +1,9 @@
-// Implementation Stage: Functional (URDF-Serial Support with Buffering)
+// Implementation Stage: High-Performance Fully Streaming FK Engine
 // =============================================================================
 // File: fk_engine.sv
-// Description: Forward Kinematics Engine (URDF-based Serial Chain)
-// Notes:
-// - Computes Global Pose T_i = T_{i-1} * T_{fixed_i} * R_{axis_i}(q)
-// - 3-stage pipeline for high frequency (800MHz).
-// - Optimized for standard axes (X, Y, Z).
+// Description: Decoupled Streaming FK Architecture with Internal Input FIFO.
+//              - Integrates Pose FIFO (16 depth) to absorb burst inputs.
+//              - Serializes wide input into Trig stream.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -16,7 +14,7 @@ module fk_engine
   input logic clk,
   input logic rst_n,
 
-  // Input Interface
+  // Input Interface (Joint Angles Stream)
   input  logic          valid_i,
   output logic          ready_o,
   input  joint_angles_t angles_i,
@@ -26,7 +24,7 @@ module fk_engine
   input logic [11:0] cfg_addr_i,
   input logic [31:0] cfg_wdata_i,
 
-  // Output Interface
+  // Output Interface (Pose Stream)
   output logic  pose_valid_o,
   input  logic  pose_ready_i,
   output pose_t pose_data_o,
@@ -35,7 +33,7 @@ module fk_engine
 );
 
   // -------------------------------------------------------------------------
-  // 1. Types & Config Memory
+  // 1. Config Memory
   // -------------------------------------------------------------------------
   localparam int MAX_LINKS_URDF = 16;
   typedef enum logic [1:0] { AXIS_X=2'b00, AXIS_Y=2'b01, AXIS_Z=2'b10, AXIS_FIXED=2'b11 } axis_t;
@@ -52,7 +50,6 @@ module fk_engine
   } link_param_t;
 
   logic [31:0] urdf_mem [0:255]; 
-
   always_ff @(posedge clk) begin
     if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500))
       urdf_mem[8'((cfg_addr_i - 12'h100) >> 2)] <= cfg_wdata_i;
@@ -78,181 +75,269 @@ module fk_engine
   endfunction
 
   // -------------------------------------------------------------------------
-  // 2. Trig Unit
+  // 2. Input Pose FIFO (The Buffer)
   // -------------------------------------------------------------------------
-  logic [15:0] trig_theta_in;
+  logic         in_fifo_full;
+  logic         in_fifo_empty;
+  logic         in_fifo_re;
+  logic [111:0] in_fifo_rdata; // 112 data (angles only)
+  
+  joint_angles_t current_pose_angles;
+  
+  assign current_pose_angles = in_fifo_rdata;
+  
+  assign ready_o = !in_fifo_full;
+
+  sync_fifo #(.WIDTH(112), .DEPTH(16)) u_input_fifo (
+    .clk(clk), .rst_n(rst_n), .flush(1'b0),
+    .we(valid_i),
+    .wdata(angles_i),
+    .full(in_fifo_full),
+    .re(in_fifo_re),
+    .rdata(in_fifo_rdata),
+    .empty(in_fifo_empty),
+    .count()
+  );
+
+  // -------------------------------------------------------------------------
+  // 3. Trig Path (Producer) - Serializer
+  // -------------------------------------------------------------------------
+  logic [3:0]  j_cnt;
+  logic        trig_fifo_full;
+  logic        trig_input_fire;
+  logic [15:0] trig_theta;
+  
+  // Trig Pipeline Output
   fp16_q214_t  trig_s_out, trig_c_out;
-  joint_angles_t cur_angles;
-  fp16_q214_t [JOINT_DOF-1:0] s_tab, c_table;
-  logic [3:0] t_cnt, t_cap_cnt;
+  logic [4:0]  trig_valid_pipe; 
+  
+  // Serialization FSM
+  // Reads from Input FIFO, streams to Trig Unit
+  logic ser_busy;
+  
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        ser_busy <= 1'b0;
+        j_cnt <= 0;
+        in_fifo_re <= 1'b0;
+    end else begin
+        in_fifo_re <= 1'b0; // Pulse
 
-  sin_cos_poly u_trig (.clk(clk), .rst_n(rst_n), .theta_i(trig_theta_in), .sin_o(trig_s_out), .cos_o(trig_c_out));
-  assign trig_theta_in = (state == TRIG_WAIT && t_cnt < 4'(JOINT_DOF)) ? cur_angles.angles[t_cnt] : 16'h0;
-
-  always_ff @(posedge clk) begin
-    if (state == IDLE) t_cap_cnt <= 4'd0;
-    else if (state == TRIG_WAIT && t_cnt >= 4'd5 && t_cap_cnt < 4'(JOINT_DOF)) begin
-        s_tab[t_cap_cnt] <= trig_s_out; c_table[t_cap_cnt] <= trig_c_out;
-        t_cap_cnt <= t_cap_cnt + 4'd1;
+        if (!ser_busy) begin
+            // Start if Input has data AND Downstream (Trig FIFO) has space
+            if (!in_fifo_empty && !trig_fifo_full) begin
+                ser_busy <= 1'b1;
+                j_cnt <= 0;
+            end
+        end else begin
+            // In busy, stream 7 joints
+            if (!trig_fifo_full) begin
+                if (j_cnt == 4'(JOINT_DOF-1)) begin
+                    ser_busy <= 1'b0; // Done with this pose
+                    in_fifo_re <= 1'b1; // Pop input FIFO
+                    j_cnt <= 0;
+                end else begin
+                    j_cnt <= j_cnt + 1;
+                end
+            end
+        end
     end
   end
 
+  // Fire trig calculation when serializing
+  assign trig_input_fire = ser_busy && !trig_fifo_full;
+  
+  // Mux input based on counter
+  // Note: in_fifo_rdata is valid as long as we haven't popped it
+  assign trig_theta = (ser_busy) ? current_pose_angles.angles[j_cnt] : 16'h0;
+
+  // Pipeline the valid signal for Trig FIFO write
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) trig_valid_pipe <= 5'd0;
+    else        trig_valid_pipe <= {trig_valid_pipe[3:0], trig_input_fire};
+  end
+
+  sin_cos_poly u_trig (
+    .clk(clk), .rst_n(rst_n), 
+    .theta_i(trig_theta), 
+    .sin_o(trig_s_out), .cos_o(trig_c_out)
+  );
+
   // -------------------------------------------------------------------------
-  // 3. Pipeline Stages
+  // 4. Trig FIFO (Buffer for Sin/Cos)
   // -------------------------------------------------------------------------
-  typedef enum logic [2:0] { IDLE, TRIG_WAIT, STREAM_RUN, DRAIN, DONE } state_t;
-  state_t state;
-  logic [3:0] s1_idx;
-  logic s1_v, s2_v;
-  link_param_t s1_p;
-  fp16_q214_t s1_s, s1_c;
-  logic [3:0] s1_id_out, s2_id_out;
+  logic       fifo_re;
+  logic       fifo_empty;
+  logic [31:0] fifo_rdata; // {sin, cos}
+  logic [31:0] fifo_wdata;
 
-  fp16_q214_t [2:0][2:0] s2_R_l;
-  fp16_q214_t s2_tx_l, s2_ty_l, s2_tz_l;
-  pose_t T_acc;
+  assign fifo_wdata = {trig_s_out, trig_c_out};
 
-  // S1: Fetch
-  always_ff @(posedge clk) begin
-    if (state == STREAM_RUN) begin
-        s1_p <= read_link_config(s1_idx);
-        s1_id_out <= s1_idx;
-        s1_v <= 1'b1;
-        if (4'(read_link_config(s1_idx).joint_idx) < 4'(JOINT_DOF)) begin
-            s1_s <= s_tab[read_link_config(s1_idx).joint_idx];
-            s1_c <= c_table[read_link_config(s1_idx).joint_idx];
-        end else begin
-            s1_s <= 16'sd0; s1_c <= 16'sd16384; // 1.0 in Q2.14
-        end
-    end else if (state == DRAIN) begin
-        s1_v <= 1'b0; // Stop new fetches
-    end else s1_v <= 1'b0;
-  end
+  sync_fifo #(.WIDTH(32), .DEPTH(8)) u_trig_fifo (
+    .clk(clk), .rst_n(rst_n), .flush(1'b0),
+    .we(trig_valid_pipe[4]), // Write when result exits pipeline
+    .wdata(fifo_wdata),
+    .full(trig_fifo_full),
+    .re(fifo_re),
+    .rdata(fifo_rdata),
+    .empty(fifo_empty),
+    .count()
+  );
 
-  // S2: Local Mix
-  always_ff @(posedge clk) begin
-    s2_v <= s1_v && s1_p.active;
-    s2_id_out <= s1_id_out;
-    s2_tx_l <= s1_p.tx; s2_ty_l <= s1_p.ty; s2_tz_l <= s1_p.tz;
-    
-    case (s1_p.axis_type)
-        AXIS_X: begin
-            s2_R_l[0][0] <= s1_p.r00; s2_R_l[1][0] <= s1_p.r10; s2_R_l[2][0] <= s1_p.r20;
-            s2_R_l[0][1] <= fp16_q214_t'((32'(s1_p.r01)*s1_c + 32'(s1_p.r02)*s1_s) >>> 14);
-            s2_R_l[1][1] <= fp16_q214_t'((32'(s1_p.r11)*s1_c + 32'(s1_p.r12)*s1_s) >>> 14);
-            s2_R_l[2][1] <= fp16_q214_t'((32'(s1_p.r21)*s1_c + 32'(s1_p.r22)*s1_s) >>> 14);
-            s2_R_l[0][2] <= fp16_q214_t'((32'(s1_p.r02)*s1_c - 32'(s1_p.r01)*s1_s) >>> 14);
-            s2_R_l[1][2] <= fp16_q214_t'((32'(s1_p.r12)*s1_c - 32'(s1_p.r11)*s1_s) >>> 14);
-            s2_R_l[2][2] <= fp16_q214_t'((32'(s1_p.r22)*s1_c - 32'(s1_p.r21)*s1_s) >>> 14);
-        end
-        AXIS_Y: begin
-            s2_R_l[0][0] <= fp16_q214_t'((32'(s1_p.r00)*s1_c - 32'(s1_p.r02)*s1_s) >>> 14);
-            s2_R_l[1][0] <= fp16_q214_t'((32'(s1_p.r10)*s1_c - 32'(s1_p.r12)*s1_s) >>> 14);
-            s2_R_l[2][0] <= fp16_q214_t'((32'(s1_p.r20)*s1_c - 32'(s1_p.r22)*s1_s) >>> 14);
-            s2_R_l[0][1] <= s1_p.r01; s2_R_l[1][1] <= s1_p.r11; s2_R_l[2][1] <= s1_p.r21;
-            s2_R_l[0][2] <= fp16_q214_t'((32'(s1_p.r00)*s1_s + 32'(s1_p.r02)*s1_c) >>> 14);
-            s2_R_l[1][2] <= fp16_q214_t'((32'(s1_p.r10)*s1_s + 32'(s1_p.r12)*s1_c) >>> 14);
-            s2_R_l[2][2] <= fp16_q214_t'((32'(s1_p.r20)*s1_s + 32'(s1_p.r22)*s1_c) >>> 14);
-        end
-        AXIS_Z: begin
-            s2_R_l[0][0] <= fp16_q214_t'((32'(s1_p.r00)*s1_c + 32'(s1_p.r01)*s1_s) >>> 14);
-            s2_R_l[1][0] <= fp16_q214_t'((32'(s1_p.r10)*s1_c + 32'(s1_p.r11)*s1_s) >>> 14);
-            s2_R_l[2][0] <= fp16_q214_t'((32'(s1_p.r20)*s1_c + 32'(s1_p.r21)*s1_s) >>> 14);
-            s2_R_l[0][1] <= fp16_q214_t'((32'(s1_p.r01)*s1_c - 32'(s1_p.r00)*s1_s) >>> 14);
-            s2_R_l[1][1] <= fp16_q214_t'((32'(s1_p.r11)*s1_c - 32'(s1_p.r10)*s1_s) >>> 14);
-            s2_R_l[2][1] <= fp16_q214_t'((32'(s1_p.r21)*s1_c - 32'(s1_p.r20)*s1_s) >>> 14);
-            s2_R_l[0][2] <= s1_p.r02; s2_R_l[1][2] <= s1_p.r12; s2_R_l[2][2] <= s1_p.r22;
-        end
-        default: begin
-            s2_R_l[0][0] <= s1_p.r00; s2_R_l[0][1] <= s1_p.r01; s2_R_l[0][2] <= s1_p.r02;
-            s2_R_l[1][0] <= s1_p.r10; s2_R_l[1][1] <= s1_p.r11; s2_R_l[1][2] <= s1_p.r12;
-            s2_R_l[2][0] <= s1_p.r20; s2_R_l[2][1] <= s1_p.r21; s2_R_l[2][2] <= s1_p.r22;
-        end
-    endcase
-  end
+  // -------------------------------------------------------------------------
+  // 5. Matrix Path (Consumer)
+  // -------------------------------------------------------------------------
+  typedef enum logic [1:0] { M_IDLE, M_CALC, M_OUT } m_state_t;
+  m_state_t m_state;
+  
+  logic [3:0]  link_idx;
+  link_param_t cur_param;
 
-  // S3: Accumulate & Output
-  pose_t T_n;
-  always_comb begin
-    T_n.r00 = fp16_q214_t'((32'(T_acc.r00)*s2_R_l[0][0] + 32'(T_acc.r01)*s2_R_l[1][0] + 32'(T_acc.r02)*s2_R_l[2][0]) >>> 14);
-    T_n.r01 = fp16_q214_t'((32'(T_acc.r00)*s2_R_l[0][1] + 32'(T_acc.r01)*s2_R_l[1][1] + 32'(T_acc.r02)*s2_R_l[2][1]) >>> 14);
-    T_n.r02 = fp16_q214_t'((32'(T_acc.r00)*s2_R_l[0][2] + 32'(T_acc.r01)*s2_R_l[1][2] + 32'(T_acc.r02)*s2_R_l[2][2]) >>> 14);
-    T_n.tx  = fp16_q214_t'(32'(T_acc.tx) + ((32'(T_acc.r00)*s2_tx_l + 32'(T_acc.r01)*s2_ty_l + 32'(T_acc.r02)*s2_tz_l) >>> 14));
-    T_n.r10 = fp16_q214_t'((32'(T_acc.r10)*s2_R_l[0][0] + 32'(T_acc.r11)*s2_R_l[1][0] + 32'(T_acc.r12)*s2_R_l[2][0]) >>> 14);
-    T_n.r11 = fp16_q214_t'((32'(T_acc.r10)*s2_R_l[0][1] + 32'(T_acc.r11)*s2_R_l[1][1] + 32'(T_acc.r12)*s2_R_l[2][1]) >>> 14);
-    T_n.r12 = fp16_q214_t'((32'(T_acc.r10)*s2_R_l[0][2] + 32'(T_acc.r11)*s2_R_l[1][2] + 32'(T_acc.r12)*s2_R_l[2][2]) >>> 14);
-    T_n.ty  = fp16_q214_t'(32'(T_acc.ty) + ((32'(T_acc.r10)*s2_tx_l + 32'(T_acc.r11)*s2_ty_l + 32'(T_acc.r12)*s2_tz_l) >>> 14));
-    T_n.r20 = fp16_q214_t'((32'(T_acc.r20)*s2_R_l[0][0] + 32'(T_acc.r21)*s2_R_l[1][0] + 32'(T_acc.r22)*s2_R_l[2][0]) >>> 14);
-    T_n.r21 = fp16_q214_t'((32'(T_acc.r20)*s2_R_l[0][1] + 32'(T_acc.r21)*s2_R_l[1][1] + 32'(T_acc.r22)*s2_R_l[2][1]) >>> 14);
-    T_n.r22 = fp16_q214_t'((32'(T_acc.r20)*s2_R_l[0][2] + 32'(T_acc.r21)*s2_R_l[1][2] + 32'(T_acc.r22)*s2_R_l[2][2]) >>> 14);
-    T_n.tz  = fp16_q214_t'(32'(T_acc.tz) + ((32'(T_acc.r20)*s2_tx_l + 32'(T_acc.r21)*s2_ty_l + 32'(T_acc.r22)*s2_tz_l) >>> 14));
-    T_n.link_id = s2_id_out; T_n._padding = 4'd0;
-  end
-
-  pose_t [MAX_LINKS_URDF-1:0] p_buf;
-  logic [MAX_LINKS_URDF-1:0]  p_buf_v;
-  logic [3:0] r_ptr;
+  fp16_q214_t s_val, c_val;
+  pose_t      T_acc;
+  pose_t      T_next; 
+  
+  fp16_q214_t [2:0][2:0] R_loc;
+  
+  // Fetch logic
+  logic need_fetch;
+  assign need_fetch = (m_state == M_CALC) && (cur_param.axis_type != AXIS_FIXED);
+  assign fifo_re    = need_fetch; 
+  
+  // Output Buffering
+  logic out_buf_valid;
+  
+  assign pose_valid_o = out_buf_valid;
+  assign pose_data_o  = T_acc;
+  assign link_id_o    = link_idx;
+  assign last_link_o  = cur_param.is_last || (link_idx == 4'(MAX_LINKS_URDF-1));
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-        T_acc <= '{r00:16'sh4000, r11:16'sh4000, r22:16'sh4000, link_id:4'd0, _padding:4'd0, default:16'sd0};
-        p_buf_v <= '0;
+        m_state <= M_IDLE;
+        link_idx <= 0;
+        out_buf_valid <= 0;
+        T_acc <= '{r00:16'sh4000, r11:16'sh4000, r22:16'sh4000, default:16'sd0};
+        s_val <= 0; c_val <= 16'sh4000;
     end else begin
-        if (state == IDLE && valid_i) begin
-            T_acc <= '{r00:16'sh4000, r11:16'sh4000, r22:16'sh4000, link_id:4'd0, _padding:4'd0, default:16'sd0};
-            p_buf_v <= '0;
-        end else if (s2_v) begin
-            T_acc <= T_n; p_buf[s2_id_out] <= T_n; p_buf_v[s2_id_out] <= 1'b1;
-        end
-        if (pose_valid_o && pose_ready_i) p_buf_v[r_ptr] <= 1'b0;
-    end
-  end
+        case (m_state)
+            M_IDLE: begin
+                // Wait for Trig FIFO to have data. 
+                // Since Trig Path processes sequentially, if FIFO has data, it's for Link 0 of new Pose.
+                if (!fifo_empty) begin
+                    cur_param <= read_link_config(0);
+                    link_idx <= 0;
+                    T_acc <= '{r00:16'sh4000, r11:16'sh4000, r22:16'sh4000, default:16'sd0};
+                    m_state <= M_CALC;
+                end
+            end
 
-  // FSM & Consuming
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin state <= IDLE; t_cnt <= 4'd0; s1_idx <= 4'd0; r_ptr <= 4'd0; ready_o <= 1'b1; end
-    else begin
-        case (state)
-            IDLE: begin
-                ready_o <= 1'b1; r_ptr <= 4'd0;
-                if (valid_i) begin 
-                    cur_angles <= angles_i; 
-                    state <= TRIG_WAIT; 
-                    t_cnt <= 4'd0; 
-                    ready_o <= 1'b0; 
-                    $display("[FK_ENGINE] New Pose received. Starting TRIG_WAIT.");
+            M_CALC: begin
+                if (cur_param.axis_type != AXIS_FIXED && fifo_empty) begin
+                    // Stall, waiting for Trig data
+                end else begin
+                    if (cur_param.axis_type != AXIS_FIXED) begin
+                        s_val <= fifo_rdata[31:16];
+                        c_val <= fifo_rdata[15:0];
+                    end else begin
+                        s_val <= 0; c_val <= 16'sh4000; 
+                    end
+                    m_state <= M_OUT;
                 end
             end
-            TRIG_WAIT: begin
-                if (t_cnt < 4'(JOINT_DOF+6)) t_cnt <= t_cnt + 4'd1;
-                if (t_cnt >= 4'd12) begin state <= STREAM_RUN; s1_idx <= 4'd0; end
-            end
-            STREAM_RUN: begin
-                if (read_link_config(s1_idx).is_last || s1_idx == 4'(MAX_LINKS_URDF-1)) begin
-                    state <= DRAIN;
-                    $display("[FK_ENGINE] Entering DRAIN. Last Link: %0d", s1_idx);
+
+            M_OUT: begin
+                if (!out_buf_valid || pose_ready_i) begin
+                    T_acc <= T_next;
+                    out_buf_valid <= 1'b1;
+                    
+                    if (pose_ready_i) begin 
+                         if (cur_param.is_last || link_idx == 4'(MAX_LINKS_URDF-1)) begin
+                             // Done with this Pose
+                             m_state <= M_IDLE; // Go wait for next Pose
+                         end else begin
+                             link_idx <= link_idx + 1;
+                             cur_param <= read_link_config(link_idx + 1);
+                             m_state <= M_CALC;
+                         end
+                    end
                 end
-                else s1_idx <= s1_idx + 4'd1;
             end
-            DRAIN: begin
-                if (pose_valid_o && last_link_o && pose_ready_i) begin
-                    state <= IDLE;
-                    $display("[FK_ENGINE] Batch finished. Returning to IDLE.");
-                end
-            end
-            default: state <= IDLE;
         endcase
-        if (pose_valid_o && pose_ready_i) begin
-            $display("[FK_ENGINE] Link %0d pose consumed by SGU.", r_ptr);
-            r_ptr <= r_ptr + 4'd1;
+        
+        if (out_buf_valid && pose_ready_i) begin
+            out_buf_valid <= 1'b0; 
         end
     end
   end
 
+  // Combinational Math: Use registered sin/cos values
+  logic signed [15:0] s_comb, c_comb;
+  always_comb begin
+      s_comb = s_val;
+      c_comb = c_val;
+  end
 
-  assign pose_data_o = p_buf[r_ptr];
-  assign pose_valid_o = p_buf_v[r_ptr];
-  assign link_id_o = pose_data_o.link_id;
-  assign last_link_o = read_link_config(r_ptr).is_last || r_ptr == 4'(MAX_LINKS_URDF-1);
+  // Local Rotation Generation (R_local = R_fixed * R_axis)
+  always_comb begin
+      // Reuse logic from previous implementation
+      case (cur_param.axis_type)
+        AXIS_X: begin
+            R_loc[0][0] = cur_param.r00; 
+            R_loc[1][0] = cur_param.r10; 
+            R_loc[2][0] = cur_param.r20;
+            R_loc[0][1] = fp16_q214_t'(($signed(32'($signed(cur_param.r01)))*$signed(c_comb) + $signed(32'($signed(cur_param.r02)))*$signed(s_comb)) >>> 14);
+            R_loc[1][1] = fp16_q214_t'(($signed(32'($signed(cur_param.r11)))*$signed(c_comb) + $signed(32'($signed(cur_param.r12)))*$signed(s_comb)) >>> 14);
+            R_loc[2][1] = fp16_q214_t'(($signed(32'($signed(cur_param.r21)))*$signed(c_comb) + $signed(32'($signed(cur_param.r22)))*$signed(s_comb)) >>> 14);
+            R_loc[0][2] = fp16_q214_t'(($signed(32'($signed(cur_param.r02)))*$signed(c_comb) - $signed(32'($signed(cur_param.r01)))*$signed(s_comb)) >>> 14);
+            R_loc[1][2] = fp16_q214_t'(($signed(32'($signed(cur_param.r12)))*$signed(c_comb) - $signed(32'($signed(cur_param.r11)))*$signed(s_comb)) >>> 14);
+            R_loc[2][2] = fp16_q214_t'(($signed(32'($signed(cur_param.r22)))*$signed(c_comb) - $signed(32'($signed(cur_param.r21)))*$signed(s_comb)) >>> 14);
+        end
+        AXIS_Y: begin
+            R_loc[0][0] = fp16_q214_t'(($signed(32'($signed(cur_param.r00)))*$signed(c_comb) - $signed(32'($signed(cur_param.r02)))*$signed(s_comb)) >>> 14);
+            R_loc[1][0] = fp16_q214_t'(($signed(32'($signed(cur_param.r10)))*$signed(c_comb) - $signed(32'($signed(cur_param.r12)))*$signed(s_comb)) >>> 14);
+            R_loc[2][0] = fp16_q214_t'(($signed(32'($signed(cur_param.r20)))*$signed(c_comb) - $signed(32'($signed(cur_param.r22)))*$signed(s_comb)) >>> 14);
+            R_loc[0][1] = cur_param.r01; R_loc[1][1] = cur_param.r11; R_loc[2][1] = cur_param.r21;
+            R_loc[0][2] = fp16_q214_t'(($signed(32'($signed(cur_param.r00)))*$signed(s_comb) + $signed(32'($signed(cur_param.r02)))*$signed(c_comb)) >>> 14);
+            R_loc[1][2] = fp16_q214_t'(($signed(32'($signed(cur_param.r10)))*$signed(s_comb) + $signed(32'($signed(cur_param.r12)))*$signed(c_comb)) >>> 14);
+            R_loc[2][2] = fp16_q214_t'(($signed(32'($signed(cur_param.r20)))*$signed(s_comb) + $signed(32'($signed(cur_param.r22)))*$signed(c_comb)) >>> 14);
+        end
+        AXIS_Z: begin
+            R_loc[0][0] = fp16_q214_t'(($signed(32'($signed(cur_param.r00)))*$signed(c_comb) + $signed(32'($signed(cur_param.r01)))*$signed(s_comb)) >>> 14);
+            R_loc[1][0] = fp16_q214_t'(($signed(32'($signed(cur_param.r10)))*$signed(c_comb) + $signed(32'($signed(cur_param.r11)))*$signed(s_comb)) >>> 14);
+            R_loc[2][0] = fp16_q214_t'(($signed(32'($signed(cur_param.r20)))*$signed(c_comb) + $signed(32'($signed(cur_param.r21)))*$signed(s_comb)) >>> 14);
+            R_loc[0][1] = fp16_q214_t'(($signed(32'($signed(cur_param.r01)))*$signed(c_comb) - $signed(32'($signed(cur_param.r00)))*$signed(s_comb)) >>> 14);
+            R_loc[1][1] = fp16_q214_t'(($signed(32'($signed(cur_param.r11)))*$signed(c_comb) - $signed(32'($signed(cur_param.r10)))*$signed(s_comb)) >>> 14);
+            R_loc[2][1] = fp16_q214_t'(($signed(32'($signed(cur_param.r21)))*$signed(c_comb) - $signed(32'($signed(cur_param.r20)))*$signed(s_comb)) >>> 14);
+            R_loc[0][2] = cur_param.r02; R_loc[1][2] = cur_param.r12; R_loc[2][2] = cur_param.r22;
+        end
+        default: begin // Fixed
+            R_loc[0][0] = cur_param.r00; R_loc[0][1] = cur_param.r01; R_loc[0][2] = cur_param.r02;
+            R_loc[1][0] = cur_param.r10; R_loc[1][1] = cur_param.r11; R_loc[1][2] = cur_param.r12;
+            R_loc[2][0] = cur_param.r20; R_loc[2][1] = cur_param.r21; R_loc[2][2] = cur_param.r22;
+        end
+      endcase
+  end
+
+  // Global Accumulation (T_next = T_acc * T_local)
+  always_comb begin
+      T_next.r00 = fp16_q214_t'(($signed(32'($signed(T_acc.r00)))*$signed(R_loc[0][0]) + $signed(32'($signed(T_acc.r01)))*$signed(R_loc[1][0]) + $signed(32'($signed(T_acc.r02)))*$signed(R_loc[2][0])) >>> 14);
+      T_next.r01 = fp16_q214_t'(($signed(32'($signed(T_acc.r00)))*$signed(R_loc[0][1]) + $signed(32'($signed(T_acc.r01)))*$signed(R_loc[1][1]) + $signed(32'($signed(T_acc.r02)))*$signed(R_loc[2][1])) >>> 14);
+      T_next.r02 = fp16_q214_t'(($signed(32'($signed(T_acc.r00)))*$signed(R_loc[0][2]) + $signed(32'($signed(T_acc.r01)))*$signed(R_loc[1][2]) + $signed(32'($signed(T_acc.r02)))*$signed(R_loc[2][2])) >>> 14);
+      T_next.tx  = fp16_q214_t'($signed(32'($signed(T_acc.tx))) + (($signed(32'($signed(T_acc.r00)))*$signed(cur_param.tx) + $signed(32'($signed(T_acc.r01)))*$signed(cur_param.ty) + $signed(32'($signed(T_acc.r02)))*$signed(cur_param.tz)) >>> 14));
+
+      T_next.r10 = fp16_q214_t'(($signed(32'($signed(T_acc.r10)))*$signed(R_loc[0][0]) + $signed(32'($signed(T_acc.r11)))*$signed(R_loc[1][0]) + $signed(32'($signed(T_acc.r12)))*$signed(R_loc[2][0])) >>> 14);
+      T_next.r11 = fp16_q214_t'(($signed(32'($signed(T_acc.r10)))*$signed(R_loc[0][1]) + $signed(32'($signed(T_acc.r11)))*$signed(R_loc[1][1]) + $signed(32'($signed(T_acc.r12)))*$signed(R_loc[2][1])) >>> 14);
+      T_next.r12 = fp16_q214_t'(($signed(32'($signed(T_acc.r10)))*$signed(R_loc[0][2]) + $signed(32'($signed(T_acc.r11)))*$signed(R_loc[1][2]) + $signed(32'($signed(T_acc.r12)))*$signed(R_loc[2][2])) >>> 14);
+    T_next.ty  = fp16_q214_t'($signed(32'($signed(T_acc.ty))) + (($signed(32'($signed(T_acc.r10)))*$signed(cur_param.tx) + $signed(32'($signed(T_acc.r11)))*$signed(cur_param.ty) + $signed(32'($signed(T_acc.r12)))*$signed(cur_param.tz)) >>> 14));
+
+      T_next.r20 = fp16_q214_t'(($signed(32'($signed(T_acc.r20)))*$signed(R_loc[0][0]) + $signed(32'($signed(T_acc.r21)))*$signed(R_loc[1][0]) + $signed(32'($signed(T_acc.r22)))*$signed(R_loc[2][0])) >>> 14);
+      T_next.r21 = fp16_q214_t'(($signed(32'($signed(T_acc.r20)))*$signed(R_loc[0][1]) + $signed(32'($signed(T_acc.r21)))*$signed(R_loc[1][1]) + $signed(32'($signed(T_acc.r22)))*$signed(R_loc[2][1])) >>> 14);
+      T_next.r22 = fp16_q214_t'(($signed(32'($signed(T_acc.r20)))*$signed(R_loc[0][2]) + $signed(32'($signed(T_acc.r21)))*$signed(R_loc[1][2]) + $signed(32'($signed(T_acc.r22)))*$signed(R_loc[2][2])) >>> 14);
+    T_next.tz  = fp16_q214_t'($signed(32'($signed(T_acc.tz))) + (($signed(32'($signed(T_acc.r20)))*$signed(cur_param.tx) + $signed(32'($signed(T_acc.r21)))*$signed(cur_param.ty) + $signed(32'($signed(T_acc.r22)))*$signed(cur_param.tz)) >>> 14));
+
+      T_next.link_id = link_idx; 
+      T_next._padding = 4'd0;
+  end
 
 endmodule

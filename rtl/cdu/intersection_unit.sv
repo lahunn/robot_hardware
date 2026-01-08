@@ -72,15 +72,15 @@ module intersection_unit
   logic signed [33:0] dist_sq;
   logic signed [33:0] r2_ext;
 
-  assign dx2 = 34'(s1_dx) * 34'(s1_dx); 
-  assign dy2 = 34'(s1_dy) * 34'(s1_dy);
-  assign dz2 = 34'(s1_dz) * 34'(s1_dz);
+  assign dx2 = $signed(34'($signed(s1_dx))) * $signed(34'($signed(s1_dx))); 
+  assign dy2 = $signed(34'($signed(s1_dy))) * $signed(34'($signed(s1_dy)));
+  assign dz2 = $signed(34'($signed(s1_dz))) * $signed(34'($signed(s1_dz)));
   
   // Summation
   assign dist_sq = dx2 + dy2 + dz2;
   
   // Extend r2 to match 34-bit for comparison
-  assign r2_ext = 34'(s1_r2) << 14;
+  assign r2_ext = $signed(34'($signed(s1_r2))) << 14;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -88,9 +88,9 @@ module intersection_unit
       intersect_o <= 1'b0;
     end else begin
       done_o      <= s1_valid;
-      // Intersection if Dist^2 < Radius^2
+      // Intersection if Dist^2 <= Radius^2 (Conservative)
       // Note: Arvo's algorithm distance is 0 if sphere center is inside AABB
-      intersect_o <= s1_valid && (dist_sq < r2_ext);
+      intersect_o <= s1_valid && (dist_sq <= r2_ext);
     end
   end
 

@@ -34,10 +34,8 @@ module result_collector
   // -------------------------------------------------------------------------
   // 1. In-Flight Counter
   // -------------------------------------------------------------------------
-  // Max 64 spheres, 8-bit counter is plenty.
   logic [7:0] in_flight_cnt;
   
-  // Calculate how many results came back and how many tasks were sent
   logic [2:0] results_returned;
   logic [2:0] tasks_dispatched;
   always_comb begin
@@ -55,11 +53,10 @@ module result_collector
     end else if (batch_start_i) begin
         in_flight_cnt <= 0;
     end else begin
-        // Counter = Counter + (New Tasks) - (Returned Results)
         in_flight_cnt <= in_flight_cnt + 8'(tasks_dispatched) - 8'(results_returned);
         
         if (all_tasks_sent_i && in_flight_cnt != 0 && $time % 100 == 0) begin
-            $display("[COLLECTOR] Waiting for CDU: InFlight=%0d", in_flight_cnt);
+            // $display("[COLLECTOR] Waiting for CDU: InFlight=%0d", in_flight_cnt);
         end
     end
   end
@@ -78,7 +75,7 @@ module result_collector
         for (int i=0; i<4; i++) begin
             if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
                 collision_sticky <= 1'b1;
-                $display("[COLLECTOR] COLLISION! Sphere ID: %0d at T=%0t", cdu_result_i[i].sphere_idx, $time);
+                // $display("[COLLECTOR] COLLISION! Sphere ID: %0d at T=%0t", cdu_result_i[i].sphere_idx, $time);
             end
         end
     end
@@ -89,7 +86,6 @@ module result_collector
   // -------------------------------------------------------------------------
   logic batch_done_q;
 
-  // Batch is done when front-end is finished AND all dispatched tasks are back
   assign irq_done_o = all_tasks_sent_i && (in_flight_cnt == 0) && !batch_done_q;
   assign is_busy_o  = (in_flight_cnt != 0) || !all_tasks_sent_i;
   assign final_result_o = collision_sticky;

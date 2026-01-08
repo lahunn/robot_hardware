@@ -43,7 +43,6 @@ module local_geom_sram
     // 2. Assembly Buffer (for 32-bit -> 256-bit write)
     // -------------------------------------------------------------------------
     logic [255:0] asm_buf;
-    logic [2:0]   asm_ptr; // 0-7 (32-bit words)
     logic [3:0]   sram_wr_addr;
     logic         sram_we;
 
@@ -58,7 +57,6 @@ module local_geom_sram
     // -------------------------------------------------------------------------
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            asm_ptr <= '0;
             sram_we <= 1'b0;
             sram_wr_addr <= '0;
             asm_buf <= '0;
@@ -79,15 +77,17 @@ module local_geom_sram
                     llut[cfg_addr_i[5:2]] <= llut_entry_t'(cfg_wdata_i[9:0]);
                 end else if (cfg_addr_i >= 12'h500) begin
                     // Writing Sphere Data to Buffer: 0x500 base.
-                    asm_buf[32*asm_ptr +: 32] <= cfg_wdata_i;
+                    // Use address bits [4:2] to determine word index (0-7)
+                    logic [2:0] word_idx;
+                    word_idx = cfg_addr_i[4:2];
                     
-                    if (asm_ptr == 3'd7) begin
-                        asm_ptr <= '0;
+                    asm_buf[32*word_idx +: 32] <= cfg_wdata_i;
+                    
+                    // Trigger write on the last word (offset 7)
+                    if (word_idx == 3'd7) begin
                         // Calculate SRAM Row Address: (Addr - 0x500) / 32 bytes per row
                         sram_wr_addr <= 4'((cfg_addr_i - 12'h500) >> 5); 
                         sram_we <= 1'b1;
-                    end else begin
-                        asm_ptr <= asm_ptr + 1'b1;
                     end
                 end
             end

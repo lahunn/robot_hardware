@@ -4,7 +4,7 @@
 // Description: S-COPU Accelerator Top Level - Final Architecture
 // Notes:
 // - Integrates SGU, Predictor, Dispatcher, and CDU Cluster.
-// - Features centralized result collection within the CDU Cluster.
+// - Features centralized result collection (moved to Top Level).
 // - Managed by Global CSR via AXI4-Lite (simplified to Generic Bus here).
 // =============================================================================
 
@@ -62,12 +62,60 @@ module s_copu_top
   logic                           all_preds_done_pulse;
   logic                           all_preds_done_latch;
 
-  // Latch the EOF signal from SGU for the duration of the batch
+  // Input & Batch Signals
+  logic                           sgu_angles_ready;
+  logic                           batch_running;
+  logic                           batch_start_pulse;
+  
+  // Fail-Fast Signals
+  logic                           pipeline_rst_n;
+
+  // Dispatcher -> CDU Cluster (and Collector)
+  logic        [NUM_CDUS-1:0]     cdu_task_valid;
+  logic        [NUM_CDUS-1:0]     cdu_core_ready;
+  cdu_task_t   [NUM_CDUS-1:0]     cdu_task_data;
+
+  // CDU Cluster -> Result Collector
+  logic        [NUM_CDUS-1:0]     cdu_res_valid;
+  cdu_result_t [NUM_CDUS-1:0]     cdu_res_data;
+
+  // -------------------------------------------------------------------------
+  // Fail-Fast & Pipeline Control Logic
+  // -------------------------------------------------------------------------
+  assign pipeline_rst_n  = rst_n && !soft_rst && !status_collision;
+
+  // -------------------------------------------------------------------------
+  // Input Connection (Direct to SGU/FK Engine)
+  // -------------------------------------------------------------------------
+  assign rx_ready = sgu_angles_ready;
+
+  // Sideband is hardwired to 0 as internal FIFO no longer tracks it.
+  assign tx_user = 8'd0;
+
+  // -------------------------------------------------------------------------
+  // Batch Control Logic
+  // -------------------------------------------------------------------------
+  // Start a new batch when we accept a new valid input and weren't running.
+  assign batch_start_pulse = (rx_valid && sgu_angles_ready) && !batch_running;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      batch_running <= 1'b0;
+    end else begin
+      if (batch_start_pulse) 
+        batch_running <= 1'b1;
+      else if (status_done || status_collision) // End batch on Done OR Collision
+        batch_running <= 1'b0;
+    end
+  end
+
+  // Latch the EOF signal. With distributed FIFO, we assume a pulse from SGU 
+  // indicates a pose completion.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) 
       all_preds_done_latch <= 1'b0;
-    else if (rx_valid && rx_ready)
-      all_preds_done_latch <= 1'b0;
+    else if (batch_start_pulse) 
+      all_preds_done_latch <= 1'b0; 
     else if (all_preds_done_pulse)
       all_preds_done_latch <= 1'b1;
   end
@@ -80,17 +128,8 @@ module s_copu_top
   cdu_task_t [3:0]                q_noncoll_wdata;
   logic                           q_noncoll_full;
   logic                           q_noncoll_prog_full;
-
-  // Dispatcher -> CDU Cluster
-  logic        [NUM_CDUS-1:0]     cdu_task_valid;
-  logic        [NUM_CDUS-1:0]     cdu_core_ready;
-  cdu_task_t   [NUM_CDUS-1:0]     cdu_task_data;
-
-  // User sideband passthrough
-  logic [7:0] tx_user_q;
-  always_ff @(posedge clk) if (rx_valid && rx_ready) tx_user_q <= rx_user;
-  assign tx_user = tx_user_q;
-
+  logic                           predictor_idle;
+  
   // Config Readback
   logic [31:0] rdata_csr;
 
@@ -99,11 +138,11 @@ module s_copu_top
   // =========================================================================
 
   // -------------------------------------------------------------------------
-  // 0. Global CSR (0x0000 - 0x0FFF)
+  // 0. Global CSR
   // -------------------------------------------------------------------------
   global_csr u_global_csr (
     .clk        (clk),
-    .rst_n      (rst_n),
+    .rst_n      (rst_n), // Keep CSR alive
     .csr_we_i   (cfg_write_en && (cfg_addr[15:12] == 4'h0)),
     .csr_addr_i (cfg_addr[11:0]),
     .csr_wdata_i(cfg_wdata),
@@ -114,28 +153,28 @@ module s_copu_top
     .cht_update_o(cht_update_mode),
     .irq_o       (irq_o),
 
-    .status_busy_i     (cluster_busy),
+    .status_busy_i     (cluster_busy || batch_running),
     .status_done_i     (status_done),
     .status_collision_i(status_collision),
     .status_error_i    (1'b0),
 
-    .res_valid_i    (status_done),
+    .res_valid_i    (status_done || status_collision),
     .res_sphere_id_i(6'd0)
   );
 
   // -------------------------------------------------------------------------
-  // 1. Sphere Generation Unit (SGU) (0x1000 - 0x1FFF)
+  // 1. Sphere Generation Unit (SGU)
   // -------------------------------------------------------------------------
   sphere_gen_top u_sgu (
     .clk  (clk),
-    .rst_n(rst_n && !soft_rst),
+    .rst_n(pipeline_rst_n), // Reset on collision
 
     .cfg_we_i   (cfg_write_en && (cfg_addr[15:12] == 4'h1)),
     .cfg_addr_i (cfg_addr[11:0]),
     .cfg_wdata_i(cfg_wdata),
 
-    .angles_valid_i(rx_valid && scopu_en),
-    .angles_ready_o(rx_ready),
+    .angles_valid_i(rx_valid && scopu_en), 
+    .angles_ready_o(sgu_angles_ready),                 
     .angles_data_i (rx_data),
 
     .sphere_valid_o(sgu_valid),
@@ -145,14 +184,13 @@ module s_copu_top
   );
 
   // -------------------------------------------------------------------------
-  // 2. Collision Predictor (0x3000 - 0x3FFF)
+  // 2. Collision Predictor
   // -------------------------------------------------------------------------
-  // Map cfg port to update port for CHT maintenance
   predictor_subsystem u_predictor (
     .clk  (clk),
-    .rst_n(rst_n && !soft_rst),
+    .rst_n(pipeline_rst_n), // Reset on collision
 
-    .cfg_shift_i   (2'd1), // Default shift S=1
+    .cfg_shift_i   (2'd1), 
     .update_we_i   (cfg_write_en && (cfg_addr[15:12] == 4'h3)),
     .update_bank_i (cfg_addr[11:9]),
     .update_addr_i (cfg_addr[8:0]),
@@ -168,100 +206,81 @@ module s_copu_top
 
     .q_noncoll_we_o      (q_noncoll_we),
     .q_noncoll_wdata_o   (q_noncoll_wdata),
-    .q_noncoll_full_i    (q_noncoll_full)
+    .q_noncoll_full_i    (q_noncoll_full),
+    .idle_o              (predictor_idle)
   );
 
-    // Dispatcher signals
+  // Dispatcher signals
+  logic                           dispatcher_idle;
 
-    logic                           dispatcher_idle;
+  // -------------------------------------------------------------------------
+  // 3. Dispatcher Unit
+  // -------------------------------------------------------------------------
+  dispatcher_unit u_dispatcher (
+    .clk             (clk),
+    .rst_n           (pipeline_rst_n), // Reset on collision
+    .global_stop     (1'b0),
+    .all_preds_done_i(all_preds_done_latch),
+    .predictor_idle_i(predictor_idle),
 
-  
+    .q_coll_we_i   (q_coll_we),
+    .q_coll_wdata_i(q_coll_wdata),
+    .q_coll_full_o (q_coll_full),
 
-    // -------------------------------------------------------------------------
+    .q_noncoll_we_i       (q_noncoll_we),
+    .q_noncoll_wdata_i    (q_noncoll_wdata),
+    .q_noncoll_full_o     (q_noncoll_full),
+    .q_noncoll_prog_full_o(q_noncoll_prog_full),
 
-    // 3. Dispatcher Unit
+    .cdu_ready_i(cdu_core_ready),
+    .cdu_task_o (cdu_task_data),
+    .cdu_valid_o(cdu_task_valid),
+    .idle_o     (dispatcher_idle) 
+  );
 
-    // -------------------------------------------------------------------------
-
-    dispatcher_unit u_dispatcher (
-
-      .clk             (clk),
-
-      .rst_n           (rst_n && !soft_rst),
-
-      .global_stop     (1'b0), // Not implemented
-
-      .all_preds_done_i(all_preds_done_latch),
-
-  
-
-      .q_coll_we_i   (q_coll_we),
-
-      .q_coll_wdata_i(q_coll_wdata),
-
-      .q_coll_full_o (q_coll_full),
-
-  
-
-      .q_noncoll_we_i       (q_noncoll_we),
-
-      .q_noncoll_wdata_i    (q_noncoll_wdata),
-
-      .q_noncoll_full_o     (q_noncoll_full),
-
-      .q_noncoll_prog_full_o(q_noncoll_prog_full),
-
-  
-
-      .cdu_ready_i(cdu_core_ready),
-
-      .cdu_task_o (cdu_task_data),
-
-      .cdu_valid_o(cdu_task_valid),
-
-      .idle_o     (dispatcher_idle) 
-
-    );
-
-  
-
-    // -------------------------------------------------------------------------
-
-    // 4. CDU Cluster (0x2000 - 0x2FFF)
-
-    // -------------------------------------------------------------------------
-
-    cdu_cluster_top u_cdu_cluster (
-
-      .clk        (clk),
-
-      .rst_n      (rst_n && !soft_rst),
-
-  
-
-      .batch_start_i   (rx_valid && rx_ready), // Pulse on new pose
-
-      .all_preds_done_i(dispatcher_idle),
-
-      .cluster_idle_o  (cluster_busy), 
-
-   // Note: inverted meaning in cluster output
-    .collision_o     (status_collision),
-    .done_o          (status_done),
+  // -------------------------------------------------------------------------
+  // 4. CDU Cluster (Pure Calculation)
+  // -------------------------------------------------------------------------
+  cdu_cluster_top u_cdu_cluster (
+    .clk        (clk),
+    .rst_n      (pipeline_rst_n), // Reset on collision for power saving
 
     .cdu_valid_i(cdu_task_valid),
     .cdu_task_i (cdu_task_data),
     .cdu_ready_o(cdu_core_ready),
 
+    .result_valid_o(cdu_res_valid), // NEW: Expose results
+    .result_data_o (cdu_res_data),  // NEW: Expose results
+
     .cfg_we_i  (cfg_write_en && (cfg_addr[15:12] == 4'h2)),
-    .cfg_addr_i(cfg_addr[7:0]),
+    .cfg_addr_i(cfg_addr[9:2]),
     .cfg_data_i(cfg_wdata[23:0])
   );
 
   // -------------------------------------------------------------------------
-  // 5. Final Output Stage
+  // 5. Result Collector (Top-Level)
   // -------------------------------------------------------------------------
-  assign tx_valid = status_done;
+  result_collector u_result_collector (
+    .clk             (clk),
+    .rst_n           (rst_n), // Uses global reset (IMMUNE to pipeline_rst_n)
+    
+    .batch_start_i   (batch_start_pulse),
+    .dispatches_i    (cdu_task_valid & cdu_core_ready),
+    .all_tasks_sent_i(dispatcher_idle && all_preds_done_latch), // Simple heuristic
+    
+    .cdu_valid_i     (cdu_res_valid),
+    .cdu_result_i    (cdu_res_data),
+    
+    .irq_done_o      (status_done),
+    .final_result_o  (status_collision),
+    .is_busy_o       (cluster_busy)
+  );
+
+  // -------------------------------------------------------------------------
+  // 6. Final Output Stage
+  // -------------------------------------------------------------------------
+  // Report DONE immediately if collision detected (Fail-Fast)
+  assign tx_valid = status_done || status_collision;
   assign tx_data.collision = status_collision;
   assign tx_data.padding   = 31'd0;
 
@@ -269,4 +288,3 @@ module s_copu_top
   assign cfg_rdata = (cfg_addr[15:12] == 4'h0) ? rdata_csr : 32'h0;
 
 endmodule
-

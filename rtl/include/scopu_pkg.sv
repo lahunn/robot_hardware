@@ -34,18 +34,19 @@ package scopu_pkg;
   // -------------------------------------------------------------------------
   localparam int CDU_STACK_DEPTH = 8;
   localparam int MAX_OCTREE_LEVELS = 6;
-  localparam fp16_q214_t WORLD_SIZE = 16'sd29491; // 1.8m in Q2.14 (1.8 * 16384)
+  localparam fp16_q214_t WORLD_SIZE = 16'sd32767; // ~2.0m in Q2.14 (Actually 32768, but 32767 is max signed)
 
   // Step LUT: World_Size >> (level + 2)
-  // level 0: 1.8/4 = 0.45    -> 7373
-  // level 1: 1.8/8 = 0.225   -> 3686
-  // level 2: 1.8/16 = 0.1125 -> 1843
-  // level 3: 0.05625         -> 921
-  // level 4: 0.028125        -> 460
-  // level 5: 0.0140625       -> 230
-  // level 6: 0.00703125      -> 115
+  // For 2.0m world:
+  // level 0: 2.0/4 = 0.5    -> 8192
+  // level 1: 2.0/8 = 0.25   -> 4092
+  // level 2: 2.0/16 = 0.125 -> 2048
+  // level 3: 0.0625         -> 1024
+  // level 4: 0.03125        -> 512
+  // level 5: 0.015625       -> 256
+  // level 6: 0.0078125      -> 128
   const fp16_q214_t OCTREE_STEP_LUT [7] = '{
-    16'sd7373, 16'sd3686, 16'sd1843, 16'sd921, 16'sd460, 16'sd230, 16'sd115
+    16'sd8192, 16'sd4096, 16'sd2048, 16'sd1024, 16'sd512, 16'sd256, 16'sd128
   };
 
   localparam int VERSION_ID = 32'h0100_0000;  // G_VERSION reset value
