@@ -129,9 +129,67 @@ module s_copu_top
   logic                           q_noncoll_full;
   logic                           q_noncoll_prog_full;
   logic                           predictor_idle;
+  logic                           dispatcher_idle;
   
   // Config Readback
   logic [31:0] rdata_csr;
+
+  // -------------------------------------------------------------------------
+  // CHT Subsystem Signals
+  // -------------------------------------------------------------------------
+  
+  // Predictor -> CHT Mem (Read Ports)
+  logic [3:0]      pred_lane_req;
+  logic [3:0][2:0] pred_lane_bank;
+  logic [3:0][8:0] pred_lane_addr;
+  logic [3:0]      pred_lane_grant;
+  logic [3:0][7:0] pred_lane_rdata;
+
+  // QUU -> CHT Mem (RMW Port)
+  logic            quu_req;
+  logic            quu_we;
+  logic [2:0]      quu_bank;
+  logic [8:0]      quu_addr;
+  logic [7:0]      quu_wdata;
+  logic [7:0]      quu_rdata;
+  logic            quu_grant_gated; // To QUU
+
+  // CHT Mem Port 1 MUX (AXI vs QUU)
+  logic            axi_cht_sel;
+  logic            mux_cht_req;
+  logic            mux_cht_we;
+  logic [2:0]      mux_cht_bank;
+  logic [8:0]      mux_cht_addr;
+  logic [7:0]      mux_cht_wdata;
+  logic            mux_cht_grant;
+
+  // QUU <-> CDU Flow Control
+  logic [3:0]      quu_lane_ready;
+
+  // AXI Write Detection for CHT (Region 0x3000)
+  assign axi_cht_sel = cfg_write_en && (cfg_addr[15:12] == 4'h3);
+
+  // MUX Logic: AXI overrides QUU
+  always_comb begin
+    if (axi_cht_sel) begin
+      mux_cht_req   = 1'b1;
+      mux_cht_we    = 1'b1;
+      mux_cht_bank  = cfg_addr[11:9];
+      mux_cht_addr  = cfg_addr[8:0];
+      mux_cht_wdata = cfg_wdata[7:0];
+    end else begin
+      mux_cht_req   = quu_req;
+      mux_cht_we    = quu_we;
+      mux_cht_bank  = quu_bank;
+      mux_cht_addr  = quu_addr;
+      mux_cht_wdata = quu_wdata;
+    end
+  end
+
+  // Grant Routing
+  // Only give grant to QUU if AXI is NOT selecting it
+  assign quu_grant_gated = mux_cht_grant && !axi_cht_sel;
+
 
   // =========================================================================
   // Module Instantiation
@@ -188,13 +246,16 @@ module s_copu_top
   // -------------------------------------------------------------------------
   predictor_subsystem u_predictor (
     .clk  (clk),
-    .rst_n(pipeline_rst_n), // Reset on collision
+    .rst_n(pipeline_rst_n), 
 
     .cfg_shift_i   (2'd1), 
-    .update_we_i   (cfg_write_en && (cfg_addr[15:12] == 4'h3)),
-    .update_bank_i (cfg_addr[11:9]),
-    .update_addr_i (cfg_addr[8:0]),
-    .update_wdata_i(cfg_wdata[7:0]),
+    
+    // CHT Interface
+    .lane_req_o    (pred_lane_req),
+    .lane_bank_o   (pred_lane_bank),
+    .lane_addr_o   (pred_lane_addr),
+    .lane_grant_i  (pred_lane_grant),
+    .cht_rdata_i   (pred_lane_rdata),
 
     .sgu_valid_i(sgu_valid),
     .sgu_ready_o(sgu_ready),
@@ -210,15 +271,36 @@ module s_copu_top
     .idle_o              (predictor_idle)
   );
 
-  // Dispatcher signals
-  logic                           dispatcher_idle;
+  // -------------------------------------------------------------------------
+  // 3. CHT Memory Controller
+  // -------------------------------------------------------------------------
+  cht_memory_controller u_cht_mem (
+    .clk          (clk),
+    .rst_n        (rst_n), // Persistent memory
+
+    // Port 1: QUU / AXI (Priority)
+    .quu_req_i    (mux_cht_req),
+    .quu_we_i     (mux_cht_we),
+    .quu_bank_i   (mux_cht_bank),
+    .quu_addr_i   (mux_cht_addr),
+    .quu_wdata_i  (mux_cht_wdata),
+    .quu_grant_o  (mux_cht_grant),
+    .quu_rdata_o  (quu_rdata),
+
+    // Port 2: Predictor Lanes
+    .lane_req_i   (pred_lane_req),
+    .lane_bank_i  (pred_lane_bank),
+    .lane_addr_i  (pred_lane_addr),
+    .lane_grant_o (pred_lane_grant),
+    .lane_rdata_o (pred_lane_rdata)
+  );
 
   // -------------------------------------------------------------------------
-  // 3. Dispatcher Unit
+  // 4. Dispatcher Unit
   // -------------------------------------------------------------------------
   dispatcher_unit u_dispatcher (
     .clk             (clk),
-    .rst_n           (pipeline_rst_n), // Reset on collision
+    .rst_n           (pipeline_rst_n), 
     .global_stop     (1'b0),
     .all_preds_done_i(all_preds_done_latch),
     .predictor_idle_i(predictor_idle),
@@ -239,18 +321,19 @@ module s_copu_top
   );
 
   // -------------------------------------------------------------------------
-  // 4. CDU Cluster (Pure Calculation)
+  // 5. CDU Cluster (Pure Calculation)
   // -------------------------------------------------------------------------
   cdu_cluster_top u_cdu_cluster (
     .clk        (clk),
-    .rst_n      (pipeline_rst_n), // Reset on collision for power saving
+    .rst_n      (pipeline_rst_n), 
 
     .cdu_valid_i(cdu_task_valid),
     .cdu_task_i (cdu_task_data),
     .cdu_ready_o(cdu_core_ready),
 
-    .result_valid_o(cdu_res_valid), // NEW: Expose results
-    .result_data_o (cdu_res_data),  // NEW: Expose results
+    .result_valid_o(cdu_res_valid), 
+    .result_data_o (cdu_res_data), 
+    .result_ready_i(quu_lane_ready), // Backpressure from QUU
 
     .cfg_we_i  (cfg_write_en && (cfg_addr[15:12] == 4'h2)),
     .cfg_addr_i(cfg_addr[9:2]),
@@ -258,15 +341,40 @@ module s_copu_top
   );
 
   // -------------------------------------------------------------------------
-  // 5. Result Collector (Top-Level)
+  // 6. Query Update Unit (QUU)
+  // -------------------------------------------------------------------------
+  quu u_quu (
+    .clk              (clk),
+    .rst_n            (pipeline_rst_n),
+    
+    .lane_valid_i     (cdu_res_valid),
+    .cdu_result_i     (cdu_res_data),
+    
+    .cfg_prob_thresh_i(16'd32768), // 50% Safe Update Probability (Example)
+    .global_stop      (1'b0),
+
+    .cht_req_o        (quu_req),
+    .cht_we_o         (quu_we),
+    .cht_bank_o       (quu_bank),
+    .cht_addr_o       (quu_addr),
+    .cht_wdata_o      (quu_wdata),
+    .cht_rdata_i      (quu_rdata),
+    .cht_grant_i      (quu_grant_gated),
+
+    .lane_ready_o     (quu_lane_ready),
+    .error_overflow_o ()
+  );
+
+  // -------------------------------------------------------------------------
+  // 7. Result Collector (Top-Level)
   // -------------------------------------------------------------------------
   result_collector u_result_collector (
     .clk             (clk),
-    .rst_n           (rst_n), // Uses global reset (IMMUNE to pipeline_rst_n)
+    .rst_n           (rst_n), 
     
     .batch_start_i   (batch_start_pulse),
     .dispatches_i    (cdu_task_valid & cdu_core_ready),
-    .all_tasks_sent_i(dispatcher_idle && all_preds_done_latch), // Simple heuristic
+    .all_tasks_sent_i(dispatcher_idle && all_preds_done_latch), 
     
     .cdu_valid_i     (cdu_res_valid),
     .cdu_result_i    (cdu_res_data),

@@ -5,7 +5,6 @@
 // Project: S-COPU Hardware Accelerator
 // Notes:
 // - Instantiates 4x cdu_core and 4x private DEM SRAMs.
-// - Integrates result_collector for batch completion and collision sticky bit.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -24,6 +23,7 @@ module cdu_cluster_top
   // Result Interface (Exposed to Top-Level Collector)
   output logic      [3:0] result_valid_o,
   output cdu_result_t [3:0] result_data_o,
+  input  logic      [3:0] result_ready_i,
 
   // Environment Config Interface (Broadcasting to all DEMs)
   input logic        cfg_we_i,
@@ -85,7 +85,7 @@ module cdu_cluster_top
   assign result_valid_o = core_result_valid;
   assign result_data_o  = core_result_data;
   
-  // Ready is always 1 (Fire-and-forget to Collector)
-  assign core_result_ready = 4'hF;
+  // Direct mapping for independent backpressure
+  assign core_result_ready = result_ready_i;
 
 endmodule

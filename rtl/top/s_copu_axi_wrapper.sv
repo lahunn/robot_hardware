@@ -195,6 +195,7 @@ module s_copu_axi_wrapper
 
             if (s_axi_arready && ~s_axi_rvalid) begin
                 s_axi_rvalid <= 1'b1;
+                s_axi_rresp  <= 2'b00; // OKAY
                 // Read from Top result or internal cfg
                 if (s_axi_araddr[15:0] == 16'h4010)
                     s_axi_rdata <= {31'd0, tx_data.collision};

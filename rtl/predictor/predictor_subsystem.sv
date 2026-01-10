@@ -17,28 +17,29 @@ module predictor_subsystem
     // 1. Configuration Interface
     input  logic [1:0]  cfg_shift_i,    // Ratio parameter S
     
-    // Update Port (From AXI or QUU)
-    input  logic        update_we_i,
-    input  logic [2:0]  update_bank_i,
-    input  logic [8:0]  update_addr_i,
-    input  logic [7:0]  update_wdata_i,
+    // 2. CHT Memory Interface (To Top-Level Controller)
+    output logic [3:0]      lane_req_o,
+    output logic [3:0][2:0] lane_bank_o,
+    output logic [3:0][8:0] lane_addr_o,
+    input  logic [3:0]      lane_grant_i,
+    input  logic [3:0][7:0] cht_rdata_i,
 
-    // 2. Input Stream (From SGU)
+    // 3. Input Stream (From SGU)
     input  logic                                   sgu_valid_i,
     output logic                                   sgu_ready_o,
     input  sphere_geo_t [PARALLELISM-1:0]          sgu_data_i,
 
-    // 3. Output: High-Priority Collision Queue (Narrow)
+    // 4. Output: High-Priority Collision Queue (Narrow)
     output logic           q_coll_we_o,
     output cdu_task_t      q_coll_wdata_o,
     input  logic           q_coll_full_i,
 
-    // 4. Output: Low-Priority Safe Queue (Wide)
+    // 5. Output: Low-Priority Safe Queue (Wide)
     output logic           q_noncoll_we_o,
     output cdu_task_t [3:0] q_noncoll_wdata_o,
     input  logic           q_noncoll_full_i,
 
-    // 5. Status
+    // 6. Status
     output logic           idle_o
 );
 
@@ -52,14 +53,12 @@ module predictor_subsystem
     logic [3:0]      s1_lane_req;
     logic [3:0][2:0] s1_lane_bank;
     logic [3:0][8:0] s1_lane_addr;
-    logic [3:0]      s1_lane_grant;
     logic [3:0]      lane_done_mask;
     logic            all_lanes_done;
     
     // Stage 2 Signals
     sphere_geo_t [3:0] s2_sphere;
     logic        [3:0] s2_valid;
-    logic        [3:0][7:0] s2_cht_data_out; 
     logic        [3:0][7:0] s2_cht_data_reg;
     logic              s2_fired; 
 
@@ -87,7 +86,7 @@ module predictor_subsystem
     assign idle_o = sgu_ready_o;
 
     // -------------------------------------------------------------------------
-    // 2. Stage 1: Hashing & Bank Arbitration
+    // 2. Stage 1: Hashing & Memory Request
     // -------------------------------------------------------------------------
     
     sphere_geo_t [3:0] s1_sphere_reg;
@@ -108,19 +107,10 @@ module predictor_subsystem
         end
     endgenerate
 
-    cht_memory_controller u_cht_mem (
-        .clk           (clk),
-        .rst_n         (rst_n),
-        .update_we_i   (update_we_i),
-        .update_bank_i (update_bank_i),
-        .update_addr_i (update_addr_i),
-        .update_wdata_i(update_wdata_i),
-        .lane_req_i    (s1_lane_req),
-        .lane_bank_i   (s1_lane_bank),
-        .lane_addr_i   (s1_lane_addr),
-        .lane_grant_o  (s1_lane_grant),
-        .lane_rdata_o  (s2_cht_data_out) 
-    );
+    // Output to Top-Level Controller
+    assign lane_req_o  = s1_lane_req;
+    assign lane_bank_o = s1_lane_bank;
+    assign lane_addr_o = s1_lane_addr;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -128,7 +118,7 @@ module predictor_subsystem
         end else if (accept_new_batch) begin
             for (int k=0; k<4; k++) lane_done_mask[k] <= !sgu_data_i[k].valid;
         end else begin
-            lane_done_mask <= lane_done_mask | s1_lane_grant;
+            lane_done_mask <= lane_done_mask | lane_grant_i;
         end
     end
 
@@ -136,10 +126,10 @@ module predictor_subsystem
     // 3. Stage 2: Prediction Logic (Registers)
     // -------------------------------------------------------------------------
     
-    logic [3:0] s1_lane_grant_q;
+    logic [3:0] lane_grant_q;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) s1_lane_grant_q <= '0;
-        else        s1_lane_grant_q <= s1_lane_grant;
+        if (!rst_n) lane_grant_q <= '0;
+        else        lane_grant_q <= lane_grant_i;
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -149,8 +139,9 @@ module predictor_subsystem
             s2_fired        <= 1'b1; 
             s2_cht_data_reg <= '0;
         end else begin
+            // Capture data when grant was asserted in previous cycle
             for (int k=0; k<4; k++) begin
-                if (s1_lane_grant_q[k]) s2_cht_data_reg[k] <= s2_cht_data_out[k];
+                if (lane_grant_q[k]) s2_cht_data_reg[k] <= cht_rdata_i[k];
             end
 
             if (accept_new_batch) begin

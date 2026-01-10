@@ -35,6 +35,7 @@ module sphere_gen_top
   logic                     fk_pose_valid;
   logic                     fk_pose_ready;
   pose_t                    fk_pose_data;
+  pose_t                    pose_q;  // Latched pose to align with SRAM read latency
   logic [3:0]               fk_link_id;
   logic                     fk_last_link;
 
@@ -45,7 +46,6 @@ module sphere_gen_top
   logic  [             5:0] sram_count;
 
   logic                     sram_req_q;
-  pose_t                    pose_q;
   logic  [             3:0] mask_q;
   logic  [SPHERE_IDX_W-1:0] base_idx_q;
   logic                     last_link_q;
@@ -71,81 +71,142 @@ module sphere_gen_top
   // -------------------------------------------------------------------------
   // 2. Flow Control State Machine (Simplified for Throughput)
   // -------------------------------------------------------------------------
-  typedef enum logic { IDLE, RUN } state_t;
-  state_t state, next_state;
   logic [5:0] current_row;
   logic [SPHERE_IDX_W-1:0] global_sphere_cnt;
+  logic ack_pending;
+  logic ptrans_ready;
 
+  // Combinational Control Logic
   always_comb begin
-    next_state    = state;
     fk_pose_ready = 1'b0;
     sram_read_req = 1'b0;
     sram_link_id  = fk_link_id;
     sram_row_idx  = current_row;
 
-    case (state)
-      IDLE: begin
-        if (fk_pose_valid && ready_i) next_state = RUN;
-      end
-
-      RUN: begin
-        if (ready_i) begin
-          if (sram_count == 0) begin
-            fk_pose_ready = 1'b1;
-            if (!fk_pose_valid) next_state = IDLE;
-          end else begin
-            sram_read_req = 1'b1;
-            if (((current_row + 6'd1) << 2) >= sram_count) begin
-              fk_pose_ready = 1'b1;
-              if (!fk_pose_valid) next_state = IDLE;
-            end
-          end
+    // Direct Ready Generation Logic
+    if (ptrans_ready) begin
+      if (ack_pending) begin
+        // Delayed Ack
+        fk_pose_ready = 1'b1;
+      end else if (fk_pose_valid) begin
+        if (sram_count == 0) begin
+           fk_pose_ready = 1'b1;
+        end else begin
+           sram_read_req = 1'b1;
         end
       end
-      default: next_state = IDLE;
-    endcase
+    end
   end
 
+  // current_row
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      state             <= IDLE;
-      current_row       <= '0;
-      global_sphere_cnt <= '0;
-      sram_req_q        <= 1'b0;
-      pose_q            <= '0;
-      mask_q            <= '0;
-      base_idx_q        <= '0;
-      last_link_q       <= 1'b0;
-    end else if (ready_i) begin
-      state <= next_state;
-      
-      if (state == IDLE && next_state == RUN && fk_link_id == 4'd0) begin
-        global_sphere_cnt <= '0;
-      end
-
-      sram_req_q <= sram_read_req;
-      last_link_q <= fk_pose_ready && fk_last_link;
-
-      if (sram_read_req) begin
-        logic [6:0] rem;
-        pose_q      <= fk_pose_data;
-        base_idx_q  <= global_sphere_cnt;
-        rem = 7'(sram_count) - 7'(current_row << 2);
-        if      (rem >= 7'd4) mask_q <= 4'b1111;
-        else if (rem == 7'd3) mask_q <= 4'b0111;
-        else if (rem == 7'd2) mask_q <= 4'b0011;
-        else if (rem == 7'd1) mask_q <= 4'b0001;
-        else                  mask_q <= 4'b0000;
-
-        // Counter updates
-        global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(4);
-        if (fk_pose_ready) current_row <= '0;
-        else               current_row <= current_row + 6'd1;
-      end else begin
-        sram_req_q <= 1'b0;
-        if (fk_pose_ready) current_row <= '0;
+      current_row <= '0;
+    end else if (ptrans_ready) begin
+      if (ack_pending) begin
+        current_row <= '0;
+      end else if (sram_read_req) begin
+        if (current_row != ((sram_count - 6'd1) >> 2)) begin
+          current_row <= current_row + 6'd1;
+        end
+      end else if (fk_pose_valid && fk_pose_ready) begin
+        current_row <= '0;
       end
     end
+  end
+
+  // ack_pending
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      ack_pending <= 1'b0;
+    end else if (ptrans_ready) begin
+      if (ack_pending) begin
+        ack_pending <= 1'b0;
+      end else if (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2))) begin
+        ack_pending <= 1'b1;
+      end
+    end
+  end
+
+  // global sphere ID and base index
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      global_sphere_cnt <= '0;
+      base_idx_q        <= '0;
+    end else if (ptrans_ready) begin
+      if ((sram_read_req && fk_link_id == 4'd0 && current_row == '0) ||
+          (fk_pose_valid && fk_pose_ready && fk_link_id == 4'd0 && sram_count == 0)) begin
+        if (sram_read_req) begin
+          base_idx_q        <= '0;
+          global_sphere_cnt <= SPHERE_IDX_W'(4);
+        end else begin
+          global_sphere_cnt <= '0;
+        end
+      end else if (sram_read_req) begin
+        base_idx_q        <= global_sphere_cnt;
+        global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(4);
+      end
+    end
+  end
+
+  // sram_req_q
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      sram_req_q <= 1'b0;
+    end else if (ptrans_ready) begin
+      sram_req_q <= sram_read_req;
+    end
+  end
+
+  // pose latch
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      pose_q <= '0;
+    end else if (ptrans_ready && sram_read_req) begin
+      pose_q <= fk_pose_data;
+      $display("[SGU_TOP] T=%0t LATCH_POSE link=%0d | R=[%04h %04h %04h] T=(%04h,%04h,%04h)",
+               $time, fk_pose_data.link_id,
+               fk_pose_data.r00, fk_pose_data.r01, fk_pose_data.r02,
+               fk_pose_data.tx, fk_pose_data.ty, fk_pose_data.tz);
+    end
+  end
+
+  // last_link flag
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      last_link_q <= 1'b0;
+    end else if (ptrans_ready) begin
+      last_link_q <= (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2)) && fk_last_link)
+                     || (fk_pose_ready && fk_last_link && (sram_count == 0));
+    end
+  end
+
+  // mask generation
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mask_q <= '0;
+    end else if (ptrans_ready && sram_read_req) begin
+      logic [6:0] rem;
+      rem = 7'(sram_count) - 7'(current_row << 2);
+      if      (rem >= 7'd4) mask_q <= 4'b1111;
+      else if (rem == 7'd3) mask_q <= 4'b0111;
+      else if (rem == 7'd2) mask_q <= 4'b0011;
+      else if (rem == 7'd1) mask_q <= 4'b0001;
+      else                  mask_q <= 4'b0000;
+    end
+  end
+
+  // debug tracing
+  always_ff @(posedge clk) begin
+    if (ptrans_ready && sram_read_req) begin
+      $display("[SGU_TOP] T=%0t READ  link=%0d row=%0d/%0d mask=%b base=%0d last_row=%0b",
+               $time, fk_link_id, current_row, ((sram_count - 6'd1) >> 2), mask_q, base_idx_q,
+               (current_row == ((sram_count - 6'd1) >> 2)));
+    end
+    if (ptrans_ready && last_link_q)
+      $display("[SGU_TOP] T=%0t LAST  link=%0d (issued last row)", $time, fk_link_id);
+    if (ptrans_ready && fk_pose_ready)
+      $display("[SGU_TOP] T=%0t ACK   link=%0d empty=%0b", $time, fk_link_id, (sram_count==0));
   end
 
   // -------------------------------------------------------------------------
@@ -156,7 +217,11 @@ module sphere_gen_top
 
   parallel_transform_engine u_parallel_transform_engine (
     .clk(clk), .rst_n(rst_n),
-    .valid_i(sram_req_q), .ready_i(ready_i), .pose_i(pose_q), .local_spheres_i(sram_rdata),
+    .valid_i(sram_req_q), 
+    .ready_i(ready_i),           // Downstream ready
+    .ready_o(ptrans_ready),      // New Upstream ready
+    .pose_i(pose_q),             // Latched pose aligned with SRAM data
+    .local_spheres_i(sram_rdata),
     .valid_mask_i(mask_q), .base_sphere_idx_i(base_idx_q),
     .valid_o(pt_valid_o), .spheres_o(pt_spheres_o)
   );
@@ -164,7 +229,7 @@ module sphere_gen_top
   assign sphere_valid_o = pt_valid_o;
   assign sphere_data_o  = pt_spheres_o;
 
-  logic [2:0] eof_pipe;
+  logic [2:0] eof_pipe;  // Delay to match PT pipeline latency from valid_i to valid_o
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       eof_pipe <= '0;

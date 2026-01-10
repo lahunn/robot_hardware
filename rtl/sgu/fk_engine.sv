@@ -156,6 +156,7 @@ module fk_engine
             link_cnt <= 0;
           end
         end else begin
+          $display("[FK_SER] T=%0t | Link=%0d | AngleQ313=%04h", $time, link_cnt, trig_theta_in);
           // Advance or Finish
           if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
             // Auto-transition to next pose if available
@@ -203,12 +204,17 @@ module fk_engine
 
   // Trig Unit (Latency = 5 cycles assumed to match pipe depth 5)
   logic signed [15:0] trig_s_out, trig_c_out;
-
+  logic               trig_ready_out;
+  logic               trig_valid_out;
 
   sin_cos_poly u_trig (
     .clk    (clk),
     .rst_n  (rst_n),
-    .theta_i(pipe_stall ? trig_theta_in : trig_theta_in),  // If stalled, keep feeding same input (or careful handling)
+    .valid_i(ser_busy),
+    .ready_o(trig_ready_out),
+    .theta_i(trig_theta_in),
+    .valid_o(trig_valid_out),
+    .ready_i(!pipe_stall),
     .sin_o  (trig_s_out),
     .cos_o  (trig_c_out)
   );
@@ -255,7 +261,7 @@ module fk_engine
   always_comb begin
     if (cons_link_idx == 0) begin
       // New Pose Start: Ignore T_acc, use Identity
-      T_operand_left = '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: 16'sd0};
+      T_operand_left = '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
     end else begin
       // Standard Update: Use Accumulator
       T_operand_left = T_acc;
@@ -381,7 +387,7 @@ module fk_engine
   // 4. Update Logic
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      T_acc             <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: 16'sd0};
+      T_acc             <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
       acc_valid         <= 1'b0;
       out_link_id_reg   <= 4'd0;
       out_last_link_reg <= 1'b0;
@@ -393,10 +399,14 @@ module fk_engine
 
       // Pipeline Advance: Update Accumulator & Capture Metadata
       if (cons_valid && !pipe_stall) begin
+        $display("[FK_MAT] T=%0t | Link=%0d | Sin=%04h Cos=%04h | TX=%04h TY=%04h TZ=%04h", 
+                 $time, cons_link_idx, s_comb, c_comb, T_next.tx, T_next.ty, T_next.tz);
         T_acc             <= T_next;
         acc_valid         <= 1'b1;  // Valid for EVERY link step
         out_link_id_reg   <= cons_link_idx;
         out_last_link_reg <= cons_param.is_last || (cons_link_idx == 4'(MAX_LINKS_URDF - 1));
+      end else if (cons_valid && pipe_stall) begin
+        $display("[FK_MAT] T=%0t | STALLED | Waiting for Link=%0d", $time, cons_link_idx);
       end
     end
   end

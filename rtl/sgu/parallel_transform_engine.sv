@@ -18,6 +18,7 @@ module parallel_transform_engine
     // Input Interface
     input  logic                     valid_i,
     input  logic                     ready_i, 
+    output logic                     ready_o, // Upstream backpressure
     input  pose_t                    pose_i,
     input  logic [255:0]             local_spheres_i,   // 4x 64-bit {r2, cz, cy, cx}
     input  logic [3:0]               valid_mask_i,      
@@ -27,6 +28,7 @@ module parallel_transform_engine
     output logic                          valid_o,
     output sphere_geo_t [PARALLELISM-1:0] spheres_o
 );
+    assign ready_o = ready_i; // Simple pass-through for pipeline
 
     // -------------------------------------------------------------------------
     // 1. Internal Types and Signals
