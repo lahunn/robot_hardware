@@ -11,6 +11,7 @@ module sphere_gen_top
 (
   input logic clk,
   input logic rst_n,
+  input logic soft_rst_n_i,
 
   // Configuration Interface
   input logic        cfg_we_i,
@@ -26,7 +27,7 @@ module sphere_gen_top
   output logic                          sphere_valid_o,
   input  logic                          ready_i, 
   output sphere_geo_t [PARALLELISM-1:0] sphere_data_o,
-  output logic                          all_preds_done_o
+  output logic                          is_idle_o
 );
 
   // -------------------------------------------------------------------------
@@ -50,15 +51,18 @@ module sphere_gen_top
   logic  [SPHERE_IDX_W-1:0] base_idx_q;
   logic                     last_link_q;
 
+  logic                     fk_is_idle;
+
   // -------------------------------------------------------------------------
   // 1. Sub-modules
   // -------------------------------------------------------------------------
   fk_engine u_fk_engine (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(soft_rst_n_i),
     .valid_i(angles_valid_i), .ready_o(angles_ready_o), .angles_i(angles_data_i),
     .cfg_we_i(cfg_we_i), .cfg_addr_i(cfg_addr_i), .cfg_wdata_i(cfg_wdata_i),
     .pose_valid_o(fk_pose_valid), .pose_ready_i(fk_pose_ready), .pose_data_o(fk_pose_data),
-    .link_id_o(fk_link_id), .last_link_o(fk_last_link)
+    .link_id_o(fk_link_id), .last_link_o(fk_last_link),
+    .is_idle_o(fk_is_idle)
   );
 
   local_geom_sram u_local_geom_sram (
@@ -99,8 +103,8 @@ module sphere_gen_top
   end
 
   // current_row
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       current_row <= '0;
     end else if (ptrans_ready) begin
       if (ack_pending) begin
@@ -116,8 +120,8 @@ module sphere_gen_top
   end
 
   // ack_pending
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       ack_pending <= 1'b0;
     end else if (ptrans_ready) begin
       if (ack_pending) begin
@@ -129,8 +133,8 @@ module sphere_gen_top
   end
 
   // global sphere ID and base index
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       global_sphere_cnt <= '0;
       base_idx_q        <= '0;
     end else if (ptrans_ready) begin
@@ -150,8 +154,8 @@ module sphere_gen_top
   end
 
   // sram_req_q
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       sram_req_q <= 1'b0;
     end else if (ptrans_ready) begin
       sram_req_q <= sram_read_req;
@@ -159,8 +163,8 @@ module sphere_gen_top
   end
 
   // pose latch
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       pose_q <= '0;
     end else if (ptrans_ready && sram_read_req) begin
       pose_q <= fk_pose_data;
@@ -172,8 +176,8 @@ module sphere_gen_top
   end
 
   // last_link flag
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       last_link_q <= 1'b0;
     end else if (ptrans_ready) begin
       last_link_q <= (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2)) && fk_last_link)
@@ -182,8 +186,8 @@ module sphere_gen_top
   end
 
   // mask generation
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  always_ff @(posedge clk or negedge soft_rst_n_i) begin
+    if (!soft_rst_n_i) begin
       mask_q <= '0;
     end else if (ptrans_ready && sram_read_req) begin
       logic [6:0] rem;
@@ -216,7 +220,7 @@ module sphere_gen_top
   sphere_geo_t [PARALLELISM-1:0] pt_spheres_o;
 
   parallel_transform_engine u_parallel_transform_engine (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(soft_rst_n_i),
     .valid_i(sram_req_q), 
     .ready_i(ready_i),           // Downstream ready
     .ready_o(ptrans_ready),      // New Upstream ready
@@ -229,15 +233,7 @@ module sphere_gen_top
   assign sphere_valid_o = pt_valid_o;
   assign sphere_data_o  = pt_spheres_o;
 
-  logic [2:0] eof_pipe;  // Delay to match PT pipeline latency from valid_i to valid_o
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      eof_pipe <= '0;
-      all_preds_done_o <= 1'b0;
-    end else if (ready_i) begin
-      eof_pipe <= {eof_pipe[1:0], last_link_q};
-      all_preds_done_o <= eof_pipe[2];
-    end
-  end
+  // Global Idle: FK empty + No SRAM reads + No Output
+  assign is_idle_o = fk_is_idle && !sram_read_req && !sram_req_q && !pt_valid_o;
 
 endmodule

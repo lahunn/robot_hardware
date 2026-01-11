@@ -29,7 +29,8 @@ module fk_engine
   input  logic        pose_ready_i,
   output pose_t       pose_data_o,
   output logic  [3:0] link_id_o,
-  output logic        last_link_o
+  output logic        last_link_o,
+  output logic        is_idle_o
 );
 
   // -------------------------------------------------------------------------
@@ -410,5 +411,7 @@ module fk_engine
       end
     end
   end
+
+  assign is_idle_o = in_fifo_empty && !ser_busy && !acc_valid;
 
 endmodule

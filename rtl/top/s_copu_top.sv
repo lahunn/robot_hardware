@@ -59,8 +59,7 @@ module s_copu_top
   logic                           sgu_valid;
   logic                           sgu_ready;
   sphere_geo_t [PARALLELISM-1:0]  sgu_spheres;
-  logic                           all_preds_done_pulse;
-  logic                           all_preds_done_latch;
+  logic                           sgu_idle;
 
   // Input & Batch Signals
   logic                           sgu_angles_ready;
@@ -87,7 +86,8 @@ module s_copu_top
   // -------------------------------------------------------------------------
   // Input Connection (Direct to SGU/FK Engine)
   // -------------------------------------------------------------------------
-  assign rx_ready = sgu_angles_ready;
+  // Enforce Inter-Batch Stop-and-Wait: Block input if result pending (IRQ not cleared)
+  assign rx_ready = sgu_angles_ready && !status_done && !status_collision;
 
   // Sideband is hardwired to 0 as internal FIFO no longer tracks it.
   assign tx_user = 8'd0;
@@ -107,17 +107,6 @@ module s_copu_top
       else if (status_done || status_collision) // End batch on Done OR Collision
         batch_running <= 1'b0;
     end
-  end
-
-  // Latch the EOF signal. With distributed FIFO, we assume a pulse from SGU 
-  // indicates a pose completion.
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) 
-      all_preds_done_latch <= 1'b0;
-    else if (batch_start_pulse) 
-      all_preds_done_latch <= 1'b0; 
-    else if (all_preds_done_pulse)
-      all_preds_done_latch <= 1'b1;
   end
 
   // Predictor -> Dispatcher
@@ -225,7 +214,8 @@ module s_copu_top
   // -------------------------------------------------------------------------
   sphere_gen_top u_sgu (
     .clk  (clk),
-    .rst_n(pipeline_rst_n), // Reset on collision
+    .rst_n(rst_n),                 // Hard Reset for Config
+    .soft_rst_n_i(pipeline_rst_n), // Soft Reset for Pipeline
 
     .cfg_we_i   (cfg_write_en && (cfg_addr[15:12] == 4'h1)),
     .cfg_addr_i (cfg_addr[11:0]),
@@ -238,7 +228,7 @@ module s_copu_top
     .sphere_valid_o(sgu_valid),
     .ready_i       (sgu_ready),
     .sphere_data_o (sgu_spheres),
-    .all_preds_done_o(all_preds_done_pulse)
+    .is_idle_o     (sgu_idle)
   );
 
   // -------------------------------------------------------------------------
@@ -374,7 +364,7 @@ module s_copu_top
     
     .batch_start_i   (batch_start_pulse),
     .dispatches_i    (cdu_task_valid & cdu_core_ready),
-    .all_tasks_sent_i(dispatcher_idle && all_preds_done_latch), 
+    .all_tasks_sent_i(sgu_idle && dispatcher_idle), 
     
     .cdu_valid_i     (cdu_res_valid),
     .cdu_result_i    (cdu_res_data),
