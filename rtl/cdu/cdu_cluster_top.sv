@@ -24,6 +24,7 @@ module cdu_cluster_top
   output logic      [3:0] result_valid_o,
   output cdu_result_t [3:0] result_data_o,
   input  logic      [3:0] result_ready_i,
+  output logic            idle_o,
 
   // Environment Config Interface (Broadcasting to all DEMs)
   input logic        cfg_we_i,
@@ -87,5 +88,8 @@ module cdu_cluster_top
   
   // Direct mapping for independent backpressure
   assign core_result_ready = result_ready_i;
+  
+  // Idle when all cores are ready to accept new tasks
+  assign idle_o = &cdu_ready_o;
 
 endmodule

@@ -18,8 +18,8 @@ module result_collector
 
   // Control
   input  logic           batch_start_i,
-  input  logic [3:0]     dispatches_i,
   input  logic           all_tasks_sent_i,
+  input  logic           cdu_idle_i,
 
   // From 4 CDU Cores
   input  logic [3:0]     cdu_valid_i,
@@ -32,37 +32,7 @@ module result_collector
 );
 
   // -------------------------------------------------------------------------
-  // 1. In-Flight Counter
-  // -------------------------------------------------------------------------
-  logic [7:0] in_flight_cnt;
-  
-  logic [2:0] results_returned;
-  logic [2:0] tasks_dispatched;
-  always_comb begin
-    results_returned = 3'd0;
-    tasks_dispatched = 3'd0;
-    for (int i=0; i<4; i++) begin
-        if (cdu_valid_i[i])  results_returned = results_returned + 1;
-        if (dispatches_i[i]) tasks_dispatched = tasks_dispatched + 1;
-    end
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-        in_flight_cnt <= 0;
-    end else if (batch_start_i) begin
-        in_flight_cnt <= 0;
-    end else begin
-        in_flight_cnt <= in_flight_cnt + 8'(tasks_dispatched) - 8'(results_returned);
-        
-        if (all_tasks_sent_i && in_flight_cnt != 0 && $time % 100 == 0) begin
-            // $display("[COLLECTOR] Waiting for CDU: InFlight=%0d", in_flight_cnt);
-        end
-    end
-  end
-
-  // -------------------------------------------------------------------------
-  // 2. Sticky Collision Bit
+  // 1. Sticky Collision Bit
   // -------------------------------------------------------------------------
   logic collision_sticky;
   
@@ -75,28 +45,30 @@ module result_collector
         for (int i=0; i<4; i++) begin
             if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
                 collision_sticky <= 1'b1;
-                // $display("[COLLECTOR] COLLISION! Sphere ID: %0d at T=%0t", cdu_result_i[i].sphere_idx, $time);
             end
         end
     end
   end
 
   // -------------------------------------------------------------------------
-  // 3. Completion Logic
+  // 2. Completion Logic
   // -------------------------------------------------------------------------
-  logic batch_done_q;
+  logic batch_active_q;
 
-  assign irq_done_o = all_tasks_sent_i && (in_flight_cnt == 0) && !batch_done_q;
-  assign is_busy_o  = (in_flight_cnt != 0) || !all_tasks_sent_i;
+  // Done when: Was active AND Upstream sent everything (SGU+Disp Idle) AND Downstream is Idle (CDU Idle)
+  assign irq_done_o = batch_active_q && all_tasks_sent_i && cdu_idle_i;
+  
+  assign is_busy_o  = batch_active_q;
+  
   assign final_result_o = collision_sticky;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-        batch_done_q <= 1'b0;
+        batch_active_q <= 1'b0;
     end else if (batch_start_i) begin
-        batch_done_q <= 1'b0;
+        batch_active_q <= 1'b1;
     end else if (irq_done_o) begin
-        batch_done_q <= 1'b1;
+        batch_active_q <= 1'b0;
     end
   end
 

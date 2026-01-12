@@ -32,6 +32,7 @@ module global_csr
   output logic scopu_en_o,
   output logic cht_update_o,
   output logic irq_o,
+  output logic status_pending_o,
 
   // Hardware Status Signals
   input logic status_busy_i,
@@ -111,6 +112,7 @@ module global_csr
   // -------------------------------------------------------------------------
   assign scopu_en_o   = reg_ctrl[0];
   assign cht_update_o = reg_ctrl[3];
+  assign status_pending_o = reg_status[1] | reg_status[2];
 
   // Performance Counter
   always_ff @(posedge clk or negedge rst_n) begin

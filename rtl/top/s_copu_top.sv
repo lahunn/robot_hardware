@@ -52,6 +52,7 @@ module s_copu_top
   logic                           cht_update_mode;
   logic                           status_done;
   logic                           status_collision;
+  logic                           status_pending;
   logic                           cluster_busy;
 
   // Inter-module Signals
@@ -77,17 +78,18 @@ module s_copu_top
   // CDU Cluster -> Result Collector
   logic        [NUM_CDUS-1:0]     cdu_res_valid;
   cdu_result_t [NUM_CDUS-1:0]     cdu_res_data;
+  logic                           cdu_cluster_idle;
 
   // -------------------------------------------------------------------------
   // Fail-Fast & Pipeline Control Logic
   // -------------------------------------------------------------------------
-  assign pipeline_rst_n  = rst_n && !soft_rst && !status_collision;
+  assign pipeline_rst_n  = rst_n && !soft_rst && !status_pending;
 
   // -------------------------------------------------------------------------
   // Input Connection (Direct to SGU/FK Engine)
   // -------------------------------------------------------------------------
-  // Enforce Inter-Batch Stop-and-Wait: Block input if result pending (IRQ not cleared)
-  assign rx_ready = sgu_angles_ready && !status_done && !status_collision;
+  // Enforce Inter-Batch Stop-and-Wait: Block input if result pending (IRQ not cleared in CSR)
+  assign rx_ready = sgu_angles_ready && !status_pending;
 
   // Sideband is hardwired to 0 as internal FIFO no longer tracks it.
   assign tx_user = 8'd0;
@@ -119,7 +121,7 @@ module s_copu_top
   logic                           q_noncoll_prog_full;
   logic                           predictor_idle;
   logic                           dispatcher_idle;
-  
+
   // Config Readback
   logic [31:0] rdata_csr;
 
@@ -199,6 +201,7 @@ module s_copu_top
     .scopu_en_o  (scopu_en),
     .cht_update_o(cht_update_mode),
     .irq_o       (irq_o),
+    .status_pending_o(status_pending),
 
     .status_busy_i     (cluster_busy || batch_running),
     .status_done_i     (status_done),
@@ -292,7 +295,7 @@ module s_copu_top
     .clk             (clk),
     .rst_n           (pipeline_rst_n), 
     .global_stop     (1'b0),
-    .all_preds_done_i(all_preds_done_latch),
+    .all_preds_done_i(sgu_idle),
     .predictor_idle_i(predictor_idle),
 
     .q_coll_we_i   (q_coll_we),
@@ -324,6 +327,7 @@ module s_copu_top
     .result_valid_o(cdu_res_valid), 
     .result_data_o (cdu_res_data), 
     .result_ready_i(quu_lane_ready), // Backpressure from QUU
+    .idle_o        (cdu_cluster_idle),
 
     .cfg_we_i  (cfg_write_en && (cfg_addr[15:12] == 4'h2)),
     .cfg_addr_i(cfg_addr[9:2]),
@@ -360,11 +364,11 @@ module s_copu_top
   // -------------------------------------------------------------------------
   result_collector u_result_collector (
     .clk             (clk),
-    .rst_n           (rst_n), 
+    .rst_n           (pipeline_rst_n), 
     
     .batch_start_i   (batch_start_pulse),
-    .dispatches_i    (cdu_task_valid & cdu_core_ready),
     .all_tasks_sent_i(sgu_idle && dispatcher_idle), 
+    .cdu_idle_i      (cdu_cluster_idle),
     
     .cdu_valid_i     (cdu_res_valid),
     .cdu_result_i    (cdu_res_data),
