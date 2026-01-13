@@ -77,11 +77,11 @@ module cht_memory_controller
   generate
     for (genvar i = 0; i < 8; i++) begin : gen_cht_banks
       sram_sp #(
-        .DEPTH     (1024),
+        .DEPTH     (512),
         .DATA_WIDTH(8)
       ) u_bank (
         .clk (clk),
-        .ce_n(1'b1),
+        .ce_n(~bank_en[i]),  // Active low Chip Enable derived from bank_en
         .we_n(~bank_we[i]),
         .addr(bank_addr[i]),
         .din (bank_wdata[i]),

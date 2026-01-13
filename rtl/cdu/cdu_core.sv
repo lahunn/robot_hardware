@@ -78,7 +78,7 @@ module cdu_core
   logic         [2:0] sp_idx, sp_dec_idx;
   logic         [3:0] sp_dec;
   logic         [3:0] active_child_idx;
-  logic         [3:0] active_popcount;
+  // active_popcount removed (unused)
   logic         [1:0] active_status;
   logic         [3:0] last_child_idx;
 
@@ -94,7 +94,7 @@ module cdu_core
   // Assign Statements for Derived Signals
   // =========================================================================
   assign active_child_idx = curr.next_child_idx;
-  assign active_popcount  = curr.popcount_offset;
+  // active_popcount assignment removed
   assign active_status    = curr.node_data.child_status[active_child_idx[2:0]*2+:2];
   assign last_child_idx   = curr.next_child_idx - 4'd1;
   assign sp_idx           = sp[2:0];

@@ -17,7 +17,7 @@ set_option m_incdir ../../rtl/include
 read_file -type verilog ../../rtl/include/scopu_pkg.sv
 read_file -type verilog ../../rtl/include/fixed_point_pkg.sv
 read_file -type verilog ../../rtl/common/sram_models/sram_sp.sv
-read_file -type verilog ../../rtl/common/sram_models/sram_1024x32_sp.sv
+read_file -type verilog ../../rtl/common/sram_models/sram_1r1w_async.sv
 read_file -type verilog ../../rtl/common/sync_fifo.sv
 read_file -type verilog ../../rtl/common/arbiter_rr.sv
 read_file -type verilog ../../rtl/common/skid_buffer.sv

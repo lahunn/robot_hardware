@@ -166,7 +166,7 @@ module fk_engine
   ) u_input_fifo (
     .clk  (clk),
     .rst_n(rst_n),
-    .flush(1'b0),
+    .flush(soft_rst_n_i),
     .we   (valid_i),
     .wdata(angles_i),
     .full (in_fifo_full),

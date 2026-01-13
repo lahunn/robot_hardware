@@ -30,16 +30,31 @@ module sync_fifo #(
   // =========================================================================
   localparam int ADDR_W = $clog2(DEPTH);
 
-  logic [WIDTH-1:0] mem [DEPTH-1:0];
   logic [ADDR_W:0]  wptr, rptr;
+  logic             fifo_full_comb;
 
   // =========================================================================
   // Output Assignments
   // =========================================================================
+  // Full logic uses next wptr to avoid late signal
   assign full  = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
   assign empty = (wptr == rptr);
   assign count = wptr - rptr;
-  assign rdata = mem[rptr[ADDR_W-1:0]];
+
+  // =========================================================================
+  // Storage: Asynchronous Read RAM (Distributed RAM style)
+  // =========================================================================
+  sram_1r1w_async #(
+    .DATA_WIDTH(WIDTH),
+    .DEPTH     (DEPTH)
+  ) u_mem (
+    .clk  (clk),
+    .we   (we && !full),
+    .waddr(wptr[ADDR_W-1:0]),
+    .din  (wdata),
+    .raddr(rptr[ADDR_W-1:0]),
+    .dout (rdata)
+  );
 
   // =========================================================================
   // Sequential FIFO Logic
@@ -53,7 +68,6 @@ module sync_fifo #(
       rptr <= '0;
     end else begin
       if (we && !full) begin
-        mem[wptr[ADDR_W-1:0]] <= wdata;
         wptr <= wptr + 1'b1;
       end
       if (re && !empty) begin
