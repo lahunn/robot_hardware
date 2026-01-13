@@ -28,33 +28,32 @@ module parallel_transform_engine
     output logic                          valid_o,
     output sphere_geo_t [PARALLELISM-1:0] spheres_o
 );
+
     assign ready_o = ready_i; // Simple pass-through for pipeline
 
-    // -------------------------------------------------------------------------
-    // 1. Internal Types and Signals
-    // -------------------------------------------------------------------------
-    
+    // =========================================================================
+    // Internal Signal Definitions
+    // =========================================================================
     typedef struct packed {
         fp16_q214_t r2, cz, cy, cx; 
     } local_pkg_t;
 
-    local_pkg_t [3:0] local_spheres;
-    assign local_spheres = local_spheres_i;
+    local_pkg_t [3:0]       local_spheres;
 
     // Pipeline Stage 1
-    logic signed [31:0] mul_x [3:0][2:0];
-    logic signed [31:0] mul_y [3:0][2:0];
-    logic signed [31:0] mul_z [3:0][2:0];
-    logic [3:0]              v_s1;
+    logic signed [31:0]     mul_x [3:0][2:0];
+    logic signed [31:0]     mul_y [3:0][2:0];
+    logic signed [31:0]     mul_z [3:0][2:0];
+    logic        [3:0]      v_s1;
     logic [SPHERE_IDX_W-1:0] base_idx_s1;
     pose_t                   pose_s1;
     fp16_q214_t [3:0]        r2_s1;
 
     // Pipeline Stage 2
-    logic signed [31:0] rot_x_s2 [3:0];
-    logic signed [31:0] rot_y_s2 [3:0];
-    logic signed [31:0] rot_z_s2 [3:0];
-    logic [3:0]              v_s2;
+    logic signed [31:0]     rot_x_s2 [3:0];
+    logic signed [31:0]     rot_y_s2 [3:0];
+    logic signed [31:0]     rot_z_s2 [3:0];
+    logic        [3:0]      v_s2;
     logic [SPHERE_IDX_W-1:0] base_idx_s2;
     pose_t                   pose_s2;
     fp16_q214_t [3:0]        r2_s2;
@@ -63,6 +62,12 @@ module parallel_transform_engine
     // 2. Pipeline Stages
     // -------------------------------------------------------------------------
     
+    assign local_spheres = local_spheres_i;
+
+    // -------------------------------------------------------------------------
+    // 2. Pipeline Stages
+    // -------------------------------------------------------------------------
+
     // Stage 1: Multiplication
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

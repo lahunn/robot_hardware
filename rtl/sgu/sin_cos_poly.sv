@@ -27,6 +27,35 @@ module sin_cos_poly
   output fp16_q214_t cos_o     // Output Cos (Q2.14)
 );
 
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
+  logic               stall;
+  logic        [ 4:0] v_pipe;  // Valid bits for 5 stages
+
+  // Stage 1
+  logic signed [15:0] x_s1;
+  logic               swap_cos_s1;
+
+  // Stage 2
+  logic signed [15:0] x_s2;
+  logic signed [15:0] x2_s2;
+  logic               swap_cos_s2;
+
+  // Stage 3
+  logic signed [15:0] x_s3;
+  logic signed [15:0] x2_s3;
+  logic signed [15:0] sin_term_s3;
+  logic signed [15:0] cos_term_s3;
+  logic               swap_cos_s3;
+
+  // Stage 4
+  logic signed [15:0] x_s4;
+  logic signed [15:0] x2_s4;
+  logic signed [15:0] sin_term_s4;
+  logic signed [15:0] cos_term_s4;
+  logic               swap_cos_s4;
+
   // -------------------------------------------------------------------------
   // 1. Constants
   // -------------------------------------------------------------------------
@@ -35,24 +64,21 @@ module sin_cos_poly
   localparam signed [15:0] NEG_HALF_PI_Q313 = -16'd12868;
   localparam signed [15:0] NEG_PI_Q313 = -16'd25736;
 
-  localparam signed [15:0] SIN_C1 = 16'h4000;  
-  localparam signed [15:0] SIN_C3 = 16'hF555;  
-  localparam signed [15:0] SIN_C5 = 16'h0089;  
-  localparam signed [15:0] SIN_C7 = 16'hFFFD;  
+  localparam signed [15:0] SIN_C1 = 16'h4000;
+  localparam signed [15:0] SIN_C3 = 16'hF555;
+  localparam signed [15:0] SIN_C5 = 16'h0089;
+  localparam signed [15:0] SIN_C7 = 16'hFFFD;
 
-  localparam signed [15:0] COS_C0 = 16'h4000;  
-  localparam signed [15:0] COS_C2 = 16'hE000;  
-  localparam signed [15:0] COS_C4 = 16'h02AB;  
-  localparam signed [15:0] COS_C6 = 16'hFFE9;  
+  localparam signed [15:0] COS_C0 = 16'h4000;
+  localparam signed [15:0] COS_C2 = 16'hE000;
+  localparam signed [15:0] COS_C4 = 16'h02AB;
+  localparam signed [15:0] COS_C6 = 16'hFFE9;
 
   // -------------------------------------------------------------------------
   // 2. Flow Control
   // -------------------------------------------------------------------------
-  logic stall;
-  logic [4:0] v_pipe; // Valid bits for 5 stages
-
   // Stall if output is valid but downstream is not ready
-  assign stall = valid_o && !ready_i;
+  assign stall   = valid_o && !ready_i;
   assign ready_o = !stall;
   assign valid_o = v_pipe[4];
 
@@ -61,8 +87,6 @@ module sin_cos_poly
   // -------------------------------------------------------------------------
 
   // --- Stage 1: Range Reduction ---
-  logic signed [15:0] x_s1;  
-  logic               swap_cos_s1;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -87,9 +111,6 @@ module sin_cos_poly
   end
 
   // --- Stage 2: Square (x^2) ---
-  logic signed [15:0] x_s2;  
-  logic signed [15:0] x2_s2;  
-  logic               swap_cos_s2;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -108,9 +129,6 @@ module sin_cos_poly
   end
 
   // --- Stage 3: Inner Terms ---
-  logic signed [15:0] x_s3, x2_s3;
-  logic signed [15:0] sin_term_s3, cos_term_s3;  
-  logic swap_cos_s3;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -133,9 +151,6 @@ module sin_cos_poly
   end
 
   // --- Stage 4: Middle Terms ---
-  logic signed [15:0] x_s4, x2_s4;
-  logic signed [15:0] sin_term_s4, cos_term_s4;  
-  logic swap_cos_s4;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

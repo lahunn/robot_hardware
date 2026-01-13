@@ -11,32 +11,27 @@
 module fk_engine
   import scopu_pkg::*, fixed_point_pkg::*;
 (
-  input logic clk,
-  input logic rst_n,
-
-  // Input Interface (Joint Angles Stream)
-  input  logic          valid_i,
-  output logic          ready_o,
-  input  joint_angles_t angles_i,
-
-  // Configuration Interface
-  input logic        cfg_we_i,
-  input logic [11:0] cfg_addr_i,
-  input logic [31:0] cfg_wdata_i,
-
-  // Output Interface (Pose Stream)
-  output logic        pose_valid_o,
-  input  logic        pose_ready_i,
-  output pose_t       pose_data_o,
-  output logic  [3:0] link_id_o,
-  output logic        last_link_o,
-  output logic        is_idle_o
+  input  logic                 clk,
+  input  logic                 rst_n,
+  input  logic                 valid_i,
+  output logic                 ready_o,
+  input  joint_angles_t        angles_i,
+  input  logic                 cfg_we_i,
+  input  logic          [11:0] cfg_addr_i,
+  input  logic          [31:0] cfg_wdata_i,
+  output logic                 pose_valid_o,
+  input  logic                 pose_ready_i,
+  output pose_t                pose_data_o,
+  output logic          [ 3:0] link_id_o,
+  output logic                 last_link_o,
+  output logic                 is_idle_o
 );
 
-  // -------------------------------------------------------------------------
-  // 1. Config Memory
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Internal Type & Parameter Definitions
+  // =========================================================================
   localparam int MAX_LINKS_URDF = 16;
+
   typedef enum logic [1:0] {
     AXIS_X     = 2'b00,
     AXIS_Y     = 2'b01,
@@ -56,12 +51,57 @@ module fk_engine
     logic       invert_axis;
   } link_param_t;
 
-  logic [31:0] urdf_mem[0:255];
-  always_ff @(posedge clk) begin
-    if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500))
-      urdf_mem[8'((cfg_addr_i-12'h100)>>2)] <= cfg_wdata_i;
-  end
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
 
+  // Config Memory
+  logic          [ 31:0]      urdf_mem            [0:255];
+
+  // Input FIFO Signals
+  logic                       in_fifo_full;
+  logic                       in_fifo_empty;
+  logic                       in_fifo_re;
+  logic          [111:0]      in_fifo_rdata;
+  logic          [  4:0]      fifo_count;
+  joint_angles_t              current_pose_angles;
+
+  // Serializer Signals
+  logic          [  3:0]      link_cnt;
+  logic                       ser_busy;
+  logic                       pipe_stall;
+  link_param_t                ser_param;
+  logic          [ 15:0]      trig_theta_in;
+
+  // Pipeline Delay Signals
+  logic          [  4:0][3:0] pipe_link_idx;
+  logic          [  4:0]      pipe_valid;
+
+  // Trig Unit Signals
+  logic signed [15:0] trig_s_out, trig_c_out;
+  logic              trig_ready_out;
+  logic              trig_valid_out;
+
+  // Consumer/Matrix Signals
+  link_param_t       cons_param;
+  logic              cons_valid;
+  logic        [3:0] cons_link_idx;
+  pose_t             T_acc;
+  logic              acc_valid;
+
+  // Matrix Math Signals
+  fp16_q214_t s_comb, c_comb;
+  fp16_q214_t [2:0][2:0] R_loc;
+  pose_t                 T_operand_left;
+  pose_t                 T_next;
+
+  // Output Register Signals
+  logic       [3:0]      out_link_id_reg;
+  logic                  out_last_link_reg;
+
+  // =========================================================================
+  // Helper Functions
+  // =========================================================================
   function automatic link_param_t read_link_config(input logic [3:0] idx);
     logic        [31:0] raw            [0:7];
     link_param_t        p;
@@ -87,27 +127,38 @@ module fk_engine
     return p;
   endfunction
 
-  // -------------------------------------------------------------------------
-  // 2. Input Pose FIFO (The Buffer)
-  // -------------------------------------------------------------------------
-  logic                  in_fifo_full;
-  logic                  in_fifo_empty;
-  logic                  in_fifo_re;
-  logic          [111:0] in_fifo_rdata;  // 112 data (angles only)
-  logic          [  4:0] fifo_count;  // FIFO element count
-
-  joint_angles_t         current_pose_angles;
-
+  // =========================================================================
+  // Combinational Logic: Config Memory & Assignments
+  // =========================================================================
   assign current_pose_angles = in_fifo_rdata;
-
   assign ready_o             = !in_fifo_full;
-
-  // RE Logic: Driven by Serializer (Combinational Look-ahead)
-  // Pop FIFO when we are processing the LAST link of current pose, 
-  // so that data for Next Pose is ready in the next cycle (for Link 0).
-  // Must avoid popping if pipeline is stalled.
   assign in_fifo_re          = (ser_busy && !pipe_stall && (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)));
+  assign ser_param           = read_link_config(link_cnt);
 
+  assign cons_valid          = pipe_valid[4];
+  assign cons_link_idx       = pipe_link_idx[4];
+  assign cons_param          = read_link_config(cons_link_idx);
+
+  assign s_comb              = trig_s_out;
+  assign c_comb              = trig_c_out;
+  assign pipe_stall          = acc_valid && !pose_ready_i;
+  assign pose_valid_o        = acc_valid;
+  assign pose_data_o         = T_acc;
+  assign link_id_o           = out_link_id_reg;
+  assign last_link_o         = out_last_link_reg;
+  assign is_idle_o           = in_fifo_empty && !ser_busy && !acc_valid;
+
+  // =========================================================================
+  // Sequential Logic: Config Memory Write
+  // =========================================================================
+  always_ff @(posedge clk) begin
+    if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500))
+      urdf_mem[8'((cfg_addr_i-12'h100)>>2)] <= cfg_wdata_i;
+  end
+
+  // =========================================================================
+  // Sub-module Instantiation: Input FIFO
+  // =========================================================================
   sync_fifo #(
     .WIDTH(112),
     .DEPTH(16)
@@ -124,90 +175,9 @@ module fk_engine
     .count(fifo_count)
   );
 
-  // -------------------------------------------------------------------------
-  // 3. Trig Path (Producer) - Serializer & Pipeline
-  // -------------------------------------------------------------------------
-  // New Architecture: Stall-Free Pipeline
-  // Serializer -> [Trig Pipeline (5 cycles)] -> Matrix Accumulate (1 cycle)
-
-  logic        [ 3:0]      link_cnt;
-  logic                    ser_busy;
-  logic                    pipe_stall;
-  link_param_t             ser_param;
-  logic        [15:0]      trig_theta_in;
-
-  // Pipeline Registers (Delay Line) matching Trig Latency (5 cycles)
-  // Depth 5: Shift in at [0], output at [4]
-  logic        [ 4:0][3:0] pipe_link_idx;
-  logic        [ 4:0]      pipe_valid;
-
-  // Read Config for Serializer
-  assign ser_param = read_link_config(link_cnt);
-
-  // Serializer FSM: Iterates Links 0..N
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      ser_busy <= 1'b0;
-      link_cnt <= 0;
-    end else begin
-      if (!pipe_stall) begin  // Run only when pipeline advances
-        if (!ser_busy) begin
-          if (!in_fifo_empty) begin
-            ser_busy <= 1'b1;
-            link_cnt <= 0;
-          end
-        end else begin
-          $display("[FK_SER] T=%0t | Link=%0d | AngleQ313=%04h", $time, link_cnt, trig_theta_in);
-          // Advance or Finish
-          if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
-            // Auto-transition to next pose if available
-            // Note: Must check >1 because current item ("Pose A") is about to be popped.
-            // If count==1, only Pose A exists, so we must go IDLE after this cycle.
-            if (fifo_count > 5'd1) begin
-              link_cnt <= 0;  // Loop back for next pose instantly
-              ser_busy <= 1'b1;
-            end else begin
-              link_cnt <= 0;
-              ser_busy <= 1'b0;  // Go IDLE
-            end
-          end else begin
-            link_cnt <= link_cnt + 1;
-          end
-        end
-      end
-    end
-  end
-
-  // Trig Input Selection
-  always_comb begin
-    if (ser_busy && ser_param.active && ser_param.axis_type != AXIS_FIXED) begin
-      if (ser_param.invert_axis) begin
-        trig_theta_in = -signed'(current_pose_angles.angles[ser_param.joint_idx]);
-      end else begin
-        trig_theta_in = current_pose_angles.angles[ser_param.joint_idx];
-      end
-    end else begin
-      trig_theta_in = 16'd0;  // Fixed link or inactive -> 0 Angle
-    end
-  end
-
-  // Pipeline Shift Registers
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      pipe_valid    <= 5'd0;
-      pipe_link_idx <= '0;
-    end else if (!pipe_stall) begin
-      // Shift Left
-      pipe_valid    <= {pipe_valid[3:0], ser_busy};
-      pipe_link_idx <= {pipe_link_idx[3:0], link_cnt};
-    end
-  end
-
-  // Trig Unit (Latency = 5 cycles assumed to match pipe depth 5)
-  logic signed [15:0] trig_s_out, trig_c_out;
-  logic               trig_ready_out;
-  logic               trig_valid_out;
-
+  // =========================================================================
+  // Sub-module Instantiation: Trig Unit
+  // =========================================================================
   sin_cos_poly u_trig (
     .clk    (clk),
     .rst_n  (rst_n),
@@ -220,56 +190,79 @@ module fk_engine
     .cos_o  (trig_c_out)
   );
 
-  // -------------------------------------------------------------------------
-  // 4. Matrix Path (Consumer)
-  // -------------------------------------------------------------------------
-  link_param_t       cons_param;
-  logic              cons_valid;
-  logic        [3:0] cons_link_idx;
+  // =========================================================================
+  // Sequential Logic: Serializer FSM
+  // =========================================================================
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      ser_busy <= 1'b0;
+      link_cnt <= 0;
+    end else begin
+      if (!pipe_stall) begin
+        if (!ser_busy) begin
+          if (!in_fifo_empty) begin
+            ser_busy <= 1'b1;
+            link_cnt <= 0;
+          end
+        end else begin
+          if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
+            if (fifo_count > 5'd1) begin
+              link_cnt <= 0;
+              ser_busy <= 1'b1;
+            end else begin
+              link_cnt <= 0;
+              ser_busy <= 1'b0;
+            end
+          end else begin
+            link_cnt <= link_cnt + 1;
+          end
+        end
+      end
+    end
+  end
 
-  assign cons_valid    = pipe_valid[4];
-  assign cons_link_idx = pipe_link_idx[4];
-  assign cons_param    = read_link_config(cons_link_idx);
+  // =========================================================================
+  // Sequential Logic: Pipeline Shift Registers
+  // =========================================================================
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      pipe_valid    <= 5'd0;
+      pipe_link_idx <= '0;
+    end else if (!pipe_stall) begin
+      pipe_valid    <= {pipe_valid[3:0], ser_busy};
+      pipe_link_idx <= {pipe_link_idx[3:0], link_cnt};
+    end
+  end
 
-  // Output State
-  pose_t T_acc;
-  logic  acc_valid;
+  // =========================================================================
+  // Combinational Logic: Trig Input Selection
+  // =========================================================================
+  always_comb begin
+    if (ser_busy && ser_param.active && ser_param.axis_type != AXIS_FIXED) begin
+      if (ser_param.invert_axis) begin
+        trig_theta_in = -signed'(current_pose_angles.angles[ser_param.joint_idx]);
+      end else begin
+        trig_theta_in = current_pose_angles.angles[ser_param.joint_idx];
+      end
+    end else begin
+      trig_theta_in = 16'd0;
+    end
+  end
 
-  // Matrix Math
-  fp16_q214_t s_comb, c_comb;
-  fp16_q214_t [2:0][2:0] R_loc;
-  pose_t                 T_operand_left;  // The Matrix to multiply (Identity or Accumulator)
-  pose_t                 T_next;  // The Result
-
-  assign s_comb = trig_s_out;
-  assign c_comb = trig_c_out;
-
-  // Output State registers
-  logic [3:0] out_link_id_reg;
-  logic       out_last_link_reg;
-
-  // Stall Logic:
-  // Stall if we have a valid output pending (acc_valid) but downstream is not ready.
-  assign pipe_stall   = acc_valid && !pose_ready_i;
-
-  // Output Assignments
-  assign pose_valid_o = acc_valid;
-  assign pose_data_o  = T_acc;
-  assign link_id_o    = out_link_id_reg;
-  assign last_link_o  = out_last_link_reg;
-
-  // 1. Selector: Load Identity vs Accumulate
+  // =========================================================================
+  // Combinational Logic: Identity vs Accumulator Selection
+  // =========================================================================
   always_comb begin
     if (cons_link_idx == 0) begin
-      // New Pose Start: Ignore T_acc, use Identity
       T_operand_left = '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
     end else begin
-      // Standard Update: Use Accumulator
       T_operand_left = T_acc;
     end
   end
 
-  // 2. Local Rotation Matrix Construction
+  // =========================================================================
+  // Combinational Logic: Local Rotation Matrix Construction
+  // =========================================================================
   always_comb begin
     case (cons_param.axis_type)
       AXIS_X: begin
@@ -323,7 +316,7 @@ module fk_engine
         R_loc[1][2] = cons_param.r12;
         R_loc[2][2] = cons_param.r22;
       end
-      default: begin  // Fixed
+      default: begin
         R_loc[0][0] = cons_param.r00;
         R_loc[0][1] = cons_param.r01;
         R_loc[0][2] = cons_param.r02;
@@ -337,7 +330,9 @@ module fk_engine
     endcase
   end
 
-  // 3. Matrix Multiplication (T_next = T_operand_left * R_local)
+  // =========================================================================
+  // Combinational Logic: Matrix Multiplication
+  // =========================================================================
   always_comb begin
     T_next.r00 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r00))) * $signed(R_loc[0][0]) +
                                $signed(32'($signed(T_operand_left.r01))) * $signed(R_loc[1][0]) +
@@ -380,12 +375,13 @@ module fk_engine
                              (($signed(32'($signed(T_operand_left.r20))) * $signed(cons_param.tx) +
                                $signed(32'($signed(T_operand_left.r21))) * $signed(cons_param.ty) +
                                $signed(32'($signed(T_operand_left.r22))) * $signed(cons_param.tz)) >>> 14));
-
     T_next.link_id = cons_link_idx;
     T_next._padding = 4'd0;
   end
 
-  // 4. Update Logic
+  // =========================================================================
+  // Sequential Logic: Accumulator Update
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       T_acc             <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
@@ -393,25 +389,17 @@ module fk_engine
       out_link_id_reg   <= 4'd0;
       out_last_link_reg <= 1'b0;
     end else begin
-      // Clear valid if data taken
       if (acc_valid && pose_ready_i) begin
         acc_valid <= 1'b0;
       end
 
-      // Pipeline Advance: Update Accumulator & Capture Metadata
       if (cons_valid && !pipe_stall) begin
-        $display("[FK_MAT] T=%0t | Link=%0d | Sin=%04h Cos=%04h | TX=%04h TY=%04h TZ=%04h", 
-                 $time, cons_link_idx, s_comb, c_comb, T_next.tx, T_next.ty, T_next.tz);
         T_acc             <= T_next;
-        acc_valid         <= 1'b1;  // Valid for EVERY link step
+        acc_valid         <= 1'b1;
         out_link_id_reg   <= cons_link_idx;
         out_last_link_reg <= cons_param.is_last || (cons_link_idx == 4'(MAX_LINKS_URDF - 1));
-      end else if (cons_valid && pipe_stall) begin
-        $display("[FK_MAT] T=%0t | STALLED | Waiting for Link=%0d", $time, cons_link_idx);
       end
     end
   end
-
-  assign is_idle_o = in_fifo_empty && !ser_busy && !acc_valid;
 
 endmodule

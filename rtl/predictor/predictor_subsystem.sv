@@ -43,33 +43,40 @@ module predictor_subsystem
     output logic           idle_o
 );
 
-    // -------------------------------------------------------------------------
-    // Signal Definitions
-    // -------------------------------------------------------------------------
-    
-    logic accept_new_batch;
-    
+    // =========================================================================
+    // Internal Signal Definitions
+    // =========================================================================
+    logic                    accept_new_batch;
+
     // Stage 1 Signals
-    logic [3:0]      s1_lane_req;
-    logic [3:0][2:0] s1_lane_bank;
-    logic [3:0][8:0] s1_lane_addr;
-    logic [3:0]      lane_done_mask;
-    logic            all_lanes_done;
-    
+    sphere_geo_t [3:0]       s1_sphere_reg;
+    logic        [3:0]       s1_lane_req;
+    logic        [3:0][2:0]  s1_lane_bank;
+    logic        [3:0][8:0]  s1_lane_addr;
+    logic        [3:0]       lane_done_mask;
+    logic                    all_lanes_done;
+
     // Stage 2 Signals
-    sphere_geo_t [3:0] s2_sphere;
-    logic        [3:0] s2_valid;
-    logic        [3:0][7:0] s2_cht_data_reg;
-    logic              s2_fired; 
+    sphere_geo_t [3:0]       s2_sphere;
+    logic        [3:0]       s2_valid;
+    logic        [3:0][7:0]  s2_cht_data_reg;
+    logic                    s2_fired;
+    logic        [3:0]       lane_grant_q;
 
     // Stage 3 Signals
-    cdu_task_t [3:0] s3_task;
-    logic      [3:0] s3_is_coll;
-    
+    cdu_task_t [3:0]         s3_task;
+    logic      [3:0]         s3_is_coll;
+
     // Serializer State
     typedef enum logic { PASS, REPLAY } state_t;
-    state_t state;
-    logic [3:0] remaining_coll_mask;
+    state_t                  state;
+    logic        [3:0]       remaining_coll_mask;
+
+    // Routing Helpers
+    logic        [3:0]       coll_mask_wire;
+    logic        [3:0]       safe_mask_wire;
+    logic        [1:0]       sel_idx;
+    logic                    any_coll;
 
     // -------------------------------------------------------------------------
     // 1. Handshake & Flow Control
@@ -89,7 +96,6 @@ module predictor_subsystem
     // 2. Stage 1: Hashing & Memory Request
     // -------------------------------------------------------------------------
     
-    sphere_geo_t [3:0] s1_sphere_reg;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) s1_sphere_reg <= '0;
         else if (accept_new_batch) s1_sphere_reg <= sgu_data_i;
@@ -126,7 +132,6 @@ module predictor_subsystem
     // 3. Stage 2: Prediction Logic (Registers)
     // -------------------------------------------------------------------------
     
-    logic [3:0] lane_grant_q;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) lane_grant_q <= '0;
         else        lane_grant_q <= lane_grant_i;
@@ -173,11 +178,6 @@ module predictor_subsystem
     // 4. Stage 3: Routing & Serializer
     // -------------------------------------------------------------------------
     
-    logic [3:0] coll_mask_wire;
-    logic [3:0] safe_mask_wire;
-    logic [1:0] sel_idx;
-    logic       any_coll;
-
     assign coll_mask_wire = s2_valid & s3_is_coll;
     assign safe_mask_wire = s2_valid & ~s3_is_coll;
     assign any_coll       = (state == PASS) ? |coll_mask_wire : |remaining_coll_mask;

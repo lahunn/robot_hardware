@@ -25,33 +25,41 @@ module sync_fifo #(
     output logic [$clog2(DEPTH):0] count
 );
 
-    localparam int ADDR_W = $clog2(DEPTH);
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
+  localparam int ADDR_W = $clog2(DEPTH);
 
-    logic [WIDTH-1:0] mem [DEPTH-1:0];
-    logic [ADDR_W:0]  wptr, rptr;
+  logic [WIDTH-1:0] mem [DEPTH-1:0];
+  logic [ADDR_W:0]  wptr, rptr;
 
-    assign full  = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
-    assign empty = (wptr == rptr);
-    assign count = wptr - rptr;
+  // =========================================================================
+  // Output Assignments
+  // =========================================================================
+  assign full  = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
+  assign empty = (wptr == rptr);
+  assign count = wptr - rptr;
+  assign rdata = mem[rptr[ADDR_W-1:0]];
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            wptr <= '0;
-            rptr <= '0;
-        end else if (flush) begin
-            wptr <= '0;
-            rptr <= '0;
-        end else begin
-            if (we && !full) begin
-                mem[wptr[ADDR_W-1:0]] <= wdata;
-                wptr <= wptr + 1'b1;
-            end
-            if (re && !empty) begin
-                rptr <= rptr + 1'b1;
-            end
-        end
+  // =========================================================================
+  // Sequential FIFO Logic
+  // =========================================================================
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      wptr <= '0;
+      rptr <= '0;
+    end else if (flush) begin
+      wptr <= '0;
+      rptr <= '0;
+    end else begin
+      if (we && !full) begin
+        mem[wptr[ADDR_W-1:0]] <= wdata;
+        wptr <= wptr + 1'b1;
+      end
+      if (re && !empty) begin
+        rptr <= rptr + 1'b1;
+      end
     end
-
-    assign rdata = mem[rptr[ADDR_W-1:0]];
+  end
 
 endmodule

@@ -24,3 +24,4 @@ octree_map.hex
 dv/cocotb/*/*/sim_build/*
 dv/cocotb/*/*/dump.vcd
 dv/cocotb/*/sim_build/*
+.gemini/*

@@ -26,15 +26,27 @@ module intersection_unit
   output logic       intersect_o
 );
 
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
+
   // -------------------------------------------------------------------------
-  // Stage 1: Clamping & Delta Calculation
+  // Pipeline Stage 1: Clamping & Delta Calculation
   // -------------------------------------------------------------------------
-  
-  // Pipeline Registers S1 -> S2
   fp16_q214_t s1_dx, s1_dy, s1_dz;
   fp16_q214_t s1_r2;
   logic       s1_valid;
 
+  // -------------------------------------------------------------------------
+  // Pipeline Stage 2: Squared Distance & Comparison
+  // -------------------------------------------------------------------------
+  logic signed [33:0] dx2, dy2, dz2;
+  logic signed [33:0] dist_sq;
+  logic signed [33:0] r2_ext;
+
+  // =========================================================================
+  // Helper Functions
+  // =========================================================================
   function automatic fp16_q214_t clamp_dist(
       input fp16_q214_t c, 
       input fp16_q214_t min_v, 
@@ -44,9 +56,12 @@ module intersection_unit
     if (c < min_v)      p = min_v;
     else if (c > max_v) p = max_v;
     else                p = c;
-    return c - p; // Return Delta
+    return c - p;
   endfunction
 
+  // =========================================================================
+  // Pipeline Stage 1: Clamping & Delta Calculation
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
         s1_dx    <= '0;
@@ -63,25 +78,18 @@ module intersection_unit
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Stage 2: Squared Sum & Comparison
-  // -------------------------------------------------------------------------
-  
-  // Internal 34-bit products (to avoid overflow during summation)
-  logic signed [33:0] dx2, dy2, dz2;
-  logic signed [33:0] dist_sq;
-  logic signed [33:0] r2_ext;
-
+  // =========================================================================
+  // Combinational Assignments for Squared Distance Computation
+  // =========================================================================
   assign dx2 = $signed(34'($signed(s1_dx))) * $signed(34'($signed(s1_dx))); 
   assign dy2 = $signed(34'($signed(s1_dy))) * $signed(34'($signed(s1_dy)));
   assign dz2 = $signed(34'($signed(s1_dz))) * $signed(34'($signed(s1_dz)));
-  
-  // Summation
   assign dist_sq = dx2 + dy2 + dz2;
-  
-  // Extend r2 to match 34-bit for comparison
   assign r2_ext = $signed(34'($signed(s1_r2))) << 14;
 
+  // =========================================================================
+  // Pipeline Stage 2: Output Comparison & Result
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       done_o      <= 1'b0;
@@ -89,7 +97,6 @@ module intersection_unit
     end else begin
       done_o      <= s1_valid;
       // Intersection if Dist^2 <= Radius^2 (Conservative)
-      // Note: Arvo's algorithm distance is 0 if sphere center is inside AABB
       intersect_o <= s1_valid && (dist_sq <= r2_ext);
     end
   end

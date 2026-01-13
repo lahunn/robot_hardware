@@ -22,31 +22,39 @@ module priority_queue import scopu_pkg::*; (
     input  logic         re_i,
     output cdu_task_t    rdata_o,
     output logic         empty_o,
-    output logic         valid_o // Added valid output for consistency
+    output logic         valid_o
 );
 
-    sync_fifo #(
-        .WIDTH($bits(cdu_task_t)),
-        .DEPTH(16) // Or parameter
-    ) u_fifo (
-        .clk(clk),
-        .rst_n(rst_n),
-        .flush(flush_i),
-        .we(we_i),
-        .wdata(wdata_i),
-        .full(full_o),
-        .re(re_i),
-        .rdata(rdata_o),
-        .empty(empty_o),
-        /* verilator lint_off PINCONNECTEMPTY */
-        .count()
-        /* verilator lint_on PINCONNECTEMPTY */
-    );
-    
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) valid_o <= 1'b0;
-        else if (flush_i) valid_o <= 1'b0;
-        else valid_o <= re_i && !empty_o;
+  // =========================================================================
+  // Sub-module Instantiation
+  // =========================================================================
+  sync_fifo #(
+    .WIDTH($bits(cdu_task_t)),
+    .DEPTH(16)
+  ) u_fifo (
+    .clk(clk),
+    .rst_n(rst_n),
+    .flush(flush_i),
+    .we(we_i),
+    .wdata(wdata_i),
+    .full(full_o),
+    .re(re_i),
+    .rdata(rdata_o),
+    .empty(empty_o),
+    .count()
+  );
+
+  // =========================================================================
+  // Output Valid Flag Logic
+  // =========================================================================
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      valid_o <= 1'b0;
+    end else if (flush_i) begin
+      valid_o <= 1'b0;
+    end else begin
+      valid_o <= re_i && !empty_o;
     end
+  end
 
 endmodule

@@ -31,12 +31,53 @@ module quu
   output logic       error_overflow_o
 );
 
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
+  // Input Processing
+  logic [15:0]       lfsr;
+  logic [3:0][2:0]   lane_bank_calc;
+  logic [3:0][8:0]   lane_addr_calc;
+  logic [3:0]        lane_write_en;
+
+  // Per-Lane FIFOs
+  typedef struct packed {
+    logic       collision;
+    logic [2:0] bank;
+    logic [8:0] addr;
+  } update_req_t;
+
+  update_req_t [3:0] fifo_wdata;
+  update_req_t [3:0] fifo_rdata;
+  logic        [3:0] fifo_we;
+  logic        [3:0] fifo_re;
+  logic        [3:0] fifo_full;
+  logic        [3:0] fifo_empty;
+
+  // Arbiter
+  logic        [1:0] rr_ptr;
+  logic        [1:0] grant_idx;
+  logic              grant_valid;
+  logic              fsm_ready_for_next;
+  update_req_t       active_req_in;
+
+  // RMW FSM
+  typedef enum logic [1:0] {
+    ST_IDLE,
+    ST_READ,
+    ST_WAIT_DATA,
+    ST_WRITE
+  } state_t;
+
+  state_t            state;
+  update_req_t       current_op;
+  logic        [7:0] old_cnts;
+
   // -------------------------------------------------------------------------
   // 1. Input Processing: Hashing & Probabilistic Filter
   // -------------------------------------------------------------------------
 
   // LFSR for Random Number Generation
-  logic [15:0] lfsr;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       lfsr <= 16'hACE1;
@@ -44,11 +85,6 @@ module quu
       lfsr <= {lfsr[14:0], lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]};
     end
   end
-
-  // Per-Lane Logic
-  logic [3:0][2:0] lane_bank_calc;
-  logic [3:0][8:0] lane_addr_calc;
-  logic [3:0]      lane_write_en;  // Effective WE after filtering
 
   genvar i;
   generate
@@ -81,17 +117,6 @@ module quu
   // -------------------------------------------------------------------------
   // 2. Per-Lane Buffers (Independent FIFOs)
   // -------------------------------------------------------------------------
-
-  typedef struct packed {
-    logic       collision;
-    logic [2:0] bank;
-    logic [8:0] addr;
-  } update_req_t;
-
-  update_req_t [3:0] fifo_wdata;
-  update_req_t [3:0] fifo_rdata;
-  logic [3:0] fifo_we, fifo_re;
-  logic [3:0] fifo_full, fifo_empty;
 
   generate
     for (i = 0; i < 4; i++) begin : gen_lane_fifo
@@ -136,11 +161,6 @@ module quu
   // 3. Round-Robin Arbiter & Multiplexer
   // -------------------------------------------------------------------------
 
-  logic [1:0] rr_ptr;  // Round-robin pointer
-  logic [1:0] grant_idx;  // Selected lane index
-  logic       grant_valid;  // True if any lane selected
-  logic       fsm_ready_for_next;  // From FSM
-
   // Simple RR Arbiter
   // Scans starting from rr_ptr + 1
   always_comb begin
@@ -171,7 +191,6 @@ module quu
   end
 
   // MUX to Feed FSM
-  update_req_t active_req_in;
   assign active_req_in = fifo_rdata[grant_idx];
 
   // FIFO Read Logic
@@ -187,20 +206,8 @@ module quu
   // 4. Read-Modify-Write FSM
   // -------------------------------------------------------------------------
 
-  typedef enum logic [1:0] {
-    ST_IDLE,
-    ST_READ,
-    ST_WAIT_DATA,
-    ST_WRITE
-  } state_t;
-
-  state_t            state;
-  update_req_t       current_op;  // Latch for the operation in progress
-  logic        [7:0] old_cnts;
-
   // Signal to Arbiter: Ready to take new data when Idle
   assign fsm_ready_for_next = (state == ST_IDLE);
-
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state      <= ST_IDLE;

@@ -32,26 +32,26 @@ module cdu_cluster_top
   input logic [23:0] cfg_data_i
 );
 
-  // -------------------------------------------------------------------------
-  // 1. Internal Signals
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   logic         [3:0] core_result_valid;
   cdu_result_t  [3:0] core_result_data;
   logic         [3:0] core_result_ready;
 
   // DEM Interface for each core
-  logic         [7:0] dem_addr          [4];
+  logic         [7:0] dem_addr [4];
   logic         [3:0] dem_re;
-  octree_node_t       dem_rdata         [4];
+  octree_node_t       dem_rdata [4];
 
-  // -------------------------------------------------------------------------
-  // 2. CDU Cores & DEM Instantiation
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Sub-module Instantiation
+  // =========================================================================
   genvar i;
   generate
     for (i = 0; i < 4; i = i + 1) begin : gen_cdu_cores
 
-      // CDU Core
+      // CDU Core instantiation
       cdu_core i_core (
         .clk             (clk),
         .rst_n           (rst_n),
@@ -66,8 +66,7 @@ module cdu_cluster_top
         .dem_rdata_i     (dem_rdata[i])
       );
 
-      // Private DEM (Distributed Environment Memory)
-      // Broadcast cfg_* signals to all banks for identical environment maps
+      // Distributed Environment Memory (DEM) instantiation
       env_memory_wrapper i_dem (
         .clk    (clk),
         .rst_n  (rst_n),
@@ -80,16 +79,12 @@ module cdu_cluster_top
     end
   endgenerate
 
-  // -------------------------------------------------------------------------
-  // 3. Output Wiring
-  // -------------------------------------------------------------------------
-  assign result_valid_o = core_result_valid;
-  assign result_data_o  = core_result_data;
-  
-  // Direct mapping for independent backpressure
+  // =========================================================================
+  // Output Assignments
+  // =========================================================================
+  assign result_valid_o    = core_result_valid;
+  assign result_data_o     = core_result_data;
   assign core_result_ready = result_ready_i;
-  
-  // Idle when all cores are ready to accept new tasks
-  assign idle_o = &cdu_ready_o;
+  assign idle_o            = &cdu_ready_o;
 
 endmodule

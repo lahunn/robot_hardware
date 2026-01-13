@@ -31,44 +31,43 @@ module result_collector
   output logic           is_busy_o
 );
 
-  // -------------------------------------------------------------------------
-  // 1. Sticky Collision Bit
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   logic collision_sticky;
-  
+  logic batch_active_q;
+
+  // =========================================================================
+  // Sticky Collision Flag Logic
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-        collision_sticky <= 1'b0;
+      collision_sticky <= 1'b0;
     end else if (batch_start_i) begin
-        collision_sticky <= 1'b0;
+      collision_sticky <= 1'b0;
     end else begin
-        for (int i=0; i<4; i++) begin
-            if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
-                collision_sticky <= 1'b1;
-            end
+      for (int i=0; i<4; i++) begin
+        if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
+          collision_sticky <= 1'b1;
         end
+      end
     end
   end
 
-  // -------------------------------------------------------------------------
-  // 2. Completion Logic
-  // -------------------------------------------------------------------------
-  logic batch_active_q;
-
-  // Done when: Was active AND Upstream sent everything (SGU+Disp Idle) AND Downstream is Idle (CDU Idle)
-  assign irq_done_o = batch_active_q && all_tasks_sent_i && cdu_idle_i;
-  
-  assign is_busy_o  = batch_active_q;
-  
+  // =========================================================================
+  // Batch Completion Logic
+  // =========================================================================
+  assign irq_done_o     = batch_active_q && all_tasks_sent_i && cdu_idle_i;
+  assign is_busy_o      = batch_active_q;
   assign final_result_o = collision_sticky;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-        batch_active_q <= 1'b0;
+      batch_active_q <= 1'b0;
     end else if (batch_start_i) begin
-        batch_active_q <= 1'b1;
+      batch_active_q <= 1'b1;
     end else if (irq_done_o) begin
-        batch_active_q <= 1'b0;
+      batch_active_q <= 1'b0;
     end
   end
 

@@ -33,8 +33,12 @@ module cdu_core
   input  octree_node_t       dem_rdata_i
 );
 
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
+
   // -------------------------------------------------------------------------
-  // 2. FSM States
+  // FSM States
   // -------------------------------------------------------------------------
   typedef enum logic [3:0] {
     S_IDLE,
@@ -52,50 +56,53 @@ module cdu_core
   state_t state, next_state;
 
   // -------------------------------------------------------------------------
-  // 3. Stack & Context
+  // Stack & Traversal Context
   // -------------------------------------------------------------------------
   typedef struct packed {
     logic [7:0]   node_addr;
-    fp16_q214_t   cx,              cy, cz;
+    fp16_q214_t   cx, cy, cz;
     logic [2:0]   level;
     logic [3:0]   next_child_idx;
     logic [3:0]   popcount_offset;
     octree_node_t node_data;
   } stack_entry_t;
 
-  stack_entry_t       stack                                                [CDU_STACK_DEPTH];
-  logic         [3:0] sp;  // Stack Pointer (4-bit to include overflow bit)
-
-  // Current Traversal State
-  stack_entry_t       curr;
+  stack_entry_t       stack [CDU_STACK_DEPTH];
+  logic         [3:0] sp;              // Stack Pointer (4-bit to include overflow bit)
+  stack_entry_t       curr;             // Current Traversal State
   cdu_task_t          task_reg;
   logic               is_collision;
 
-  // Intermediate signals for cleaner logic
+  // Stack/Index Helper Signals
+  logic         [2:0] sp_idx, sp_dec_idx;
+  logic         [3:0] sp_dec;
   logic         [3:0] active_child_idx;
   logic         [3:0] active_popcount;
   logic         [1:0] active_status;
   logic         [3:0] last_child_idx;
-  logic [2:0] sp_idx, sp_dec_idx;
-  logic [3:0] sp_dec;
-
-  assign active_child_idx = curr.next_child_idx;
-  assign active_popcount  = curr.popcount_offset;
-  assign active_status    = curr.node_data.child_status[active_child_idx[2:0]*2+:2];
-
-  assign last_child_idx   = curr.next_child_idx - 4'd1;
-  assign sp_idx           = sp[2:0];
-  assign sp_dec           = sp - 4'd1;
-  assign sp_dec_idx       = sp_dec[2:0];
 
   // -------------------------------------------------------------------------
-  // 3. ALU & Geometry
+  // ALU & Geometry Computation
   // -------------------------------------------------------------------------
   logic  alu_start;
   aabb_t alu_aabb;
   logic  alu_done;
   logic  alu_intersect;
 
+  // =========================================================================
+  // Assign Statements for Derived Signals
+  // =========================================================================
+  assign active_child_idx = curr.next_child_idx;
+  assign active_popcount  = curr.popcount_offset;
+  assign active_status    = curr.node_data.child_status[active_child_idx[2:0]*2+:2];
+  assign last_child_idx   = curr.next_child_idx - 4'd1;
+  assign sp_idx           = sp[2:0];
+  assign sp_dec           = sp - 4'd1;
+  assign sp_dec_idx       = sp_dec[2:0];
+
+  // =========================================================================
+  // Sub-module Instantiation
+  // =========================================================================
   intersection_unit i_alu (
     .clk        (clk),
     .rst_n      (rst_n),
@@ -109,16 +116,19 @@ module cdu_core
     .intersect_o(alu_intersect)
   );
 
-  // Helper: Child AABB calculation
+  // =========================================================================
+  // Helper Functions
+  // =========================================================================
   function automatic fp16_q214_t get_center_off(fp16_q214_t parent_c, logic [2:0] level, logic bit_v);
     fp16_q214_t step;
     step = OCTREE_STEP_LUT[level];
     return bit_v ? (parent_c + step) : (parent_c - step);
   endfunction
 
-  // -------------------------------------------------------------------------
-  // 4. Main FSM Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // FSM Sequential Logic
+  // =========================================================================
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state        <= S_IDLE;
@@ -245,14 +255,12 @@ module cdu_core
     endcase
   end
 
-  // -------------------------------------------------------------------------
-  // 5. Outputs & ALU Controls
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Output Assignments & ALU Control Logic
+  // =========================================================================
   assign task_ready_o                = (state == S_IDLE);
-
   assign dem_addr_o                  = curr.node_addr;
   assign dem_re_o                    = (state == S_FETCH_DEM);
-
   assign result_valid_o              = (state == S_REPORT);
   assign result_payload_o.collision  = is_collision;
   assign result_payload_o.sphere_idx = task_reg.sphere_idx;
@@ -260,9 +268,9 @@ module cdu_core
   assign result_payload_o.cy         = task_reg.cy;
   assign result_payload_o.cz         = task_reg.cz;
 
-  // ALU Inputs
+  // ALU Combinational Control
   always_comb begin
-    // Defaults to avoid latches
+    // Default values to avoid latches
     alu_start = 1'b0;
     alu_aabb  = '0;
 

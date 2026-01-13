@@ -26,10 +26,15 @@ module env_memory_wrapper
   output octree_node_t rdata_o
 );
 
-  // Behavioral RAM model for simulation/FPGA
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   logic [23:0] mem [256];
   logic [23:0] rdata_reg;
 
+  // =========================================================================
+  // Sequential Memory Logic
+  // =========================================================================
   always_ff @(posedge clk) begin
     if (we_i) begin
         mem[addr_i] <= wdata_i;
@@ -40,9 +45,14 @@ module env_memory_wrapper
     end
   end
 
+  // =========================================================================
+  // Output Assignment
+  // =========================================================================
   assign rdata_o = octree_node_t'(rdata_reg);
 
-  // Optional: Initialization with zeros
+  // =========================================================================
+  // Initialization
+  // =========================================================================
   initial begin
     for (int i=0; i<256; i++) mem[i] = 24'h0;
   end
