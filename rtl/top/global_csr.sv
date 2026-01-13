@@ -18,46 +18,46 @@
 module global_csr
   import scopu_pkg::*;
 (
-  input  logic         clk,
-  input  logic         rst_n,
-  input  logic         csr_we_i,
-  input  logic [11:0]  csr_addr_i,
-  input  logic [31:0]  csr_wdata_i,
-  output logic [31:0]  csr_rdata_o,
-  output logic         soft_rst_o,
-  output logic         scopu_en_o,
-  output logic         cht_update_o,
-  output logic         irq_o,
-  output logic         status_pending_o,
-  input  logic         status_busy_i,
-  input  logic         status_done_i,
-  input  logic         status_collision_i,
-  input  logic         status_error_i,
-  input  logic         res_valid_i,
-  input  logic [5:0]   res_sphere_id_i
+  input  logic        clk,
+  input  logic        rst_n,
+  input  logic        csr_we_i,
+  input  logic [11:0] csr_addr_i,
+  input  logic [31:0] csr_wdata_i,
+  output logic [31:0] csr_rdata_o,
+  output logic        soft_rst_o,
+  output logic        scopu_en_o,
+  output logic        cht_update_o,
+  output logic        irq_o,
+  output logic        status_pending_o,
+  input  logic        status_busy_i,
+  input  logic        status_done_i,
+  input  logic        status_collision_i,
+  input  logic        status_error_i,
+  input  logic        res_valid_i,
+  input  logic [ 5:0] res_sphere_id_i
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [31:0]  reg_ctrl;
-  logic [31:0]  reg_status;
-  logic [31:0]  reg_int_mask;
-  logic [31:0]  reg_perf_cnt;
-  logic         irq_done;
-  logic         irq_coll;
-  logic         irq_err;
+  logic [31:0] reg_ctrl;
+  logic [31:0] reg_status;
+  logic [31:0] reg_int_mask;
+  logic [31:0] reg_perf_cnt;
+  logic        irq_done;
+  logic        irq_coll;
+  logic        irq_err;
 
   // =========================================================================
   // Combinational Logic
   // =========================================================================
-  assign scopu_en_o = reg_ctrl[0];
-  assign cht_update_o = reg_ctrl[3];
+  assign scopu_en_o       = reg_ctrl[0];
+  assign cht_update_o     = reg_ctrl[3];
   assign status_pending_o = reg_status[1] | reg_status[2];
-  assign irq_done = reg_status[1] && !reg_int_mask[0];
-  assign irq_coll = reg_status[2] && !reg_int_mask[1];
-  assign irq_err = reg_status[3] && !reg_int_mask[2];
-  assign irq_o = (irq_done || irq_coll || irq_err) && reg_ctrl[2];
+  assign irq_done         = reg_status[1] && !reg_int_mask[0];
+  assign irq_coll         = reg_status[2] && !reg_int_mask[1];
+  assign irq_err          = reg_status[3] && !reg_int_mask[2];
+  assign irq_o            = (irq_done || irq_coll || irq_err) && reg_ctrl[2];
 
   // =========================================================================
   // Sequential Logic: CSR Registers
@@ -69,9 +69,10 @@ module global_csr
       reg_int_mask <= 32'h0;
       soft_rst_o   <= 1'b0;
     end else begin
+      // Default / Reserved bits
+      reg_status[31:4] <= '0;
       // Self-clearing Soft Reset
       if (soft_rst_o) soft_rst_o <= 1'b0;
-
       // Status Updates from HW
       reg_status[0] <= status_busy_i;
       if (status_done_i) reg_status[1] <= 1'b1;

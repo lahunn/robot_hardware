@@ -122,7 +122,7 @@ module s_copu_top
   // =========================================================================
   // Combinational Control Logic
   // =========================================================================
-  assign pipeline_rst_n  = rst_n && !soft_rst && !status_pending;
+  assign pipeline_rst_n  = !(soft_rst || status_pending);
   assign rx_ready        = sgu_angles_ready && !status_pending;
   assign tx_user         = 8'd0;
   
@@ -156,6 +156,8 @@ module s_copu_top
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      batch_running <= 1'b0;
+    end else if (!pipeline_rst_n) begin
       batch_running <= 1'b0;
     end else begin
       if (batch_start_pulse)
@@ -211,7 +213,8 @@ module s_copu_top
   // 2. Collision Predictor
   predictor_subsystem u_predictor (
     .clk(clk),
-    .rst_n(pipeline_rst_n),
+    .rst_n(rst_n),
+    .soft_rst_n_i(pipeline_rst_n),
     .cfg_shift_i(2'd1),
     .lane_req_o(pred_lane_req),
     .lane_bank_o(pred_lane_bank),
@@ -251,8 +254,8 @@ module s_copu_top
   // 4. Dispatcher Unit
   dispatcher_unit u_dispatcher (
     .clk(clk),
-    .rst_n(pipeline_rst_n),
-    .global_stop(1'b0),
+    .rst_n(rst_n),
+    .soft_rst_n_i(pipeline_rst_n),
     .all_preds_done_i(sgu_idle),
     .predictor_idle_i(predictor_idle),
     .q_coll_we_i(q_coll_we),
@@ -271,7 +274,8 @@ module s_copu_top
   // 5. CDU Cluster (4 Cores)
   cdu_cluster_top u_cdu_cluster (
     .clk(clk),
-    .rst_n(pipeline_rst_n),
+    .rst_n(rst_n),
+    .soft_rst_n_i(pipeline_rst_n),
     .cdu_valid_i(cdu_task_valid),
     .cdu_task_i(cdu_task_data),
     .cdu_ready_o(cdu_core_ready),
@@ -287,11 +291,11 @@ module s_copu_top
   // 6. Query Update Unit (QUU)
   quu u_quu (
     .clk(clk),
-    .rst_n(pipeline_rst_n),
+    .rst_n(rst_n),
+    .soft_rst_n_i(pipeline_rst_n),
     .lane_valid_i(cdu_res_valid),
     .cdu_result_i(cdu_res_data),
     .cfg_prob_thresh_i(16'd32768),
-    .global_stop(1'b0),
     .cht_req_o(quu_req),
     .cht_we_o(quu_we),
     .cht_bank_o(quu_bank),
@@ -306,7 +310,8 @@ module s_copu_top
   // 7. Result Collector
   result_collector u_result_collector (
     .clk(clk),
-    .rst_n(pipeline_rst_n),
+    .rst_n(rst_n),
+    .soft_rst_n_i(pipeline_rst_n),
     .batch_start_i(batch_start_pulse),
     .all_tasks_sent_i(sgu_idle && dispatcher_idle),
     .cdu_idle_i(cdu_cluster_idle),

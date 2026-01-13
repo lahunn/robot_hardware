@@ -13,6 +13,7 @@ module fk_engine
 (
   input  logic                 clk,
   input  logic                 rst_n,
+  input  logic                 soft_rst_n_i,
   input  logic                 valid_i,
   output logic                 ready_o,
   input  joint_angles_t        angles_i,
@@ -181,6 +182,7 @@ module fk_engine
   sin_cos_poly u_trig (
     .clk    (clk),
     .rst_n  (rst_n),
+    .soft_rst_n_i(soft_rst_n_i),
     .valid_i(ser_busy),
     .ready_o(trig_ready_out),
     .theta_i(trig_theta_in),
@@ -195,6 +197,9 @@ module fk_engine
   // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      ser_busy <= 1'b0;
+      link_cnt <= 0;
+    end else if (!soft_rst_n_i) begin
       ser_busy <= 1'b0;
       link_cnt <= 0;
     end else begin
@@ -226,6 +231,9 @@ module fk_engine
   // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      pipe_valid    <= 5'd0;
+      pipe_link_idx <= '0;
+    end else if (!soft_rst_n_i) begin
       pipe_valid    <= 5'd0;
       pipe_link_idx <= '0;
     end else if (!pipe_stall) begin
@@ -384,6 +392,11 @@ module fk_engine
   // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      T_acc             <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
+      acc_valid         <= 1'b0;
+      out_link_id_reg   <= 4'd0;
+      out_last_link_reg <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       T_acc             <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
       acc_valid         <= 1'b0;
       out_link_id_reg   <= 4'd0;

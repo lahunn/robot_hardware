@@ -14,6 +14,7 @@ module parallel_transform_engine
 (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        soft_rst_n_i,
 
     // Input Interface
     input  logic                     valid_i,
@@ -75,6 +76,11 @@ module parallel_transform_engine
             for(int i=0; i<4; i++) for(int j=0; j<3; j++) begin
                 mul_x[i][j] <= '0; mul_y[i][j] <= '0; mul_z[i][j] <= '0;
             end
+        end else if (!soft_rst_n_i) begin
+            v_s1 <= '0; base_idx_s1 <= '0; pose_s1 <= '0; r2_s1 <= '{default: '0};
+            for(int i=0; i<4; i++) for(int j=0; j<3; j++) begin
+                mul_x[i][j] <= '0; mul_y[i][j] <= '0; mul_z[i][j] <= '0;
+            end
         end else if (ready_i) begin
             v_s1        <= valid_mask_i & {4{valid_i}};
             base_idx_s1 <= base_sphere_idx_i;
@@ -101,6 +107,11 @@ module parallel_transform_engine
             for(int i=0; i<4; i++) begin
                 rot_x_s2[i] <= '0; rot_y_s2[i] <= '0; rot_z_s2[i] <= '0;
             end
+        end else if (!soft_rst_n_i) begin
+            v_s2 <= '0; base_idx_s2 <= '0; pose_s2 <= '0; r2_s2 <= '{default: '0};
+            for(int i=0; i<4; i++) begin
+                rot_x_s2[i] <= '0; rot_y_s2[i] <= '0; rot_z_s2[i] <= '0;
+            end
         end else if (ready_i) begin
             v_s2 <= v_s1; base_idx_s2 <= base_idx_s1; pose_s2 <= pose_s1; r2_s2 <= r2_s1;
             for (int i=0; i<4; i++) begin
@@ -114,6 +125,9 @@ module parallel_transform_engine
     // Stage 3: Translation & Rounding
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            valid_o   <= 1'b0;
+            spheres_o <= '{default: '0};
+        end else if (!soft_rst_n_i) begin
             valid_o   <= 1'b0;
             spheres_o <= '{default: '0};
         end else if (ready_i) begin

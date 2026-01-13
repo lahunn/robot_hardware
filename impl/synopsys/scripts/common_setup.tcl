@@ -20,6 +20,7 @@ set INCLUDE_PATH "$RTL_PATH/include"
 set RTL_FILES [list \
     "$INCLUDE_PATH/scopu_pkg.sv" \
     "$INCLUDE_PATH/fixed_point_pkg.sv" \
+    "$RTL_PATH/common/sram_models/sram_sp.sv" \
     "$RTL_PATH/common/sram_models/sram_1024x32_sp.sv" \
     "$RTL_PATH/common/sync_fifo.sv" \
     "$RTL_PATH/sgu/sin_cos_poly.sv" \

@@ -29,32 +29,36 @@ module env_memory_wrapper
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [23:0] mem [256];
-  logic [23:0] rdata_reg;
+  logic [23:0] sram_dout;
+  logic        sram_ce_n;
+  logic        sram_we_n;
 
   // =========================================================================
-  // Sequential Memory Logic
+  // Control Logic
   // =========================================================================
-  always_ff @(posedge clk) begin
-    if (we_i) begin
-        mem[addr_i] <= wdata_i;
-    end
-    
-    if (re_i) begin
-        rdata_reg <= mem[addr_i];
-    end
-  end
+  // Active low enables. Activate if either Read or Write is requested.
+  assign sram_ce_n = ~(we_i | re_i);
+  // Write enable is active low.
+  assign sram_we_n = ~we_i;
+
+  // =========================================================================
+  // SRAM Instantiation
+  // =========================================================================
+  sram_sp #(
+    .DATA_WIDTH(24),
+    .DEPTH     (256)
+  ) u_sram (
+    .clk (clk),
+    .ce_n(sram_ce_n),
+    .we_n(sram_we_n),
+    .addr(addr_i),
+    .din (wdata_i),
+    .dout(sram_dout)
+  );
 
   // =========================================================================
   // Output Assignment
   // =========================================================================
-  assign rdata_o = octree_node_t'(rdata_reg);
-
-  // =========================================================================
-  // Initialization
-  // =========================================================================
-  initial begin
-    for (int i=0; i<256; i++) mem[i] = 24'h0;
-  end
+  assign rdata_o = octree_node_t'(sram_dout);
 
 endmodule

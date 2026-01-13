@@ -16,6 +16,7 @@ module cdu_core
 (
   input logic clk,
   input logic rst_n,
+  input logic soft_rst_n_i,
 
   // Dispatcher Interface
   input  logic      task_valid_i,
@@ -131,6 +132,12 @@ module cdu_core
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      state        <= S_IDLE;
+      sp           <= 4'd0;
+      task_reg     <= '0;
+      curr         <= '0;
+      is_collision <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       state        <= S_IDLE;
       sp           <= 4'd0;
       task_reg     <= '0;

@@ -76,16 +76,16 @@ module cht_memory_controller
   // =========================================================================
   generate
     for (genvar i = 0; i < 8; i++) begin : gen_cht_banks
-      sram_1024x32_sp #(
-        .ADDR_WIDTH(9),
+      sram_sp #(
+        .DEPTH     (1024),
         .DATA_WIDTH(8)
       ) u_bank (
-        .clk   (clk),
-        .rst_n (rst_n),
-        .addr_i(bank_addr[i]),
-        .we_i  (bank_we[i]),
-        .data_i(bank_wdata[i]),
-        .data_o(bank_rdata[i])
+        .clk (clk),
+        .ce_n(1'b1),
+        .we_n(~bank_we[i]),
+        .addr(bank_addr[i]),
+        .din (bank_wdata[i]),
+        .dout(bank_rdata[i])
       );
     end
   endgenerate

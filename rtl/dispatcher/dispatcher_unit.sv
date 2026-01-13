@@ -17,7 +17,7 @@ module dispatcher_unit
 (
   input logic clk,
   input logic rst_n,
-  input logic global_stop,
+  input logic soft_rst_n_i,
 
   // Control from Global CSR
   input logic all_preds_done_i,
@@ -69,7 +69,7 @@ module dispatcher_unit
   priority_queue u_q_coll (
     .clk    (clk),
     .rst_n  (rst_n),
-    .flush_i(global_stop),
+    .flush_i(~soft_rst_n_i),
     .we_i   (q_coll_we_i),
     .wdata_i(q_coll_wdata_i),
     .full_o (q_coll_full_o),
@@ -85,7 +85,7 @@ module dispatcher_unit
   ) u_q_noncoll (
     .clk        (clk),
     .rst_n      (rst_n),
-    .flush_i    (global_stop),
+    .flush_i    (~soft_rst_n_i),
     .we_i       (q_noncoll_we_i),
     .wdata_i    (q_noncoll_wdata_i),
     .full_o     (q_noncoll_full_o),

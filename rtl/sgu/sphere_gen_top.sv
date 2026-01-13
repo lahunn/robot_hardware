@@ -68,7 +68,8 @@ module sphere_gen_top
   // -------------------------------------------------------------------------
   fk_engine u_fk_engine (
     .clk         (clk),
-    .rst_n       (soft_rst_n_i),
+    .rst_n       (rst_n),
+    .soft_rst_n_i(soft_rst_n_i),
     .valid_i     (angles_valid_i),
     .ready_o     (angles_ready_o),
     .angles_i    (angles_data_i),
@@ -123,8 +124,10 @@ module sphere_gen_top
   end
 
   // current_row
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      current_row <= '0;
+    end else if (!soft_rst_n_i) begin
       current_row <= '0;
     end else if (ptrans_ready) begin
       if (ack_pending) begin
@@ -140,8 +143,10 @@ module sphere_gen_top
   end
 
   // ack_pending
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      ack_pending <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       ack_pending <= 1'b0;
     end else if (ptrans_ready) begin
       if (ack_pending) begin
@@ -153,8 +158,11 @@ module sphere_gen_top
   end
 
   // global sphere ID and base index
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      global_sphere_cnt <= '0;
+      base_idx_q        <= '0;
+    end else if (!soft_rst_n_i) begin
       global_sphere_cnt <= '0;
       base_idx_q        <= '0;
     end else if (ptrans_ready) begin
@@ -174,8 +182,10 @@ module sphere_gen_top
   end
 
   // sram_req_q
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      sram_req_q <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       sram_req_q <= 1'b0;
     end else if (ptrans_ready) begin
       sram_req_q <= sram_read_req;
@@ -183,8 +193,10 @@ module sphere_gen_top
   end
 
   // pose latch
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      pose_q <= '0;
+    end else if (!soft_rst_n_i) begin
       pose_q <= '0;
     end else if (ptrans_ready && sram_read_req) begin
       pose_q <= fk_pose_data;
@@ -195,8 +207,10 @@ module sphere_gen_top
   end
 
   // last_link flag
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      last_link_q <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       last_link_q <= 1'b0;
     end else if (ptrans_ready) begin
       last_link_q <= (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2)) && fk_last_link)
@@ -205,8 +219,10 @@ module sphere_gen_top
   end
 
   // mask generation
-  always_ff @(posedge clk or negedge soft_rst_n_i) begin
-    if (!soft_rst_n_i) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mask_q <= '0;
+    end else if (!soft_rst_n_i) begin
       mask_q <= '0;
     end else if (ptrans_ready && sram_read_req) begin
       logic [6:0] rem;
@@ -237,7 +253,8 @@ module sphere_gen_top
 
   parallel_transform_engine u_parallel_transform_engine (
     .clk              (clk),
-    .rst_n            (soft_rst_n_i),
+    .rst_n            (rst_n),
+    .soft_rst_n_i     (soft_rst_n_i),
     .valid_i          (sram_req_q),
     .ready_i          (ready_i),       // Downstream ready
     .ready_o          (ptrans_ready),  // New Upstream ready

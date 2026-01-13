@@ -15,6 +15,7 @@ module result_collector
 (
   input  logic           clk,
   input  logic           rst_n,
+  input  logic           soft_rst_n_i,
 
   // Control
   input  logic           batch_start_i,
@@ -43,6 +44,8 @@ module result_collector
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       collision_sticky <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      collision_sticky <= 1'b0;
     end else if (batch_start_i) begin
       collision_sticky <= 1'b0;
     end else begin
@@ -63,6 +66,8 @@ module result_collector
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      batch_active_q <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       batch_active_q <= 1'b0;
     end else if (batch_start_i) begin
       batch_active_q <= 1'b1;

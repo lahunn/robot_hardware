@@ -14,6 +14,7 @@ module sin_cos_poly
 (
   input logic clk,
   input logic rst_n,
+  input logic soft_rst_n_i,
 
   // Input Interface
   input  logic       valid_i,
@@ -93,6 +94,10 @@ module sin_cos_poly
       x_s1        <= '0;
       swap_cos_s1 <= 1'b0;
       v_pipe[0]   <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      x_s1        <= '0;
+      swap_cos_s1 <= 1'b0;
+      v_pipe[0]   <= 1'b0;
     end else if (!stall) begin
       v_pipe[0] <= valid_i;
       if (valid_i) begin
@@ -118,6 +123,11 @@ module sin_cos_poly
       x2_s2       <= '0;
       swap_cos_s2 <= 1'b0;
       v_pipe[1]   <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      x_s2        <= '0;
+      x2_s2       <= '0;
+      swap_cos_s2 <= 1'b0;
+      v_pipe[1]   <= 1'b0;
     end else if (!stall) begin
       v_pipe[1] <= v_pipe[0];
       if (v_pipe[0]) begin
@@ -132,6 +142,13 @@ module sin_cos_poly
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      x_s3        <= '0;
+      x2_s3       <= '0;
+      sin_term_s3 <= '0;
+      cos_term_s3 <= '0;
+      swap_cos_s3 <= 1'b0;
+      v_pipe[2]   <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       x_s3        <= '0;
       x2_s3       <= '0;
       sin_term_s3 <= '0;
@@ -160,6 +177,13 @@ module sin_cos_poly
       cos_term_s4 <= '0;
       swap_cos_s4 <= 1'b0;
       v_pipe[3]   <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      x_s4        <= '0;
+      x2_s4       <= '0;
+      sin_term_s4 <= '0;
+      cos_term_s4 <= '0;
+      swap_cos_s4 <= 1'b0;
+      v_pipe[3]   <= 1'b0;
     end else if (!stall) begin
       v_pipe[3] <= v_pipe[2];
       if (v_pipe[2]) begin
@@ -175,6 +199,10 @@ module sin_cos_poly
   // --- Stage 5: Final Assembly ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      sin_o     <= '0;
+      cos_o     <= 16'h4000;
+      v_pipe[4] <= 1'b0;
+    end else if (!soft_rst_n_i) begin
       sin_o     <= '0;
       cos_o     <= 16'h4000;
       v_pipe[4] <= 1'b0;

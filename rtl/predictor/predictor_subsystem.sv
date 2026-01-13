@@ -13,6 +13,7 @@ module predictor_subsystem
 (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        soft_rst_n_i,
 
     // 1. Configuration Interface
     input  logic [1:0]  cfg_shift_i,    // Ratio parameter S
@@ -98,6 +99,7 @@ module predictor_subsystem
     
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) s1_sphere_reg <= '0;
+        else if (!soft_rst_n_i) s1_sphere_reg <= '0;
         else if (accept_new_batch) s1_sphere_reg <= sgu_data_i;
     end
 
@@ -121,6 +123,8 @@ module predictor_subsystem
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             lane_done_mask <= 4'hF; 
+        end else if (!soft_rst_n_i) begin
+            lane_done_mask <= 4'hF;
         end else if (accept_new_batch) begin
             for (int k=0; k<4; k++) lane_done_mask[k] <= !sgu_data_i[k].valid;
         end else begin
@@ -134,11 +138,17 @@ module predictor_subsystem
     
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) lane_grant_q <= '0;
+        else if (!soft_rst_n_i) lane_grant_q <= '0;
         else        lane_grant_q <= lane_grant_i;
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            s2_sphere       <= '0;
+            s2_valid        <= '0;
+            s2_fired        <= 1'b1; 
+            s2_cht_data_reg <= '0;
+        end else if (!soft_rst_n_i) begin
             s2_sphere       <= '0;
             s2_valid        <= '0;
             s2_fired        <= 1'b1; 
@@ -193,6 +203,9 @@ module predictor_subsystem
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            state <= PASS;
+            remaining_coll_mask <= '0;
+        end else if (!soft_rst_n_i) begin
             state <= PASS;
             remaining_coll_mask <= '0;
         end else if (!q_coll_full_i) begin

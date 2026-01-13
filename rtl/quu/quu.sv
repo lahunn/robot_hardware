@@ -15,7 +15,7 @@ module quu
 
   // Configuration
   input logic [15:0] cfg_prob_thresh_i,  // Threshold for safe update (0..65535)
-  input logic        global_stop,
+  input logic        soft_rst_n_i,
 
   // To CHT Memory Controller (RMW Port)
   output logic       cht_req_o,
@@ -70,8 +70,26 @@ module quu
   } state_t;
 
   state_t            state;
+  state_t            next_state; // Moved next_state declaration up
   update_req_t       current_op;
   logic        [7:0] old_cnts;
+  
+  // Combinational Logic for Counters
+  logic [3:0] next_coll_cnt;
+  logic [3:0] next_noncoll_cnt;
+
+  always_comb begin
+    next_coll_cnt    = old_cnts[7:4];
+    next_noncoll_cnt = old_cnts[3:0];
+    
+    if (state == ST_WRITE) begin
+        if (current_op.collision) begin
+            if (next_coll_cnt < 4'd15) next_coll_cnt++;
+        end else begin
+            if (next_noncoll_cnt < 4'd15) next_noncoll_cnt++;
+        end
+    end
+  end
 
   // -------------------------------------------------------------------------
   // 1. Input Processing: Hashing & Probabilistic Filter
@@ -142,7 +160,7 @@ module quu
       ) u_lane_buffer (
         .clk  (clk),
         .rst_n(rst_n),
-        .flush(global_stop),
+        .flush(~soft_rst_n_i),
         .we   (fifo_we[i]),
         .wdata(fifo_wdata[i]),
         .full (fifo_full[i]),
@@ -183,6 +201,8 @@ module quu
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       rr_ptr <= 2'd0;
+    end else if (!soft_rst_n_i) begin
+      rr_ptr <= 2'd0;
     end else begin
       if (grant_valid && fsm_ready_for_next) begin
         rr_ptr <= grant_idx + 2'd1;
@@ -206,69 +226,69 @@ module quu
   // 4. Read-Modify-Write FSM
   // -------------------------------------------------------------------------
 
-  // Signal to Arbiter: Ready to take new data when Idle
-  assign fsm_ready_for_next = (state == ST_IDLE);
+  // State Register
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      state      <= ST_IDLE;
-      cht_req_o  <= 1'b0;
-      cht_we_o   <= 1'b0;
+      state <= ST_IDLE;
+    end else if (!soft_rst_n_i) begin
+      state <= ST_IDLE;
+    end else begin
+      state <= next_state;
+    end
+  end
+
+  // Next State & Output Logic
+  always_comb begin
+    next_state = state;
+    cht_req_o  = 1'b0;
+    cht_we_o   = 1'b0;
+    cht_bank_o = current_op.bank;
+    cht_addr_o = current_op.addr;
+    cht_wdata_o = '0;
+    fsm_ready_for_next = 1'b0;
+
+    case (state)
+      ST_IDLE: begin
+        fsm_ready_for_next = 1'b1;
+        if (grant_valid) next_state = ST_READ;
+      end
+
+      ST_READ: begin
+        cht_req_o = 1'b1;
+        cht_we_o  = 1'b0;
+        if (cht_grant_i) next_state = ST_WAIT_DATA;
+      end
+
+      ST_WAIT_DATA: begin
+        next_state = ST_WRITE;
+      end
+
+      ST_WRITE: begin
+        cht_req_o = 1'b1;
+        cht_we_o  = 1'b1;
+        cht_wdata_o = {next_coll_cnt, next_noncoll_cnt};
+
+        if (cht_grant_i) next_state = ST_IDLE;
+      end
+      default: next_state = ST_IDLE;
+    endcase
+  end
+
+  // Datapath Registers
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      current_op <= '0;
+      old_cnts   <= '0;
+    end else if (!soft_rst_n_i) begin
       current_op <= '0;
       old_cnts   <= '0;
     end else begin
-      cht_req_o <= 1'b0;  // Default pulse low
-
-      case (state)
-        ST_IDLE: begin
-          if (grant_valid) begin
-            // Arbiter selected a request, latch it and start READ
-            current_op <= active_req_in;
-            state      <= ST_READ;
-          end
-        end
-
-        ST_READ: begin
-          cht_req_o  <= 1'b1;
-          cht_we_o   <= 1'b0;
-          cht_bank_o <= current_op.bank;
-          cht_addr_o <= current_op.addr;
-
-          if (cht_grant_i) begin
-            state <= ST_WAIT_DATA;
-          end
-        end
-
-        ST_WAIT_DATA: begin
-          // SRAM data returns
-          old_cnts <= cht_rdata_i;
-          state    <= ST_WRITE;
-        end
-
-        ST_WRITE: begin
-          cht_req_o  <= 1'b1;
-          cht_we_o   <= 1'b1;
-          cht_bank_o <= current_op.bank;
-          cht_addr_o <= current_op.addr;
-
-          // Saturating Counters
-          begin
-            logic [3:0] coll_cnt, noncoll_cnt;
-            coll_cnt    = old_cnts[7:4];
-            noncoll_cnt = old_cnts[3:0];
-
-            if (current_op.collision) begin
-              if (coll_cnt < 4'd15) coll_cnt++;
-            end else begin
-              if (noncoll_cnt < 4'd15) noncoll_cnt++;
-            end
-            cht_wdata_o <= {coll_cnt, noncoll_cnt};
-          end
-
-          if (cht_grant_i) begin
-            state <= ST_IDLE;
-          end
-        end
-      endcase
+      if (state == ST_IDLE && grant_valid) begin
+        current_op <= active_req_in;
+      end
+      if (state == ST_WAIT_DATA) begin
+        old_cnts <= cht_rdata_i;
+      end
     end
   end
 
