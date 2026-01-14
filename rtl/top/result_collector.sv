@@ -13,23 +13,23 @@
 module result_collector
   import scopu_pkg::*;
 (
-  input  logic           clk,
-  input  logic           rst_n,
-  input  logic           soft_rst_n_i,
+  input logic clk,
+  input logic rst_n,
+  input logic soft_rst_n_i,
 
   // Control
-  input  logic           batch_start_i,
-  input  logic           all_tasks_sent_i,
-  input  logic           cdu_idle_i,
+  input logic batch_start_i,
+  input logic all_tasks_sent_i,
+  input logic cdu_idle_i,
 
   // From 4 CDU Cores
-  input  logic [3:0]     cdu_valid_i,
-  input  cdu_result_t [3:0] cdu_result_i,
+  input logic        [3:0] cdu_valid_i,
+  input cdu_result_t [3:0] cdu_result_i,
 
   // Status/Interrupt
-  output logic           irq_done_o,
-  output logic           final_result_o,
-  output logic           is_busy_o
+  output logic irq_done_o,
+  output logic final_result_o,
+  output logic is_busy_o
 );
 
   // =========================================================================
@@ -49,7 +49,7 @@ module result_collector
     end else if (batch_start_i) begin
       collision_sticky <= 1'b0;
     end else begin
-      for (int i=0; i<4; i++) begin
+      for (int i = 0; i < 4; i++) begin
         if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
           collision_sticky <= 1'b1;
         end

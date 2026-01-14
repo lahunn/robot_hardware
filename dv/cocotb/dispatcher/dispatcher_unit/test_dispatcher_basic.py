@@ -12,13 +12,16 @@ class DispatcherDriver:
         self.dut.q_noncoll_wdata_i.value = 0
         self.dut.cdu_ready_i.value = 0
         self.dut.all_preds_done_i.value = 0
-        self.dut.global_stop.value = 0
+        self.dut.soft_rst_n_i.value = 0
+        self.dut.predictor_idle_i.value = 0
 
     async def reset(self):
         self.dut.rst_n.value = 0
+        self.dut.soft_rst_n_i.value = 0
         await RisingEdge(self.dut.clk)
         await RisingEdge(self.dut.clk)
         self.dut.rst_n.value = 1
+        self.dut.soft_rst_n_i.value = 1
         await RisingEdge(self.dut.clk)
 
     async def send_coll_task(self, task_val):

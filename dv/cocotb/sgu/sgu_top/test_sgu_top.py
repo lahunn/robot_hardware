@@ -144,10 +144,12 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
     
     # Reset
     dut.rst_n.value = 0
+    dut.soft_rst_n_i.value = 0
     dut.angles_valid_i.value = 0
     dut.ready_i.value = 1 
     await Timer(50, units="ns")
     dut.rst_n.value = 1
+    dut.soft_rst_n_i.value = 1
     await RisingEdge(dut.clk)
     
     # Configure
@@ -196,11 +198,10 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
         dut._log.info("Consumer Start.")
         for i in range(num_poses):
             collected_spheres = []
-            frame_done = False
             
             golden = await golden_queue.get()
             
-            while not frame_done:
+            while len(collected_spheres) < total_expected:
                 await ReadOnly()
                 
                 if dut.sphere_valid_o.value == 1:
@@ -216,9 +217,6 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
                             cz = q2_14_to_float((lane_val >> 27) & 0xFFFF)
                             collected_spheres.append(np.array([cx, cy, cz]))
 
-                if dut.all_preds_done_o.value == 1:
-                    frame_done = True
-                    
                 await RisingEdge(dut.clk)
             
             # Verify Frame

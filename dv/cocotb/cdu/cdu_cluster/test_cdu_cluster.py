@@ -43,11 +43,14 @@ async def test_cdu_cluster_direct(dut):
     
     # 1. Reset
     dut.rst_n.value = 0
+    dut.soft_rst_n_i.value = 0
     dut.cdu_valid_i.value = 0
     dut.cdu_task_i.value = 0
+    dut.result_ready_i.value = 0
     dut.cfg_we_i.value = 0
     await RisingEdge(dut.clk)
     dut.rst_n.value = 1
+    dut.soft_rst_n_i.value = 1
     await RisingEdge(dut.clk)
     
     # 2. Config Phase

@@ -100,10 +100,12 @@ async def run_fk_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=0
     
     # Reset
     dut.rst_n.value = 0
+    dut.soft_rst_n_i.value = 0 # Assert sync reset
     dut.valid_i.value = 0
     dut.pose_ready_i.value = 1 
     await Timer(50, units="ns")
     dut.rst_n.value = 1
+    dut.soft_rst_n_i.value = 1 # Deassert sync reset
     await RisingEdge(dut.clk)
 
     await configure_iiwa(dut, env)

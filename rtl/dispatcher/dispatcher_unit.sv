@@ -20,8 +20,8 @@ module dispatcher_unit
   input logic soft_rst_n_i,
 
   // Control from Global CSR
-  input logic all_preds_done_i,
-  input logic predictor_idle_i,
+  input  logic all_preds_done_i,
+  input  logic predictor_idle_i,
   output logic idle_o,
 
   // Queue Write Interfaces (From Predictor)
@@ -29,10 +29,10 @@ module dispatcher_unit
   input  cdu_task_t q_coll_wdata_i,
   output logic      q_coll_full_o,
 
-  input  logic            q_noncoll_we_i,
+  input  logic                        q_noncoll_we_i,
   input  cdu_task_t [PARALLELISM-1:0] q_noncoll_wdata_i,
-  output logic            q_noncoll_full_o,
-  output logic            q_noncoll_prog_full_o,
+  output logic                        q_noncoll_full_o,
+  output logic                        q_noncoll_prog_full_o,
 
   // To CDU Cluster
   input  logic      [NUM_CDUS-1:0] cdu_ready_i,
@@ -46,20 +46,20 @@ module dispatcher_unit
   localparam int CDU_IDX_W = $clog2(NUM_CDUS);
 
   // Collision Queue (High Priority)
-  logic      q_coll_empty;
-  logic      q_coll_re;
-  cdu_task_t q_coll_rdata;
-  logic      q_coll_valid;
+  logic                      q_coll_empty;
+  logic                      q_coll_re;
+  cdu_task_t                 q_coll_rdata;
+  logic                      q_coll_valid;
 
   // Non-Collision Queue (Low Priority)
-  logic      q_noncoll_empty;
-  logic      q_noncoll_re;
-  cdu_task_t q_noncoll_rdata;
-  logic      q_noncoll_rvalid;
+  logic                      q_noncoll_empty;
+  logic                      q_noncoll_re;
+  cdu_task_t                 q_noncoll_rdata;
+  logic                      q_noncoll_rvalid;
 
   // Arbitration
-  logic [CDU_IDX_W-1:0] target_cdu_idx;
-  logic                 cdu_available;
+  logic      [CDU_IDX_W-1:0] target_cdu_idx;
+  logic                      cdu_available;
 
   // =========================================================================
   // Sub-module Instantiation
@@ -128,7 +128,6 @@ module dispatcher_unit
       end else if (!q_noncoll_empty && (q_noncoll_prog_full_o || all_preds_done_i)) begin
         // Priority 2: Non-Collision Queue (Gated by Pressure or EOF)
         q_noncoll_re = 1'b1;
-        
         // Bubble Filtering: Only trigger CDU if the task is valid
         if (q_noncoll_rdata.valid) begin
           cdu_valid_o[target_cdu_idx] = 1'b1;

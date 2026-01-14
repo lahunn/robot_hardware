@@ -36,7 +36,6 @@ async def test_cht_integration_contention(dut):
     dut.cdu_valid_i.value = 0
     dut.cfg_shift_i.value = 1
     dut.cfg_prob_thresh_i.value = 0 # Safe updates disabled for now
-    dut.global_stop.value = 0
     
     dut.q_coll_full_i.value = 0
     dut.q_noncoll_full_i.value = 0

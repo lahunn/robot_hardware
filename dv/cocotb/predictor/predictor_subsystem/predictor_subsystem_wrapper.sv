@@ -44,6 +44,7 @@ module predictor_subsystem_wrapper
     predictor_subsystem u_dut (
         .clk             (clk),
         .rst_n           (rst_n),
+        .soft_rst_n_i    (rst_n),
         .cfg_shift_i     (cfg_shift_i),
         .lane_req_o      (lane_req),
         .lane_bank_o     (lane_bank),

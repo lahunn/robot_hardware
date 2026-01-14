@@ -10,7 +10,8 @@ PROJ_ROOT = $(shell pwd)/../../../..
 # Source Files
 VERILOG_SOURCES += $(PROJ_ROOT)/rtl/include/scopu_pkg.sv
 VERILOG_SOURCES += $(PROJ_ROOT)/rtl/include/fixed_point_pkg.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/common/sram_models/sram_1024x32_sp.sv
+VERILOG_SOURCES += $(PROJ_ROOT)/rtl/common/sram_models/sram_sp.sv
+VERILOG_SOURCES += $(PROJ_ROOT)/rtl/common/sram_models/sram_1r1w_async.sv
 VERILOG_SOURCES += $(PROJ_ROOT)/rtl/common/sync_fifo.sv
 VERILOG_SOURCES += $(PROJ_ROOT)/rtl/sgu/*.sv
 VERILOG_SOURCES += $(PROJ_ROOT)/rtl/predictor/*.sv

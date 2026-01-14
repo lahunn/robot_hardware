@@ -166,7 +166,7 @@ module fk_engine
   ) u_input_fifo (
     .clk  (clk),
     .rst_n(rst_n),
-    .flush(soft_rst_n_i),
+    .flush(~soft_rst_n_i),
     .we   (valid_i),
     .wdata(angles_i),
     .full (in_fifo_full),
@@ -180,16 +180,16 @@ module fk_engine
   // Sub-module Instantiation: Trig Unit
   // =========================================================================
   sin_cos_poly u_trig (
-    .clk    (clk),
-    .rst_n  (rst_n),
+    .clk         (clk),
+    .rst_n       (rst_n),
     .soft_rst_n_i(soft_rst_n_i),
-    .valid_i(ser_busy),
-    .ready_o(trig_ready_out),
-    .theta_i(trig_theta_in),
-    .valid_o(trig_valid_out),
-    .ready_i(!pipe_stall),
-    .sin_o  (trig_s_out),
-    .cos_o  (trig_c_out)
+    .valid_i     (ser_busy),
+    .ready_o     (trig_ready_out),
+    .theta_i     (trig_theta_in),
+    .valid_o     (trig_valid_out),
+    .ready_i     (!pipe_stall),
+    .sin_o       (trig_s_out),
+    .cos_o       (trig_c_out)
   );
 
   // =========================================================================

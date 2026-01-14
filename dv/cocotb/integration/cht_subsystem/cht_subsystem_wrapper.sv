@@ -32,7 +32,6 @@ module cht_subsystem_wrapper
     
     // QUU Config
     input  logic [15:0]       cfg_prob_thresh_i,
-    input  logic              global_stop,
     output logic              quu_error_o
 );
 
@@ -63,6 +62,7 @@ module cht_subsystem_wrapper
     predictor_subsystem u_predictor (
         .clk             (clk),
         .rst_n           (rst_n),
+        .soft_rst_n_i    (rst_n),
         .cfg_shift_i     (cfg_shift_i),
         // Lane Interface
         .lane_req_o      (lane_req),
@@ -86,10 +86,10 @@ module cht_subsystem_wrapper
     quu u_quu (
         .clk              (clk),
         .rst_n            (rst_n),
+        .soft_rst_n_i     (rst_n),
         .lane_valid_i     (cdu_valid_i), // Renamed port
         .cdu_result_i     (cdu_result_i),
         .cfg_prob_thresh_i(cfg_prob_thresh_i),
-        .global_stop      (global_stop),
         .cht_req_o        (quu_req),
         .cht_we_o         (quu_we),
         .cht_bank_o       (quu_bank),

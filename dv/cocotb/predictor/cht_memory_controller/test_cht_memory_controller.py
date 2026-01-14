@@ -18,23 +18,26 @@ async def test_cht_ctrl_basic_rw(dut):
     await reset_dut(dut)
     
     # Initialize inputs
-    dut.update_we_i.value = 0
+    dut.quu_req_i.value = 0
+    dut.quu_we_i.value = 0
     dut.lane_req_i.value = 0
     dut.lane_bank_i.value = 0
     dut.lane_addr_i.value = 0
-    dut.update_bank_i.value = 0
-    dut.update_addr_i.value = 0
-    dut.update_wdata_i.value = 0
+    dut.quu_bank_i.value = 0
+    dut.quu_addr_i.value = 0
+    dut.quu_wdata_i.value = 0
     
     # Step 1: Write data to Bank 0, Addr 0x10 using Update Port
     await RisingEdge(dut.clk)
-    dut.update_we_i.value = 1
-    dut.update_bank_i.value = 0
-    dut.update_addr_i.value = 0x10
-    dut.update_wdata_i.value = 0xAA
+    dut.quu_req_i.value = 1
+    dut.quu_we_i.value = 1
+    dut.quu_bank_i.value = 0
+    dut.quu_addr_i.value = 0x10
+    dut.quu_wdata_i.value = 0xAA
     
     await RisingEdge(dut.clk)
-    dut.update_we_i.value = 0
+    dut.quu_req_i.value = 0
+    dut.quu_we_i.value = 0
     
     # Step 2: Read data from Bank 0, Addr 0x10 using Lane 0
     await RisingEdge(dut.clk)
@@ -112,8 +115,9 @@ async def test_cht_ctrl_update_priority(dut):
     # Update should win.
     
     await RisingEdge(dut.clk)
-    dut.update_we_i.value = 1
-    dut.update_bank_i.value = 5
+    dut.quu_req_i.value = 1
+    dut.quu_we_i.value = 1
+    dut.quu_bank_i.value = 5
     
     dut.lane_req_i.value = 0b0100 # Lane 2
     # Lane 2 Bank = 5. L2 is bits [8:6]
