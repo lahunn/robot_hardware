@@ -59,28 +59,53 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 *   **Reset**: Asynchronous, Active-Low (`rst_ni`).
 *   Avoid latches. If needed, use `always_latch`.
 
-### 3.5 FSM Style
+### 3.5 FSM Style (Three-Part / 三段式)
 *   Use `enum` for state definitions.
-*   Separate **Sequential** (State Register) and **Combinational** (Next State Logic) blocks.
+*   FSMs **must** use the **Three-Part (三段式)** style to separate state registers, next-state logic, and output logic.
+*   The three parts are:
+    1.  **State Register**: Sequential block (`always_ff`) for state transitions.
+    2.  **Next-State Logic**: Combinational block (`always_comb`) to determine the next state.
+    3.  **Output Logic**: Combinational (`always_comb`) or Sequential (`always_ff`) block to drive output signals. **Each output signal must have its own separate `always` block.**
 
 ```systemverilog
-// Example FSM Structure
+// Example Three-Part FSM Structure
 typedef enum logic [1:0] { StIdle, StActive } state_e;
 state_e state_q, state_d;
 
-// Sequential Block (Current State)
+// 1. State Register (Sequential)
 always_ff @(posedge clk_i or negedge rst_ni) begin
   if (!rst_ni) state_q <= StIdle;
   else         state_q <= state_d;
 end
 
-// Combinational Block (Next State)
+// 2. Next-State Logic (Combinational)
 always_comb begin
-  state_d = state_q; // Default to hold
+  state_d = state_q; // Default: hold state
   unique case (state_q)
-    StIdle:   if (start) state_d = StActive;
+    StIdle:   if (start_i) state_d = StActive;
     StActive: state_d = StIdle;
     default:  state_d = StIdle;
+  endcase
+end
+
+// 3. Output Logic (Combinational or Sequential)
+// Rule: Each output signal must be driven by its own independent block.
+
+// Output 1: ready_o
+always_comb begin
+  ready_o = 1'b0;
+  unique case (state_q)
+    StIdle:   ready_o = 1'b1;
+    default:  ready_o = 1'b0;
+  endcase
+end
+
+// Output 2: active_o
+always_comb begin
+  active_o = 1'b0;
+  unique case (state_q)
+    StActive: active_o = 1'b1;
+    default:  active_o = 1'b0;
   endcase
 end
 ```

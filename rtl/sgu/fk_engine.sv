@@ -402,15 +402,13 @@ module fk_engine
       out_link_id_reg   <= 4'd0;
       out_last_link_reg <= 1'b0;
     end else begin
-      if (acc_valid && pose_ready_i) begin
-        acc_valid <= 1'b0;
-      end
-
       if (cons_valid && !pipe_stall) begin
         T_acc             <= T_next;
         acc_valid         <= 1'b1;
         out_link_id_reg   <= cons_link_idx;
         out_last_link_reg <= cons_param.is_last || (cons_link_idx == 4'(MAX_LINKS_URDF - 1));
+      end else if (acc_valid && pose_ready_i) begin
+        acc_valid <= 1'b0;
       end
     end
   end

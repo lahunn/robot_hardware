@@ -3,7 +3,7 @@
 
 `timescale 1ns / 1ps
 
-module quu 
+module quu
   import scopu_pkg::*;
 (
   input logic clk,
@@ -35,10 +35,10 @@ module quu
   // Internal Signal Definitions
   // =========================================================================
   // Input Processing
-  logic [15:0]       lfsr;
-  logic [3:0][2:0]   lane_bank_calc;
-  logic [3:0][8:0]   lane_addr_calc;
-  logic [3:0]        lane_write_en;
+  logic [15:0]      lfsr;
+  logic [ 3:0][2:0] lane_bank_calc;
+  logic [ 3:0][8:0] lane_addr_calc;
+  logic [ 3:0]      lane_write_en;
 
   // Per-Lane FIFOs
   typedef struct packed {
@@ -70,24 +70,24 @@ module quu
   } state_t;
 
   state_t            state;
-  state_t            next_state; // Moved next_state declaration up
+  state_t            next_state;  // Moved next_state declaration up
   update_req_t       current_op;
   logic        [7:0] old_cnts;
-  
+
   // Combinational Logic for Counters
-  logic [3:0] next_coll_cnt;
-  logic [3:0] next_noncoll_cnt;
+  logic        [3:0] next_coll_cnt;
+  logic        [3:0] next_noncoll_cnt;
 
   always_comb begin
     next_coll_cnt    = old_cnts[7:4];
     next_noncoll_cnt = old_cnts[3:0];
-    
+
     if (state == ST_WRITE) begin
-        if (current_op.collision) begin
-            if (next_coll_cnt < 4'd15) next_coll_cnt++;
-        end else begin
-            if (next_noncoll_cnt < 4'd15) next_noncoll_cnt++;
-        end
+      if (current_op.collision) begin
+        if (next_coll_cnt < 4'd15) next_coll_cnt++;
+      end else begin
+        if (next_noncoll_cnt < 4'd15) next_noncoll_cnt++;
+      end
     end
   end
 
@@ -188,7 +188,7 @@ module quu
     // Check 4 slots in order
     for (int k = 0; k < 4; k++) begin
       logic [1:0] check_idx;
-      check_idx = rr_ptr + k[1:0];  // Wrap around is automatic for 2-bit
+      check_idx = rr_ptr + 2'(k);  // Wrap around is automatic for 2-bit
 
       if (!fifo_empty[check_idx] && !grant_valid) begin
         grant_valid = 1'b1;
@@ -239,12 +239,12 @@ module quu
 
   // Next State & Output Logic
   always_comb begin
-    next_state = state;
-    cht_req_o  = 1'b0;
-    cht_we_o   = 1'b0;
-    cht_bank_o = current_op.bank;
-    cht_addr_o = current_op.addr;
-    cht_wdata_o = '0;
+    next_state         = state;
+    cht_req_o          = 1'b0;
+    cht_we_o           = 1'b0;
+    cht_bank_o         = current_op.bank;
+    cht_addr_o         = current_op.addr;
+    cht_wdata_o        = '0;
     fsm_ready_for_next = 1'b0;
 
     case (state)
@@ -264,8 +264,8 @@ module quu
       end
 
       ST_WRITE: begin
-        cht_req_o = 1'b1;
-        cht_we_o  = 1'b1;
+        cht_req_o   = 1'b1;
+        cht_we_o    = 1'b1;
         cht_wdata_o = {next_coll_cnt, next_noncoll_cnt};
 
         if (cht_grant_i) next_state = ST_IDLE;

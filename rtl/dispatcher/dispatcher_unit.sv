@@ -105,7 +105,7 @@ module dispatcher_unit
     target_cdu_idx = '0;
     for (int i = 0; i < NUM_CDUS; i++) begin
       if (cdu_ready_i[i]) begin
-        target_cdu_idx = i[CDU_IDX_W-1:0];
+        target_cdu_idx = CDU_IDX_W'(i);
         cdu_available  = 1'b1;
         break;
       end

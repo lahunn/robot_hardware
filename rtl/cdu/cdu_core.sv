@@ -68,7 +68,7 @@ module cdu_core
     octree_node_t node_data;
   } stack_entry_t;
 
-  stack_entry_t       stack                                                [CDU_STACK_DEPTH];
+  stack_entry_t       stack                                                [CDU_STACK_DEPTH-1:0];
   logic         [3:0] sp;  // Stack Pointer (4-bit to include overflow bit)
   stack_entry_t       curr;  // Current Traversal State
   cdu_task_t          task_reg;
@@ -125,81 +125,96 @@ module cdu_core
     step = OCTREE_STEP_LUT[level];
     return bit_v ? (parent_c + step) : (parent_c - step);
   endfunction
-
   // =========================================================================
-  // FSM Sequential Logic
+  // FSM Sequential Logic (3-Segment / Separate Datapath)
   // =========================================================================
 
+  // 1. State Register
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) state <= S_IDLE;
+    else if (!soft_rst_n_i) state <= S_IDLE;
+    else state <= next_state;
+  end
+
+  // 2. Stack Pointer (sp)
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      state        <= S_IDLE;
-      sp           <= 4'd0;
-      task_reg     <= '0;
-      curr         <= '0;
+      sp <= 4'd0;
+    end else if (!soft_rst_n_i) begin
+      sp <= 4'd0;
+    end else begin
+      if (state == S_IDLE && task_valid_i && task_ready_o) begin
+        sp <= 4'd0;
+      end else if (state == S_DESCEND) begin
+        sp <= sp + 4'd1;
+      end else if (state == S_BACKTRACK && sp > 4'd0) begin
+        sp <= sp - 4'd1;
+      end
+    end
+  end
+
+  // 3. Task Register (task_reg)
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      task_reg <= '0;
+    end else if (!soft_rst_n_i) begin
+      task_reg <= '0;
+    end else begin
+      if (state == S_IDLE && task_valid_i && task_ready_o) begin
+        task_reg <= task_payload_i;
+      end
+    end
+  end
+
+  // 4. Collision Result (is_collision)
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
       is_collision <= 1'b0;
     end else if (!soft_rst_n_i) begin
-      state        <= S_IDLE;
-      sp           <= 4'd0;
-      task_reg     <= '0;
-      curr         <= '0;
       is_collision <= 1'b0;
     end else begin
-      state <= next_state;
-
-      case (state)
-        S_IDLE: begin
-          if (task_valid_i && task_ready_o) begin
-            task_reg     <= task_payload_i;
-            is_collision <= 1'b0;
-            sp           <= 4'd0;
-          end
+      if (state == S_IDLE && task_valid_i && task_ready_o) begin
+        is_collision <= 1'b0;
+      end else if (state == S_CHECK_RESULT && alu_intersect) begin
+        if (active_status == 2'b10 || curr.level >= 3'd5) begin
+          is_collision <= 1'b1;
         end
+      end else if (state == S_REPORT && result_valid_o && result_ready_i) begin
+        is_collision <= 1'b0;
+      end
+    end
+  end
 
+  // 5. Current Context (curr)
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      curr <= '0;
+    end else if (!soft_rst_n_i) begin
+      curr <= '0;
+    end else begin
+      case (state)
         S_INIT_ROOT: begin
           curr <= '{
               node_addr: 8'h0,
               cx: 16'sd0,
               cy: 16'sd0,
-              cz: 16'sd0,  // World Center
+              cz: 16'sd0,
               level: 3'd0,
               next_child_idx: 4'd0,
               popcount_offset: 4'd0,
               node_data: '0
           };
         end
-
-        S_FETCH_DEM: ;
-
         S_WAIT_DEM: begin
           curr.node_data <= dem_rdata_i;
         end
-
-        S_ITER_CHILDREN: ;
-
-        S_WAIT_ALU: ;
-
         S_CHECK_RESULT: begin
-          if (alu_intersect) begin
-            if (active_status == 2'b10 || curr.level >= 3'd5) begin  // Leaf or Max Depth
-              is_collision <= 1'b1;
-              // $display("[CDU] LEAF HIT! SphereID: %0d, NodeAddr: %0h, Level: %0d, Center: (%f, %6.3f, %6.3f)", 
-              //          task_reg.sphere_idx, curr.node_addr, curr.level, 
-              //          real'(curr.cx)/16384.0, real'(curr.cy)/16384.0, real'(curr.cz)/16384.0);
-            end
-          end
-
-          // Increment offsets for the NEXT iteration/child
           if (active_status == 2'b01) begin
             curr.popcount_offset <= curr.popcount_offset + 4'd1;
           end
           curr.next_child_idx <= curr.next_child_idx + 4'd1;
         end
-
         S_DESCEND: begin
-          stack[sp_idx]        <= curr;
-          sp                   <= sp + 4'd1;
-
-          // New current node
           curr.node_addr       <= curr.node_data.child_base_idx + 8'(curr.popcount_offset - 4'd1);
           curr.cx              <= get_center_off(curr.cx, curr.level, last_child_idx[0]);
           curr.cy              <= get_center_off(curr.cy, curr.level, last_child_idx[1]);
@@ -208,21 +223,20 @@ module cdu_core
           curr.next_child_idx  <= 4'd0;
           curr.popcount_offset <= 4'd0;
         end
-
         S_BACKTRACK: begin
           if (sp > 4'd0) begin
             curr <= stack[sp_dec_idx];
-            sp   <= sp - 4'd1;
-          end
-        end
-
-        S_REPORT: begin
-          if (result_valid_o && result_ready_i) begin
-            is_collision <= 1'b0;
           end
         end
         default: ;
       endcase
+    end
+  end
+
+  // 6. Stack Memory (stack) - No Reset
+  always_ff @(posedge clk) begin
+    if (state == S_DESCEND) begin
+      stack[sp_idx] <= curr;
     end
   end
 

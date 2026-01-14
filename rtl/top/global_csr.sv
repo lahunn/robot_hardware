@@ -69,14 +69,6 @@ module global_csr
     end else begin
       // Default / Reserved bits
       reg_status[31:4] <= '0;
-      // Self-clearing Soft Reset
-      if (soft_rst_o) soft_rst_o <= 1'b0;
-      // Status Updates from HW
-      reg_status[0] <= status_busy_i;
-      if (status_done_i) reg_status[1] <= 1'b1;
-      if (status_collision_i) reg_status[2] <= 1'b1;
-      if (status_error_i) reg_status[3] <= 1'b1;
-
       // Bus Write
       if (csr_we_i) begin
         case (csr_addr_i)
@@ -94,6 +86,14 @@ module global_csr
           end
           default: ;
         endcase
+      end else begin
+        // Self-clearing Soft Reset
+        if (soft_rst_o) soft_rst_o <= 1'b0;
+        // Status Updates from HW
+        reg_status[0] <= status_busy_i;
+        if (status_done_i) reg_status[1] <= 1'b1;
+        if (status_collision_i) reg_status[2] <= 1'b1;
+        if (status_error_i) reg_status[3] <= 1'b1;
       end
     end
   end

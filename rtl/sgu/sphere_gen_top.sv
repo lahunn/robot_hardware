@@ -51,7 +51,7 @@ module sphere_gen_top
   logic                           sram_req_q;
   logic        [             3:0] mask_q;
   logic        [SPHERE_IDX_W-1:0] base_idx_q;
-  logic                           last_link_q;
+  // logic                           last_link_q;
 
   // Flow Control
   logic        [             5:0] current_row;
@@ -206,17 +206,17 @@ module sphere_gen_top
     end
   end
 
-  // last_link flag
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      last_link_q <= 1'b0;
-    end else if (!soft_rst_n_i) begin
-      last_link_q <= 1'b0;
-    end else if (ptrans_ready) begin
-      last_link_q <= (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2)) && fk_last_link)
-                     || (fk_pose_ready && fk_last_link && (sram_count == 0));
-    end
-  end
+  // // last_link flag
+  // always_ff @(posedge clk or negedge rst_n) begin
+  //   if (!rst_n) begin
+  //     last_link_q <= 1'b0;
+  //   end else if (!soft_rst_n_i) begin
+  //     last_link_q <= 1'b0;
+  //   end else if (ptrans_ready) begin
+  //     last_link_q <= (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2)) && fk_last_link)
+  //                    || (fk_pose_ready && fk_last_link && (sram_count == 0));
+  //   end
+  // end
 
   // mask generation
   always_ff @(posedge clk or negedge rst_n) begin
