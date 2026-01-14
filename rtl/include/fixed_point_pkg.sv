@@ -77,7 +77,7 @@ package fixed_point_pkg;
     );
         logic signed [31:0] prod;
         logic signed [31:0] adj;
-        prod = $signed(a) * $signed(b);
+        prod = a * b;
         if (shift > 0) begin
             logic signed [31:0] bias;
             bias = (prod >= 0) ? (32'sd1 <<< (shift-1)) : - (32'sd1 <<< (shift-1));

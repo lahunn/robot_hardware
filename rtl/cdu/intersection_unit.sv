@@ -81,11 +81,11 @@ module intersection_unit
   // =========================================================================
   // Combinational Assignments for Squared Distance Computation
   // =========================================================================
-  assign dx2 = $signed(s1_dx) * $signed(s1_dx); 
-  assign dy2 = $signed(s1_dy) * $signed(s1_dy);
-  assign dz2 = $signed(s1_dz) * $signed(s1_dz);
+  assign dx2 = s1_dx * s1_dx; 
+  assign dy2 = s1_dy * s1_dy;
+  assign dz2 = s1_dz * s1_dz;
   assign dist_sq = dx2 + dy2 + dz2;
-  assign r2_ext = $signed(s1_r2) <<< 14;
+  assign r2_ext = s1_r2 <<< 14;
 
   // =========================================================================
   // Pipeline Stage 2: Output Comparison & Result

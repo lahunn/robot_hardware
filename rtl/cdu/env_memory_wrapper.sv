@@ -14,8 +14,6 @@ module env_memory_wrapper
   import scopu_pkg::*;
 (
   input  logic        clk,
-  input  logic        rst_n,
-
   // Write Port (from Config/Broadcaster)
   input  logic        we_i,
   input  logic [7:0]  addr_i,

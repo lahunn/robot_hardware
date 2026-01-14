@@ -87,15 +87,15 @@ module parallel_transform_engine
             pose_s1     <= pose_i; 
             for (int i=0; i<4; i++) begin
                 r2_s1[i] <= local_spheres[i].r2;
-                mul_x[i][0] <= $signed(32'($signed(pose_i.r00))) * $signed(local_spheres[i].cx);
-                mul_x[i][1] <= $signed(32'($signed(pose_i.r01))) * $signed(local_spheres[i].cy);
-                mul_x[i][2] <= $signed(32'($signed(pose_i.r02))) * $signed(local_spheres[i].cz);
-                mul_y[i][0] <= $signed(32'($signed(pose_i.r10))) * $signed(local_spheres[i].cx);
-                mul_y[i][1] <= $signed(32'($signed(pose_i.r11))) * $signed(local_spheres[i].cy);
-                mul_y[i][2] <= $signed(32'($signed(pose_i.r12))) * $signed(local_spheres[i].cz);
-                mul_z[i][0] <= $signed(32'($signed(pose_i.r20))) * $signed(local_spheres[i].cx);
-                mul_z[i][1] <= $signed(32'($signed(pose_i.r21))) * $signed(local_spheres[i].cy);
-                mul_z[i][2] <= $signed(32'($signed(pose_i.r22))) * $signed(local_spheres[i].cz);
+                mul_x[i][0] <= pose_i.r00 * local_spheres[i].cx;
+                mul_x[i][1] <= pose_i.r01 * local_spheres[i].cy;
+                mul_x[i][2] <= pose_i.r02 * local_spheres[i].cz;
+                mul_y[i][0] <= pose_i.r10 * local_spheres[i].cx;
+                mul_y[i][1] <= pose_i.r11 * local_spheres[i].cy;
+                mul_y[i][2] <= pose_i.r12 * local_spheres[i].cz;
+                mul_z[i][0] <= pose_i.r20 * local_spheres[i].cx;
+                mul_z[i][1] <= pose_i.r21 * local_spheres[i].cy;
+                mul_z[i][2] <= pose_i.r22 * local_spheres[i].cz;
             end
         end
     end

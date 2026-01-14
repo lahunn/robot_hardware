@@ -71,7 +71,6 @@ module cdu_cluster_top
       // Distributed Environment Memory (DEM) instantiation
       env_memory_wrapper i_dem (
         .clk    (clk),
-        .rst_n  (rst_n),
         .we_i   (cfg_we_i),
         .addr_i (cfg_we_i ? cfg_addr_i : dem_addr[i]),
         .wdata_i(cfg_data_i),

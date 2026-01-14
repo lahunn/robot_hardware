@@ -277,49 +277,49 @@ module fk_engine
         R_loc[0][0] = cons_param.r00;
         R_loc[1][0] = cons_param.r10;
         R_loc[2][0] = cons_param.r20;
-        R_loc[0][1] = fp16_q214_t'(($signed(32'($signed(cons_param.r01))) * $signed(c_comb) +
-                                    $signed(32'($signed(cons_param.r02))) * $signed(s_comb)) >>> 14);
-        R_loc[1][1] = fp16_q214_t'(($signed(32'($signed(cons_param.r11))) * $signed(c_comb) +
-                                    $signed(32'($signed(cons_param.r12))) * $signed(s_comb)) >>> 14);
-        R_loc[2][1] = fp16_q214_t'(($signed(32'($signed(cons_param.r21))) * $signed(c_comb) +
-                                    $signed(32'($signed(cons_param.r22))) * $signed(s_comb)) >>> 14);
-        R_loc[0][2] = fp16_q214_t'(($signed(32'($signed(cons_param.r02))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r01))) * $signed(s_comb)) >>> 14);
-        R_loc[1][2] = fp16_q214_t'(($signed(32'($signed(cons_param.r12))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r11))) * $signed(s_comb)) >>> 14);
-        R_loc[2][2] = fp16_q214_t'(($signed(32'($signed(cons_param.r22))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r21))) * $signed(s_comb)) >>> 14);
+        R_loc[0][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r01) * c_comb +
+                                    fp32_q1616_t'(cons_param.r02) * s_comb) >>> 14);
+        R_loc[1][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r11) * c_comb +
+                                    fp32_q1616_t'(cons_param.r12) * s_comb) >>> 14);
+        R_loc[2][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r21) * c_comb +
+                                    fp32_q1616_t'(cons_param.r22) * s_comb) >>> 14);
+        R_loc[0][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r02) * c_comb -
+                                    fp32_q1616_t'(cons_param.r01) * s_comb) >>> 14);
+        R_loc[1][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r12) * c_comb -
+                                    fp32_q1616_t'(cons_param.r11) * s_comb) >>> 14);
+        R_loc[2][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r22) * c_comb -
+                                    fp32_q1616_t'(cons_param.r21) * s_comb) >>> 14);
       end
       AXIS_Y: begin
-        R_loc[0][0] = fp16_q214_t'(($signed(32'($signed(cons_param.r00))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r02))) * $signed(s_comb)) >>> 14);
-        R_loc[1][0] = fp16_q214_t'(($signed(32'($signed(cons_param.r10))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r12))) * $signed(s_comb)) >>> 14);
-        R_loc[2][0] = fp16_q214_t'(($signed(32'($signed(cons_param.r20))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r22))) * $signed(s_comb)) >>> 14);
+        R_loc[0][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r00) * c_comb -
+                                    fp32_q1616_t'(cons_param.r02) * s_comb) >>> 14);
+        R_loc[1][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r10) * c_comb -
+                                    fp32_q1616_t'(cons_param.r12) * s_comb) >>> 14);
+        R_loc[2][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r20) * c_comb -
+                                    fp32_q1616_t'(cons_param.r22) * s_comb) >>> 14);
         R_loc[0][1] = cons_param.r01;
         R_loc[1][1] = cons_param.r11;
         R_loc[2][1] = cons_param.r21;
-        R_loc[0][2] = fp16_q214_t'(($signed(32'($signed(cons_param.r00))) * $signed(s_comb) +
-                                    $signed(32'($signed(cons_param.r02))) * $signed(c_comb)) >>> 14);
-        R_loc[1][2] = fp16_q214_t'(($signed(32'($signed(cons_param.r10))) * $signed(s_comb) +
-                                    $signed(32'($signed(cons_param.r12))) * $signed(c_comb)) >>> 14);
-        R_loc[2][2] = fp16_q214_t'(($signed(32'($signed(cons_param.r20))) * $signed(s_comb) +
-                                    $signed(32'($signed(cons_param.r22))) * $signed(c_comb)) >>> 14);
+        R_loc[0][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r00) * s_comb +
+                                    fp32_q1616_t'(cons_param.r02) * c_comb) >>> 14);
+        R_loc[1][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r10) * s_comb +
+                                    fp32_q1616_t'(cons_param.r12) * c_comb) >>> 14);
+        R_loc[2][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r20) * s_comb +
+                                    fp32_q1616_t'(cons_param.r22) * c_comb) >>> 14);
       end
       AXIS_Z: begin
-        R_loc[0][0] = fp16_q214_t'(($signed(32'($signed(cons_param.r00))) * $signed(c_comb) +
-                                    $signed(32'($signed(cons_param.r01))) * $signed(s_comb)) >>> 14);
-        R_loc[1][0] = fp16_q214_t'(($signed(32'($signed(cons_param.r10))) * $signed(c_comb) +
-                                    $signed(32'($signed(cons_param.r11))) * $signed(s_comb)) >>> 14);
-        R_loc[2][0] = fp16_q214_t'(($signed(32'($signed(cons_param.r20))) * $signed(c_comb) +
-                                    $signed(32'($signed(cons_param.r21))) * $signed(s_comb)) >>> 14);
-        R_loc[0][1] = fp16_q214_t'(($signed(32'($signed(cons_param.r01))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r00))) * $signed(s_comb)) >>> 14);
-        R_loc[1][1] = fp16_q214_t'(($signed(32'($signed(cons_param.r11))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r10))) * $signed(s_comb)) >>> 14);
-        R_loc[2][1] = fp16_q214_t'(($signed(32'($signed(cons_param.r21))) * $signed(c_comb) -
-                                    $signed(32'($signed(cons_param.r20))) * $signed(s_comb)) >>> 14);
+        R_loc[0][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r00) * c_comb +
+                                    fp32_q1616_t'(cons_param.r01) * s_comb) >>> 14);
+        R_loc[1][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r10) * c_comb +
+                                    fp32_q1616_t'(cons_param.r11) * s_comb) >>> 14);
+        R_loc[2][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r20) * c_comb +
+                                    fp32_q1616_t'(cons_param.r21) * s_comb) >>> 14);
+        R_loc[0][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r01) * c_comb -
+                                    fp32_q1616_t'(cons_param.r00) * s_comb) >>> 14);
+        R_loc[1][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r11) * c_comb -
+                                    fp32_q1616_t'(cons_param.r10) * s_comb) >>> 14);
+        R_loc[2][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r21) * c_comb -
+                                    fp32_q1616_t'(cons_param.r20) * s_comb) >>> 14);
         R_loc[0][2] = cons_param.r02;
         R_loc[1][2] = cons_param.r12;
         R_loc[2][2] = cons_param.r22;
@@ -342,47 +342,47 @@ module fk_engine
   // Combinational Logic: Matrix Multiplication
   // =========================================================================
   always_comb begin
-    T_next.r00 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r00))) * $signed(R_loc[0][0]) +
-                               $signed(32'($signed(T_operand_left.r01))) * $signed(R_loc[1][0]) +
-                               $signed(32'($signed(T_operand_left.r02))) * $signed(R_loc[2][0])) >>> 14);
-    T_next.r01 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r00))) * $signed(R_loc[0][1]) +
-                               $signed(32'($signed(T_operand_left.r01))) * $signed(R_loc[1][1]) +
-                               $signed(32'($signed(T_operand_left.r02))) * $signed(R_loc[2][1])) >>> 14);
-    T_next.r02 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r00))) * $signed(R_loc[0][2]) +
-                               $signed(32'($signed(T_operand_left.r01))) * $signed(R_loc[1][2]) +
-                               $signed(32'($signed(T_operand_left.r02))) * $signed(R_loc[2][2])) >>> 14);
-    T_next.tx = fp16_q214_t'($signed(32'($signed(T_operand_left.tx))) +
-                             (($signed(32'($signed(T_operand_left.r00))) * $signed(cons_param.tx) +
-                               $signed(32'($signed(T_operand_left.r01))) * $signed(cons_param.ty) +
-                               $signed(32'($signed(T_operand_left.r02))) * $signed(cons_param.tz)) >>> 14));
+    T_next.r00 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][0] +
+                               fp32_q1616_t'(T_operand_left.r01) * R_loc[1][0] +
+                               fp32_q1616_t'(T_operand_left.r02) * R_loc[2][0]) >>> 14);
+    T_next.r01 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][1] +
+                               fp32_q1616_t'(T_operand_left.r01) * R_loc[1][1] +
+                               fp32_q1616_t'(T_operand_left.r02) * R_loc[2][1]) >>> 14);
+    T_next.r02 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][2] +
+                               fp32_q1616_t'(T_operand_left.r01) * R_loc[1][2] +
+                               fp32_q1616_t'(T_operand_left.r02) * R_loc[2][2]) >>> 14);
+    T_next.tx = fp16_q214_t'(fp32_q1616_t'(T_operand_left.tx) +
+                             ((fp32_q1616_t'(T_operand_left.r00) * cons_param.tx +
+                               fp32_q1616_t'(T_operand_left.r01) * cons_param.ty +
+                               fp32_q1616_t'(T_operand_left.r02) * cons_param.tz) >>> 14));
 
-    T_next.r10 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r10))) * $signed(R_loc[0][0]) +
-                               $signed(32'($signed(T_operand_left.r11))) * $signed(R_loc[1][0]) +
-                               $signed(32'($signed(T_operand_left.r12))) * $signed(R_loc[2][0])) >>> 14);
-    T_next.r11 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r10))) * $signed(R_loc[0][1]) +
-                               $signed(32'($signed(T_operand_left.r11))) * $signed(R_loc[1][1]) +
-                               $signed(32'($signed(T_operand_left.r12))) * $signed(R_loc[2][1])) >>> 14);
-    T_next.r12 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r10))) * $signed(R_loc[0][2]) +
-                               $signed(32'($signed(T_operand_left.r11))) * $signed(R_loc[1][2]) +
-                               $signed(32'($signed(T_operand_left.r12))) * $signed(R_loc[2][2])) >>> 14);
-    T_next.ty = fp16_q214_t'($signed(32'($signed(T_operand_left.ty))) +
-                             (($signed(32'($signed(T_operand_left.r10))) * $signed(cons_param.tx) +
-                               $signed(32'($signed(T_operand_left.r11))) * $signed(cons_param.ty) +
-                               $signed(32'($signed(T_operand_left.r12))) * $signed(cons_param.tz)) >>> 14));
+    T_next.r10 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][0] +
+                               fp32_q1616_t'(T_operand_left.r11) * R_loc[1][0] +
+                               fp32_q1616_t'(T_operand_left.r12) * R_loc[2][0]) >>> 14);
+    T_next.r11 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][1] +
+                               fp32_q1616_t'(T_operand_left.r11) * R_loc[1][1] +
+                               fp32_q1616_t'(T_operand_left.r12) * R_loc[2][1]) >>> 14);
+    T_next.r12 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][2] +
+                               fp32_q1616_t'(T_operand_left.r11) * R_loc[1][2] +
+                               fp32_q1616_t'(T_operand_left.r12) * R_loc[2][2]) >>> 14);
+    T_next.ty = fp16_q214_t'(fp32_q1616_t'(T_operand_left.ty) +
+                             ((fp32_q1616_t'(T_operand_left.r10) * cons_param.tx +
+                               fp32_q1616_t'(T_operand_left.r11) * cons_param.ty +
+                               fp32_q1616_t'(T_operand_left.r12) * cons_param.tz) >>> 14));
 
-    T_next.r20 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r20))) * $signed(R_loc[0][0]) +
-                               $signed(32'($signed(T_operand_left.r21))) * $signed(R_loc[1][0]) +
-                               $signed(32'($signed(T_operand_left.r22))) * $signed(R_loc[2][0])) >>> 14);
-    T_next.r21 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r20))) * $signed(R_loc[0][1]) +
-                               $signed(32'($signed(T_operand_left.r21))) * $signed(R_loc[1][1]) +
-                               $signed(32'($signed(T_operand_left.r22))) * $signed(R_loc[2][1])) >>> 14);
-    T_next.r22 = fp16_q214_t'(($signed(32'($signed(T_operand_left.r20))) * $signed(R_loc[0][2]) +
-                               $signed(32'($signed(T_operand_left.r21))) * $signed(R_loc[1][2]) +
-                               $signed(32'($signed(T_operand_left.r22))) * $signed(R_loc[2][2])) >>> 14);
-    T_next.tz = fp16_q214_t'($signed(32'($signed(T_operand_left.tz))) +
-                             (($signed(32'($signed(T_operand_left.r20))) * $signed(cons_param.tx) +
-                               $signed(32'($signed(T_operand_left.r21))) * $signed(cons_param.ty) +
-                               $signed(32'($signed(T_operand_left.r22))) * $signed(cons_param.tz)) >>> 14));
+    T_next.r20 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][0] +
+                               fp32_q1616_t'(T_operand_left.r21) * R_loc[1][0] +
+                               fp32_q1616_t'(T_operand_left.r22) * R_loc[2][0]) >>> 14);
+    T_next.r21 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][1] +
+                               fp32_q1616_t'(T_operand_left.r21) * R_loc[1][1] +
+                               fp32_q1616_t'(T_operand_left.r22) * R_loc[2][1]) >>> 14);
+    T_next.r22 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][2] +
+                               fp32_q1616_t'(T_operand_left.r21) * R_loc[1][2] +
+                               fp32_q1616_t'(T_operand_left.r22) * R_loc[2][2]) >>> 14);
+    T_next.tz = fp16_q214_t'(fp32_q1616_t'(T_operand_left.tz) +
+                             ((fp32_q1616_t'(T_operand_left.r20) * cons_param.tx +
+                               fp32_q1616_t'(T_operand_left.r21) * cons_param.ty +
+                               fp32_q1616_t'(T_operand_left.r22) * cons_param.tz) >>> 14));
     T_next.link_id = cons_link_idx;
     T_next._padding = 4'd0;
   end
