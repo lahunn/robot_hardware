@@ -26,7 +26,6 @@ module global_csr
   output logic [31:0] csr_rdata_o,
   output logic        soft_rst_o,
   output logic        scopu_en_o,
-  output logic        cht_update_o,
   output logic        irq_o,
   output logic        status_pending_o,
   input  logic        status_busy_i,
@@ -52,7 +51,6 @@ module global_csr
   // Combinational Logic
   // =========================================================================
   assign scopu_en_o       = reg_ctrl[0];
-  assign cht_update_o     = reg_ctrl[3];
   assign status_pending_o = reg_status[1] | reg_status[2];
   assign irq_done         = reg_status[1] && !reg_int_mask[0];
   assign irq_coll         = reg_status[2] && !reg_int_mask[1];

@@ -49,7 +49,7 @@ module s_copu_top
   // Global Control & Status
   logic                           scopu_en;
   logic                           soft_rst;
-  logic                           cht_update_mode;
+  logic                           quu_error_overflow;
   logic                           status_done;
   logic                           status_collision;
   logic                           status_pending;
@@ -182,13 +182,12 @@ module s_copu_top
     .csr_rdata_o(rdata_csr),
     .soft_rst_o(soft_rst),
     .scopu_en_o(scopu_en),
-    .cht_update_o(cht_update_mode),
     .irq_o(irq_o),
     .status_pending_o(status_pending),
     .status_busy_i(cluster_busy || batch_running),
     .status_done_i(status_done),
     .status_collision_i(status_collision),
-    .status_error_i(1'b0),
+    .status_error_i(quu_error_overflow),
     .res_valid_i(status_done || status_collision),
     .res_sphere_id_i(6'd0)
   );
@@ -304,7 +303,7 @@ module s_copu_top
     .cht_rdata_i(quu_rdata),
     .cht_grant_i(quu_grant_gated),
     .lane_ready_o(quu_lane_ready),
-    .error_overflow_o()
+    .error_overflow_o(quu_error_overflow)
   );
 
   // 7. Result Collector

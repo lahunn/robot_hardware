@@ -70,8 +70,8 @@ module predictor_subsystem
 
     // Serializer State
     typedef enum logic { PASS, REPLAY } state_t;
-    state_t                  state;
-    logic        [3:0]       remaining_coll_mask;
+    state_t                  state, next_state;
+    logic        [3:0]       remaining_coll_mask, next_remaining_coll_mask;
 
     // Routing Helpers
     logic        [3:0]       coll_mask_wire;
@@ -201,6 +201,30 @@ module predictor_subsystem
         else                      sel_idx = 2'd3;
     end
 
+    // Serializer Next State Logic
+    always_comb begin
+        next_state = state;
+        next_remaining_coll_mask = remaining_coll_mask;
+
+        if (!q_coll_full_i) begin
+            case (state)
+                PASS: begin
+                    if ($countones(coll_mask_wire) > 1) begin
+                        next_state = REPLAY;
+                        next_remaining_coll_mask = coll_mask_wire & ~(4'b1 << sel_idx);
+                    end
+                end
+                REPLAY: begin
+                    next_remaining_coll_mask = remaining_coll_mask & ~(4'b1 << sel_idx);
+                    if ($countones(next_remaining_coll_mask) <= 1) begin
+                        next_state = PASS;
+                    end
+                end
+            endcase
+        end
+    end
+
+    // Serializer State Register
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state <= PASS;
@@ -208,21 +232,9 @@ module predictor_subsystem
         end else if (!soft_rst_n_i) begin
             state <= PASS;
             remaining_coll_mask <= '0;
-        end else if (!q_coll_full_i) begin
-            case (state)
-                PASS: begin
-                    if ($countones(coll_mask_wire) > 1) begin
-                        state <= REPLAY;
-                        remaining_coll_mask <= coll_mask_wire & ~(4'b1 << sel_idx);
-                    end
-                end
-                REPLAY: begin
-                    remaining_coll_mask <= remaining_coll_mask & ~(4'b1 << sel_idx);
-                    if ($countones(remaining_coll_mask) <= 1) begin
-                        state <= PASS;
-                    end
-                end
-            endcase
+        end else begin
+            state <= next_state;
+            remaining_coll_mask <= next_remaining_coll_mask;
         end
     end
 

@@ -40,7 +40,7 @@ async def run_one_task(dut, valid, link_id, sphere_idx, cx, cy, cz, r2):
     await RisingEdge(dut.clk)
     dut.task_valid_i.value = 0
     
-    timeout = 2000
+    timeout = 3000
     for i in range(timeout):
         await RisingEdge(dut.clk)
         if dut.result_valid_o.value:

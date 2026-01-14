@@ -47,7 +47,7 @@ module cdu_core
     S_FETCH_DEM,
     S_WAIT_DEM,
     S_ITER_CHILDREN,
-    S_ALU_WAIT_1,
+    S_WAIT_ALU,
     S_CHECK_RESULT,
     S_DESCEND,
     S_BACKTRACK,
@@ -61,34 +61,34 @@ module cdu_core
   // -------------------------------------------------------------------------
   typedef struct packed {
     logic [7:0]   node_addr;
-    fp16_q214_t   cx, cy, cz;
+    fp16_q214_t   cx,              cy, cz;
     logic [2:0]   level;
     logic [3:0]   next_child_idx;
     logic [3:0]   popcount_offset;
     octree_node_t node_data;
   } stack_entry_t;
 
-  stack_entry_t       stack [CDU_STACK_DEPTH];
-  logic         [3:0] sp;              // Stack Pointer (4-bit to include overflow bit)
-  stack_entry_t       curr;             // Current Traversal State
+  stack_entry_t       stack                                                [CDU_STACK_DEPTH];
+  logic         [3:0] sp;  // Stack Pointer (4-bit to include overflow bit)
+  stack_entry_t       curr;  // Current Traversal State
   cdu_task_t          task_reg;
   logic               is_collision;
 
   // Stack/Index Helper Signals
-  logic         [2:0] sp_idx, sp_dec_idx;
-  logic         [3:0] sp_dec;
-  logic         [3:0] active_child_idx;
+  logic [2:0] sp_idx, sp_dec_idx;
+  logic  [3:0] sp_dec;
+  logic  [3:0] active_child_idx;
   // active_popcount removed (unused)
-  logic         [1:0] active_status;
-  logic         [3:0] last_child_idx;
+  logic  [1:0] active_status;
+  logic  [3:0] last_child_idx;
 
   // -------------------------------------------------------------------------
   // ALU & Geometry Computation
   // -------------------------------------------------------------------------
-  logic  alu_start;
-  aabb_t alu_aabb;
-  logic  alu_done;
-  logic  alu_intersect;
+  logic        alu_start;
+  aabb_t       alu_aabb;
+  logic        alu_done;
+  logic        alu_intersect;
 
   // =========================================================================
   // Assign Statements for Derived Signals
@@ -176,7 +176,7 @@ module cdu_core
 
         S_ITER_CHILDREN: ;
 
-        S_ALU_WAIT_1: ;
+        S_WAIT_ALU: ;
 
         S_CHECK_RESULT: begin
           if (alu_intersect) begin
@@ -242,12 +242,12 @@ module cdu_core
           if (active_status == 2'b00) begin
             next_state = S_CHECK_RESULT;  // Just increment idx
           end else begin
-            next_state = S_ALU_WAIT_1;
+            next_state = S_WAIT_ALU;
           end
         end
       end
 
-      S_ALU_WAIT_1: next_state = S_CHECK_RESULT;
+      S_WAIT_ALU: if (alu_done) next_state = S_CHECK_RESULT;
 
       S_CHECK_RESULT: begin
         if (alu_intersect && (active_status == 2'b10 || curr.level >= 3'd5)) next_state = S_REPORT;
@@ -288,7 +288,7 @@ module cdu_core
       cz_c = 16'sd0;
       h_c  = 16'sd0;
 
-      if (state == S_ITER_CHILDREN || state == S_ALU_WAIT_1) begin
+      if (state == S_ITER_CHILDREN || state == S_WAIT_ALU) begin
         alu_start      = (active_child_idx < 4'd8) && (active_status != 2'b00);
 
         cx_c           = get_center_off(curr.cx, curr.level, active_child_idx[0]);

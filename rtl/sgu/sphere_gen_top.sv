@@ -200,9 +200,9 @@ module sphere_gen_top
       pose_q <= '0;
     end else if (ptrans_ready && sram_read_req) begin
       pose_q <= fk_pose_data;
-      $display("[SGU_TOP] T=%0t LATCH_POSE link=%0d | R=[%04h %04h %04h] T=(%04h,%04h,%04h)", $time,
-               fk_pose_data.link_id, fk_pose_data.r00, fk_pose_data.r01, fk_pose_data.r02, fk_pose_data.tx,
-               fk_pose_data.ty, fk_pose_data.tz);
+      // $display("[SGU_TOP] T=%0t LATCH_POSE link=%0d | R=[%04h %04h %04h] T=(%04h,%04h,%04h)", $time,
+      //          fk_pose_data.link_id, fk_pose_data.r00, fk_pose_data.r01, fk_pose_data.r02, fk_pose_data.tx,
+      //          fk_pose_data.ty, fk_pose_data.tz);
     end
   end
 
@@ -236,16 +236,16 @@ module sphere_gen_top
   end
 
   // debug tracing
-  always_ff @(posedge clk) begin
-    if (ptrans_ready && sram_read_req) begin
-      $display("[SGU_TOP] T=%0t READ  link=%0d row=%0d/%0d mask=%b base=%0d last_row=%0b", $time, fk_link_id,
-               current_row, ((sram_count - 6'd1) >> 2), mask_q, base_idx_q,
-               (current_row == ((sram_count - 6'd1) >> 2)));
-    end
-    if (ptrans_ready && last_link_q) $display("[SGU_TOP] T=%0t LAST  link=%0d (issued last row)", $time, fk_link_id);
-    if (ptrans_ready && fk_pose_ready)
-      $display("[SGU_TOP] T=%0t ACK   link=%0d empty=%0b", $time, fk_link_id, (sram_count == 0));
-  end
+  // always_ff @(posedge clk) begin
+  //   if (ptrans_ready && sram_read_req) begin
+  //     $display("[SGU_TOP] T=%0t READ  link=%0d row=%0d/%0d mask=%b base=%0d last_row=%0b", $time, fk_link_id,
+  //              current_row, ((sram_count - 6'd1) >> 2), mask_q, base_idx_q,
+  //              (current_row == ((sram_count - 6'd1) >> 2)));
+  //   end
+  //   if (ptrans_ready && last_link_q) $display("[SGU_TOP] T=%0t LAST  link=%0d (issued last row)", $time, fk_link_id);
+  //   if (ptrans_ready && fk_pose_ready)
+  //     $display("[SGU_TOP] T=%0t ACK   link=%0d empty=%0b", $time, fk_link_id, (sram_count == 0));
+  // end
 
   // -------------------------------------------------------------------------
   // 3. Parallel Transform Engine & EOF Pipeline
