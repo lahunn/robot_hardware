@@ -69,6 +69,7 @@ module s_copu_axi_wrapper
   // AXI Write Path
   logic                       aw_en;
 
+  assign s_axi_rresp = 2'b00;  // OKAY response for all reads
   // =========================================================================
   // Pose Input Buffering Logic
   // =========================================================================
@@ -192,7 +193,6 @@ module s_copu_axi_wrapper
     end else begin
       if (s_axi_arready && ~s_axi_rvalid) begin
         s_axi_rvalid <= 1'b1;
-        s_axi_rresp  <= 2'b00;
         if (s_axi_araddr[15:0] == 16'h4010) s_axi_rdata <= {31'd0, tx_data.collision};
         else s_axi_rdata <= cfg_rdata;
       end else if (s_axi_rvalid && s_axi_rready) begin
@@ -200,6 +200,7 @@ module s_copu_axi_wrapper
       end
     end
   end
+
 
   // =========================================================================
   // Sequential Logic: Address Capture

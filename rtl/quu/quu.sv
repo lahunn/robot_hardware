@@ -108,9 +108,8 @@ module quu
   generate
     for (i = 0; i < 4; i++) begin : gen_lane_proc
       // A. Spatial Hashing
-      spatial_hasher u_hasher (
-        .sphere_i(
-        '{
+      sphere_geo_t hasher_input;
+      assign hasher_input = '{
             cx: cdu_result_i[i].cx,
             cy: cdu_result_i[i].cy,
             cz: cdu_result_i[i].cz,
@@ -118,8 +117,10 @@ module quu
             sphere_idx: '0,
             link_id: '0,
             valid: 1'b1
-        }
-        ),
+      };
+
+      spatial_hasher u_hasher (
+        .sphere_i(hasher_input),
         .bank_id_o(lane_bank_calc[i]),
         .row_addr_o(lane_addr_calc[i])
       );
