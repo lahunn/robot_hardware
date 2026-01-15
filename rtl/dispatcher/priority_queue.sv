@@ -8,21 +8,23 @@
 // - Imports scopu_pkg (pred_packet_t, cdu_task_t)
 // =============================================================================
 
-`timescale 1ns/1ps
+`timescale 1ns / 1ps
 
-module priority_queue import scopu_pkg::*; (
-    input  logic         clk,
-    input  logic         rst_n,
-    input  logic         flush_i,
+module priority_queue
+  import scopu_pkg::*;
+(
+  input logic clk,
+  input logic rst_n,
+  input logic flush_i,
 
-    input  logic         we_i,
-    input  cdu_task_t    wdata_i,
-    output logic         full_o,
+  input  logic      we_i,
+  input  cdu_task_t wdata_i,
+  output logic      full_o,
 
-    input  logic         re_i,
-    output cdu_task_t    rdata_o,
-    output logic         empty_o,
-    output logic         valid_o
+  input  logic      re_i,
+  output cdu_task_t rdata_o,
+  output logic      empty_o,
+  output logic      valid_o
 );
 
   // =========================================================================
@@ -30,18 +32,18 @@ module priority_queue import scopu_pkg::*; (
   // =========================================================================
   sync_fifo #(
     .WIDTH($bits(cdu_task_t)),
-    .DEPTH(16)
+    .DEPTH(8)
   ) u_fifo (
-    .clk(clk),
-    .rst_n(rst_n),
-    .flush(flush_i),
-    .we(we_i),
-    .wdata(wdata_i),
-    .full(full_o),
-    .re(re_i),
-    .rdata(rdata_o),
-    .empty(empty_o),
-    .count()
+    .clk         (clk),
+    .rst_n       (rst_n),
+    .flush       (flush_i),
+    .we          (we_i),
+    .wdata       (wdata_i),
+    .full        (full_o),
+    .re          (re_i),
+    .rdata       (rdata_o),
+    .empty       (empty_o),
+    .almost_empty()
   );
 
   // =========================================================================

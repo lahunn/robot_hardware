@@ -57,14 +57,14 @@ module fk_engine
   // =========================================================================
 
   // Config Memory
-  logic          [ 31:0]      urdf_mem            [0:255];
+  logic          [ 31:0]      urdf_mem             [0:255];
 
   // Input FIFO Signals
   logic                       in_fifo_full;
   logic                       in_fifo_empty;
   logic                       in_fifo_re;
   logic          [111:0]      in_fifo_rdata;
-  logic          [  4:0]      fifo_count;
+  logic                       in_fifo_almost_empty;
   joint_angles_t              current_pose_angles;
 
   // Serializer Signals
@@ -162,18 +162,18 @@ module fk_engine
   // =========================================================================
   sync_fifo #(
     .WIDTH(112),
-    .DEPTH(16)
+    .DEPTH(8)
   ) u_input_fifo (
-    .clk  (clk),
-    .rst_n(rst_n),
-    .flush(~soft_rst_n_i),
-    .we   (valid_i),
-    .wdata(angles_i),
-    .full (in_fifo_full),
-    .re   (in_fifo_re),
-    .rdata(in_fifo_rdata),
-    .empty(in_fifo_empty),
-    .count(fifo_count)
+    .clk         (clk),
+    .rst_n       (rst_n),
+    .flush       (~soft_rst_n_i),
+    .we          (valid_i),
+    .wdata       (angles_i),
+    .full        (in_fifo_full),
+    .re          (in_fifo_re),
+    .rdata       (in_fifo_rdata),
+    .empty       (in_fifo_empty),
+    .almost_empty(in_fifo_almost_empty)
   );
 
   // =========================================================================
@@ -211,7 +211,7 @@ module fk_engine
           end
         end else begin
           if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
-            if (fifo_count > 5'd1) begin
+            if (!in_fifo_almost_empty) begin
               link_cnt <= 0;
               ser_busy <= 1'b1;
             end else begin

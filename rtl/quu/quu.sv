@@ -159,16 +159,16 @@ module quu
         .WIDTH($bits(update_req_t)),
         .DEPTH(4)
       ) u_lane_buffer (
-        .clk  (clk),
-        .rst_n(rst_n),
-        .flush(~soft_rst_n_i),
-        .we   (fifo_we[i]),
-        .wdata(fifo_wdata[i]),
-        .full (fifo_full[i]),
-        .re   (fifo_re[i]),
-        .rdata(fifo_rdata[i]),
-        .empty(fifo_empty[i]),
-        .count()
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .flush        (~soft_rst_n_i),
+        .we           (fifo_we[i]),
+        .wdata        (fifo_wdata[i]),
+        .full         (fifo_full[i]),
+        .re           (fifo_re[i]),
+        .rdata        (fifo_rdata[i]),
+        .empty        (fifo_empty[i]),
+        .almost_empty ()
       );
     end
   endgenerate
