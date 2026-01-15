@@ -1,12 +1,11 @@
 # dc_setup.tcl
 # Design Compiler specific setup
 
-source -echo -verbose common_setup.tcl
+source -echo -verbose ../scripts/common_setup.tcl
 
 # Setup libraries
 set target_library $TARGET_LIBRARY_FILES
 set link_library   $LINK_LIBRARY_FILES
-set symbol_library $SYMBOL_LIBRARY_FILES
 
 # Work directory
 define_design_lib WORK -path ./work

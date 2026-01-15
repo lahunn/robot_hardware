@@ -1,7 +1,7 @@
 # power_analysis.tcl
 # Averaged Power Analysis using Design Compiler / PrimeTime PX
 
-source -echo -verbose dc_setup.tcl
+source -echo -verbose ../scripts/dc_setup.tcl
 
 # 1. Read Design (Mapped Gate Level)
 read_file -format verilog ../work/${DESIGN_NAME}.v

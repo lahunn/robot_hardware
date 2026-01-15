@@ -25,3 +25,5 @@ dv/cocotb/*/*/sim_build/*
 dv/cocotb/*/*/dump.vcd
 dv/cocotb/*/sim_build/*
 .gemini/*
+gen_sram/generated_sram/sram_*/*
+impl/synopsys/reports/*

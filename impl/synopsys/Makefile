@@ -11,13 +11,16 @@ WORK_DIR = work
 REPORT_DIR = reports
 SCRIPT_DIR = scripts
 
-.PHONY: syn power gui clean setup
+.PHONY: syn power gui clean setup gen_sub_area
 
 setup:
 	mkdir -p $(WORK_DIR) $(LOG_DIR) ../$(REPORT_DIR)
 
 syn: setup
 	cd $(WORK_DIR) && $(DC_SHELL) -f ../$(SCRIPT_DIR)/run_syn.tcl | tee ../$(LOG_DIR)/syn.log
+
+gen_sub_area: setup
+	cd $(WORK_DIR) && $(DC_SHELL) -f ../$(SCRIPT_DIR)/generate_reports_only.tcl | tee ../$(LOG_DIR)/gen_sub_area.log
 
 power: setup
 	cd $(WORK_DIR) && $(DC_SHELL) -f ../$(SCRIPT_DIR)/power_analysis.tcl | tee ../$(LOG_DIR)/power.log
