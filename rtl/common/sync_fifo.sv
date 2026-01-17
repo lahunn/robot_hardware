@@ -40,7 +40,7 @@ module sync_fifo #(
   assign full         = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
   assign empty        = (wptr == rptr);
   assign fifo_count   = wptr - rptr;
-  assign almost_empty = (fifo_count <= 1'b1);
+  assign almost_empty = (fifo_count <= 'b1);
 
   // =========================================================================
   // Storage: Asynchronous Read RAM (Distributed RAM style)
