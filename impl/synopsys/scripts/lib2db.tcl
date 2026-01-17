@@ -21,6 +21,24 @@ foreach dir $sram_dirs {
         set db_file "[file dirname $lib_file]/${lib_name}.db"
         
         puts "Processing: $lib_file"
+
+        # Extract true library name from file content to ensure write_lib finds the correct library
+        set fp [open $lib_file r]
+        set lib_name_in_file ""
+        while {[gets $fp line] >= 0} {
+            if {[regexp {^\s*library\s*\(([^)]+)\)} $line match captured_name]} {
+                set lib_name_in_file [string trim $captured_name]
+                break
+            }
+        }
+        close $fp
+        
+        if {$lib_name_in_file eq ""} {
+             puts "Warning: Could not extract library name from $lib_file. Using filename derived name: $lib_name"
+             set lib_name_in_file $lib_name
+        } else {
+             puts "Extracted library name: $lib_name_in_file"
+        }
         
         # 1. Read the .lib file
         # 'read_lib' loads the library into memory. The library name usually comes from the file content,
@@ -35,7 +53,7 @@ foreach dir $sram_dirs {
         # If the internal library name is different, one might need to use 'get_libs' to find it.
         # Here we use the filename root which is standard practice for generated SRAMs.
         puts "Writing .db to: $db_file"
-        if {[catch {write_lib $lib_name -format db -output $db_file} err]} {
+        if {[catch {write_lib $lib_name_in_file -format db -output $db_file} err]} {
             puts "Error writing $db_file: $err"
         } else {
             puts "Success: $db_file generated."
