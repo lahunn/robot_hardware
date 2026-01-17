@@ -8,18 +8,7 @@ TOPLEVEL_LANG ?= verilog
 PROJ_ROOT = $(shell pwd)/../../../..
 
 # Source Files
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/include/scopu_pkg.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/include/fixed_point_pkg.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/gen_sram/generated_sram/sram_512x8/sram_512x8.v
-VERILOG_SOURCES += $(PROJ_ROOT)/gen_sram/generated_sram/sram_256x24/sram_256x24.v
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/common/sram_models/sram_1r1w_async.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/common/sync_fifo.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/sgu/*.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/predictor/*.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/dispatcher/*.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/quu/*.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/cdu/*.sv
-VERILOG_SOURCES += $(PROJ_ROOT)/rtl/top/*.sv
+VERILOG_SOURCES = $(shell cat full_system.f)
 
 # Top Level Module
 TOPLEVEL = s_copu_axi_wrapper
@@ -34,4 +23,12 @@ EXTRA_ARGS += --trace --trace-structs --Wno-fatal --timescale 1ns/1ps
 EXTRA_ARGS += -I$(PROJ_ROOT)/rtl/include
 
 # Cocotb Config
+
+SHELL := /bin/bash
+
+.PHONY: run_logged
+run_logged:
+	@echo "Saving simulation output to sim_run.log"
+	@set -o pipefail; $(MAKE) sim | tee sim_run.log
+
 include $(shell cocotb-config --makefiles)/Makefile.sim

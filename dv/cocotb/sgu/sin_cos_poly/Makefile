@@ -12,4 +12,12 @@ VERILOG_SOURCES = $(shell cat sin_cos_poly.f)
 TOPLEVEL = sin_cos_poly
 MODULE = test_sin_cos_poly
 
+
+SHELL := /bin/bash
+
+.PHONY: run_logged
+run_logged:
+	@echo "Saving simulation output to sim_run.log"
+	@set -o pipefail; $(MAKE) sim | tee sim_run.log
+
 include $(shell cocotb-config --makefiles)/Makefile.sim

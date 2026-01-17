@@ -99,7 +99,7 @@ module fk_engine
   // Output Register Signals
   logic       [3:0]      out_link_id_reg;
   logic                  out_last_link_reg;
-
+  logic                  trig_accept;
   // =========================================================================
   // Helper Functions
   // =========================================================================
@@ -133,7 +133,10 @@ module fk_engine
   // =========================================================================
   assign current_pose_angles = in_fifo_rdata;
   assign ready_o             = !in_fifo_full;
-  assign in_fifo_re          = (ser_busy && !pipe_stall && (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)));
+
+
+  assign trig_accept         = ser_busy && trig_ready_out && !pipe_stall;
+  assign in_fifo_re          = trig_accept && (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1));
   assign ser_param           = read_link_config(link_cnt);
 
   assign cons_valid          = pipe_valid[4];
@@ -210,16 +213,18 @@ module fk_engine
             link_cnt <= 0;
           end
         end else begin
-          if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
-            if (!in_fifo_almost_empty) begin
-              link_cnt <= 0;
-              ser_busy <= 1'b1;
+          if (trig_accept) begin
+            if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
+              if (!in_fifo_almost_empty) begin
+                link_cnt <= 0;
+                ser_busy <= 1'b1;
+              end else begin
+                link_cnt <= 0;
+                ser_busy <= 1'b0;
+              end
             end else begin
-              link_cnt <= 0;
-              ser_busy <= 1'b0;
+              link_cnt <= link_cnt + 1;
             end
-          end else begin
-            link_cnt <= link_cnt + 1;
           end
         end
       end
@@ -237,7 +242,7 @@ module fk_engine
       pipe_valid    <= 5'd0;
       pipe_link_idx <= '0;
     end else if (!pipe_stall) begin
-      pipe_valid    <= {pipe_valid[3:0], ser_busy};
+      pipe_valid    <= {pipe_valid[3:0], trig_accept};
       pipe_link_idx <= {pipe_link_idx[3:0], link_cnt};
     end
   end

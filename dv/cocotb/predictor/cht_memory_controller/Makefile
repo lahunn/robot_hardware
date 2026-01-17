@@ -14,6 +14,14 @@ MODULE ?= test_cht_memory_controller
 SIM_BUILD ?= sim_build
 COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml
 
+
+SHELL := /bin/bash
+
+.PHONY: run_logged
+run_logged:
+	@echo "Saving simulation output to sim_run.log"
+	@set -o pipefail; $(MAKE) sim | tee sim_run.log
+
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
 .PHONY: run
