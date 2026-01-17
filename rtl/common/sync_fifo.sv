@@ -1,7 +1,9 @@
 // Implementation Stage: Functional
 // =============================================================================
 // File: sync_fifo.sv
-// Description: Synchronous FIFO with parameterizable width and depth
+// Description: Synchronous FIFO with parameterizable width and depth.
+//              Uses Synchronous RAM (BRAM-friendly) with Look-Ahead Read
+//              to maintain FWFT-like timing compatible with tight pipelines.
 // =============================================================================
 `timescale 1ns / 1ps
 
@@ -31,35 +33,19 @@ module sync_fifo #(
 
   logic [ADDR_W:0] wptr, rptr;
   logic [ADDR_W:0] fifo_count;
-  logic            fifo_full_comb;
+  
+  // RAM Signals
+  logic [WIDTH-1:0] mem [0:DEPTH-1];
+  logic [ADDR_W-1:0] raddr;
 
   // =========================================================================
-  // Output Assignments
+  // Pointer Logic
   // =========================================================================
-  // Full logic uses next wptr to avoid late signal
   assign full         = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
   assign empty        = (wptr == rptr);
   assign fifo_count   = wptr - rptr;
   assign almost_empty = (fifo_count <= 'b1);
 
-  // =========================================================================
-  // Storage: Asynchronous Read RAM (Distributed RAM style)
-  // =========================================================================
-  sram_1r1w_async #(
-    .DATA_WIDTH(WIDTH),
-    .DEPTH     (DEPTH)
-  ) u_mem (
-    .clk  (clk),
-    .we   (we && !full),
-    .waddr(wptr[ADDR_W-1:0]),
-    .din  (wdata),
-    .raddr(rptr[ADDR_W-1:0]),
-    .dout (rdata)
-  );
-
-  // =========================================================================
-  // Sequential FIFO Logic
-  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       wptr <= '0;
@@ -75,6 +61,33 @@ module sync_fifo #(
         rptr <= rptr + 1'b1;
       end
     end
+  end
+
+  // =========================================================================
+  // Synchronous RAM with Look-Ahead Read
+  // =========================================================================
+  
+  // Write Port
+  always_ff @(posedge clk) begin
+    if (we && !full) begin
+      mem[wptr[ADDR_W-1:0]] <= wdata;
+    end
+  end
+
+  // Read Port: Look-Ahead Logic
+  // If we are consuming data this cycle (re && !empty), we speculate that rptr
+  // will increment, so we fetch the NEXT address to have data ready in the next cycle.
+  // Otherwise, we hold the current address.
+  always_comb begin
+    if (re && !empty) begin
+      raddr = rptr[ADDR_W-1:0] + 1'b1;
+    end else begin
+      raddr = rptr[ADDR_W-1:0];
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    rdata <= mem[raddr];
   end
 
 endmodule

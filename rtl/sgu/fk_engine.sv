@@ -56,8 +56,8 @@ module fk_engine
   // Internal Signal Definitions
   // =========================================================================
 
-  // Config Memory
-  logic          [ 31:0]      urdf_mem             [0:255];
+  // Config Memory: 256-bit wide, Depth 16 (Stores 16 Links)
+  logic          [255:0]      urdf_mem             [0:15];
 
   // Input FIFO Signals
   logic                       in_fifo_full;
@@ -69,14 +69,16 @@ module fk_engine
 
   // Serializer Signals
   logic          [  3:0]      link_cnt;
+  logic          [  3:0]      fetched_link_idx;
   logic                       ser_busy;
   logic                       pipe_stall;
-  link_param_t                ser_param;
+  link_param_t                fetched_param; // Latched output from Sync Read
   logic          [ 15:0]      trig_theta_in;
 
   // Pipeline Delay Signals
   logic          [  4:0][3:0] pipe_link_idx;
   logic          [  4:0]      pipe_valid;
+  link_param_t   [  4:0]      pipe_param;    // Pipeline parameters
 
   // Trig Unit Signals
   logic signed [15:0] trig_s_out, trig_c_out;
@@ -100,14 +102,17 @@ module fk_engine
   logic       [3:0]      out_link_id_reg;
   logic                  out_last_link_reg;
   logic                  trig_accept;
+  
   // =========================================================================
   // Helper Functions
   // =========================================================================
-  function automatic link_param_t read_link_config(input logic [3:0] idx);
-    logic        [31:0] raw            [0:7];
-    link_param_t        p;
-    int                 base = idx * 8;
-    for (int k = 0; k < 8; k++) raw[k] = urdf_mem[base+k];
+  // Pure combinational logic to unpack 256-bit wide word into link_param_t
+  function automatic link_param_t unpack_link_config(input logic [255:0] raw_packed);
+    logic [31:0] raw [0:7];
+    link_param_t p;
+    // Unpack 256 bits into 8x32 words for easier mapping
+    for (int k=0; k<8; k++) raw[k] = raw_packed[k*32 +: 32];
+    
     p.r00         = raw[0][31:16];
     p.r01         = raw[0][15:0];
     p.r02         = raw[1][31:16];
@@ -134,14 +139,13 @@ module fk_engine
   assign current_pose_angles = in_fifo_rdata;
   assign ready_o             = !in_fifo_full;
 
-
   assign trig_accept         = ser_busy && trig_ready_out && !pipe_stall;
-  assign in_fifo_re          = trig_accept && (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1));
-  assign ser_param           = read_link_config(link_cnt);
-
+  assign in_fifo_re          = trig_accept && (fetched_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1));
+  
+  // Consumer param comes from the end of the pipeline
   assign cons_valid          = pipe_valid[4];
   assign cons_link_idx       = pipe_link_idx[4];
-  assign cons_param          = read_link_config(cons_link_idx);
+  assign cons_param          = pipe_param[4];
 
   assign s_comb              = trig_s_out;
   assign c_comb              = trig_c_out;
@@ -153,11 +157,33 @@ module fk_engine
   assign is_idle_o           = in_fifo_empty && !ser_busy && !acc_valid;
 
   // =========================================================================
+  // Synchronous Logic: SRAM Read (Simulated Sync Read)
+  // =========================================================================
+  always_ff @(posedge clk) begin
+    // Direct wide read from 256-bit memory
+    fetched_param    <= unpack_link_config(urdf_mem[link_cnt]);
+    fetched_link_idx <= link_cnt;
+  end
+
+  // =========================================================================
   // Sequential Logic: Config Memory Write
   // =========================================================================
   always_ff @(posedge clk) begin
-    if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500))
-      urdf_mem[8'((cfg_addr_i-12'h100)>>2)] <= cfg_wdata_i;
+    if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
+      // Calculate row index (0..31) and sub-word index (0..7)
+      // Base 0x100. 32 bytes per row.
+      logic [4:0] row_idx;
+      logic [2:0] word_idx;
+      
+      row_idx  = 5'((cfg_addr_i - 12'h100) >> 5);
+      word_idx = cfg_addr_i[4:2]; // (addr % 32) / 4
+      
+      // Safety check: urdf_mem is depth 16
+      if (row_idx < 16) begin
+        // Partial write to 256-bit word
+        urdf_mem[row_idx[3:0]][word_idx*32 +: 32] <= cfg_wdata_i;
+      end
+    end
   end
 
   // =========================================================================
@@ -196,7 +222,7 @@ module fk_engine
   );
 
   // =========================================================================
-  // Sequential Logic: Serializer FSM
+  // Sequential Logic: Serializer FSM & Pipeline Control
   // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -210,20 +236,20 @@ module fk_engine
         if (!ser_busy) begin
           if (!in_fifo_empty) begin
             ser_busy <= 1'b1;
-            link_cnt <= 0;
+            // Prep link 1 (fetched has link 0)
+            link_cnt <= 1; 
+          end else begin
+             link_cnt <= 0; // Keep fetching 0
           end
         end else begin
           if (trig_accept) begin
-            if (ser_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1)) begin
-              if (!in_fifo_almost_empty) begin
-                link_cnt <= 0;
-                ser_busy <= 1'b1;
-              end else begin
-                link_cnt <= 0;
-                ser_busy <= 1'b0;
-              end
+            // Check if the link we just processed (fetched_param) was the last one
+            if (fetched_param.is_last) begin
+               ser_busy <= 1'b0;
+               link_cnt <= 0; // Pre-fetch Link 0 for next robot
             end else begin
-              link_cnt <= link_cnt + 1;
+               // Move to next link
+               link_cnt <= link_cnt + 1;
             end
           end
         end
@@ -238,12 +264,20 @@ module fk_engine
     if (!rst_n) begin
       pipe_valid    <= 5'd0;
       pipe_link_idx <= '0;
+      pipe_param    <= '{default: '0};
     end else if (!soft_rst_n_i) begin
       pipe_valid    <= 5'd0;
       pipe_link_idx <= '0;
+      pipe_param    <= '{default: '0};
     end else if (!pipe_stall) begin
       pipe_valid    <= {pipe_valid[3:0], trig_accept};
-      pipe_link_idx <= {pipe_link_idx[3:0], link_cnt};
+      
+      // Use fetched_link_idx which is aligned with fetched_param
+      pipe_link_idx <= {pipe_link_idx[3:0], fetched_link_idx};
+      
+      // Load pipe_param[0] from fetched_param
+      pipe_param[0] <= fetched_param;
+      for(int k=1; k<5; k++) pipe_param[k] <= pipe_param[k-1];
     end
   end
 
@@ -251,11 +285,12 @@ module fk_engine
   // Combinational Logic: Trig Input Selection
   // =========================================================================
   always_comb begin
-    if (ser_busy && ser_param.active && ser_param.axis_type != AXIS_FIXED) begin
-      if (ser_param.invert_axis) begin
-        trig_theta_in = -signed'(current_pose_angles.angles[ser_param.joint_idx]);
+    // Use fetched_param (Output of Sync Read)
+    if (ser_busy && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
+      if (fetched_param.invert_axis) begin
+        trig_theta_in = -signed'(current_pose_angles.angles[fetched_param.joint_idx]);
       end else begin
-        trig_theta_in = current_pose_angles.angles[ser_param.joint_idx];
+        trig_theta_in = current_pose_angles.angles[fetched_param.joint_idx];
       end
     end else begin
       trig_theta_in = 16'd0;

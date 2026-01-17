@@ -28,10 +28,7 @@ dv/cocotb/*/sim_build/*
 gen_sram/generated_sram/sram_*/*
 impl/synopsys/reports/*
 GEMINI.md
-dv/cocotb/*/*/*.log
-dv/cocotb/*/*.log
 dv/cocotb/*/*/__pycache__/*
 gen_sram/__pycache__/*
 dv/cocotb/*/__pycache__/*
 impl/synopsys/work/*
-impl/synopsys/logs/*
