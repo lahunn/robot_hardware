@@ -31,20 +31,12 @@ module local_geom_sram
   // Internal Signal Definitions
   // =========================================================================
   // Link Look-Up Table (LLUT)
-  typedef struct packed {
-    logic [3:0] start_row;  // 0-15 (SRAM row index)
-    logic [5:0] count;      // 0-63 (Total spheres)
-  } llut_entry_t;
-
   llut_entry_t [ 15:0] llut;
 
   // Assembly Buffer and Write Control
   logic        [255:0] asm_buf;
   logic        [  3:0] sram_wr_addr;
   logic                sram_we;
-
-  // Main SRAM (256-bit x 16)
-  logic        [255:0] mem          [15:0];
 
   // Read Path Helpers
   logic        [  3:0] abs_row_addr;
@@ -91,15 +83,24 @@ module local_geom_sram
     end
   end
 
-  // Synchronous Write to Memory
-  always_ff @(posedge clk) begin
-    if (sram_we) begin
-      mem[sram_wr_addr] <= asm_buf;
-    end
-  end
+  // -------------------------------------------------------------------------
+  // SRAM Instantiation: Single Port (1RW)
+  // -------------------------------------------------------------------------
+  
+  sram_sp #(
+    .DATA_WIDTH(256),
+    .DEPTH(16)
+  ) u_geom_mem (
+    .clk  (clk),
+    .ce_n (1'b0),                  // Always enabled
+    .we_n (~sram_we),              // Active low write enable
+    .addr (sram_we ? sram_wr_addr : abs_row_addr),
+    .din  (asm_buf),
+    .dout (rdata_o)
+  );
 
   // -------------------------------------------------------------------------
-  // Read Logic (SGU)
+  // Read Logic (Address Calc)
   // -------------------------------------------------------------------------
 
   always_comb begin
@@ -107,16 +108,6 @@ module local_geom_sram
     // Start Row of Link + Relative Row Index
     abs_row_addr = llut[link_id_i].start_row + row_idx_i[3:0];
     count_o      = llut[link_id_i].count;
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      rdata_o <= '0;
-    end else begin
-      if (read_req_i) begin
-        rdata_o <= mem[abs_row_addr];
-      end
-    end
   end
 
 endmodule

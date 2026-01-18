@@ -66,11 +66,22 @@ async def configure_iiwa(dut, env):
         t_f = [float_to_q2_14(x) for x in t] 
         is_last = (i == 6)
         
-        # Packing: 8 words per link
+        # Packing: 7 words per link (Optimized for 224-bit SRAM)
+        # Word 0: r00, r01
+        # Word 1: r02, r10
+        # Word 2: r11, r12
+        # Word 3: r20, r21
+        # Word 4: r22, tx
+        # Word 5: ty,  tz
+        # Word 6: Flags
+        
         words = [
-            (r_f[0] << 16) | r_f[1], (r_f[2] << 16) | r_f[3], (r_f[4] << 16) | r_f[5],
-            (r_f[6] << 16) | r_f[7], (r_f[8] << 16),
-            (t_f[0] << 16) | t_f[1], (t_f[2] << 16),
+            (r_f[0] << 16) | (r_f[1] & 0xFFFF),
+            (r_f[2] << 16) | (r_f[3] & 0xFFFF),
+            (r_f[4] << 16) | (r_f[5] & 0xFFFF),
+            (r_f[6] << 16) | (r_f[7] & 0xFFFF),
+            (r_f[8] << 16) | (t_f[0] & 0xFFFF),
+            (t_f[1] << 16) | (t_f[2] & 0xFFFF),
             (1 << 31) | (int(is_last) << 30) | (axis_type << 28) | (i << 24)
         ]
         

@@ -41,14 +41,8 @@ module quu
   logic [ 3:0]      lane_write_en;
 
   // Per-Lane FIFOs
-  typedef struct packed {
-    logic       collision;
-    logic [2:0] bank;
-    logic [8:0] addr;
-  } update_req_t;
-
-  update_req_t [3:0] fifo_wdata;
-  update_req_t [3:0] fifo_rdata;
+  quu_update_req_t [3:0] fifo_wdata;
+  quu_update_req_t [3:0] fifo_rdata;
   logic        [3:0] fifo_we;
   logic        [3:0] fifo_re;
   logic        [3:0] fifo_full;
@@ -59,7 +53,7 @@ module quu
   logic        [1:0] grant_idx;
   logic              grant_valid;
   logic              fsm_ready_for_next;
-  update_req_t       active_req_in;
+  quu_update_req_t   active_req_in;
 
   // RMW FSM
   typedef enum logic [1:0] {
@@ -71,7 +65,7 @@ module quu
 
   state_t            state;
   state_t            next_state;  // Moved next_state declaration up
-  update_req_t       current_op;
+  quu_update_req_t   current_op;
   logic        [7:0] old_cnts;
 
   // Combinational Logic for Counters

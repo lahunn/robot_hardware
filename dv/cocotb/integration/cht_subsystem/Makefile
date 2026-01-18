@@ -3,7 +3,7 @@
 SIM ?= verilator
 TOPLEVEL_LANG ?= verilog
 
-EXTRA_ARGS += --trace --trace-structs --Wno-fatal
+EXTRA_ARGS += --trace --trace-structs --Wno-fatal --timing
 
 # Use absolute paths for sources
 VERILOG_SOURCES = $(shell cat cht_integration.f)

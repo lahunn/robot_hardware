@@ -33,31 +33,19 @@ module fk_engine
   // =========================================================================
   localparam int MAX_LINKS_URDF = 16;
 
-  typedef enum logic [1:0] {
-    AXIS_X     = 2'b00,
-    AXIS_Y     = 2'b01,
-    AXIS_Z     = 2'b10,
-    AXIS_FIXED = 2'b11
-  } axis_t;
-
-  typedef struct packed {
-    fp16_q214_t r00,         r01, r02;
-    fp16_q214_t r10,         r11, r12;
-    fp16_q214_t r20,         r21, r22;
-    fp16_q214_t tx,          ty,  tz;
-    logic       active;
-    logic       is_last;
-    axis_t      axis_type;
-    logic [3:0] joint_idx;
-    logic       invert_axis;
-  } link_param_t;
-
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
 
-  // Config Memory: 256-bit wide, Depth 16 (Stores 16 Links)
-  logic          [255:0]      urdf_mem             [0:15];
+  // Config Assembly Buffer (224-bit)
+  logic          [223:0]      asm_buf;
+  logic          [  3:0]      sram_wr_addr;
+  logic                       sram_we_n;  // Active low
+  logic          [223:0]      sram_wdata;
+
+  // SRAM Interface
+  logic                       sram_re_n;  // Active low
+  logic          [223:0]      sram_rdata;
 
   // Input FIFO Signals
   logic                       in_fifo_full;
@@ -72,13 +60,13 @@ module fk_engine
   logic          [  3:0]      fetched_link_idx;
   logic                       ser_busy;
   logic                       pipe_stall;
-  link_param_t                fetched_param; // Latched output from Sync Read
+  link_param_t                fetched_param;  // Latched output from Sync Read
   logic          [ 15:0]      trig_theta_in;
 
   // Pipeline Delay Signals
   logic          [  4:0][3:0] pipe_link_idx;
   logic          [  4:0]      pipe_valid;
-  link_param_t   [  4:0]      pipe_param;    // Pipeline parameters
+  link_param_t   [  4:0]      pipe_param;  // Pipeline parameters
 
   // Trig Unit Signals
   logic signed [15:0] trig_s_out, trig_c_out;
@@ -102,34 +90,42 @@ module fk_engine
   logic       [3:0]      out_link_id_reg;
   logic                  out_last_link_reg;
   logic                  trig_accept;
-  
+
   // =========================================================================
   // Helper Functions
   // =========================================================================
-  // Pure combinational logic to unpack 256-bit wide word into link_param_t
-  function automatic link_param_t unpack_link_config(input logic [255:0] raw_packed);
-    logic [31:0] raw [0:7];
-    link_param_t p;
-    // Unpack 256 bits into 8x32 words for easier mapping
-    for (int k=0; k<8; k++) raw[k] = raw_packed[k*32 +: 32];
-    
+  // Pure combinational logic to unpack 224-bit wide word into link_param_t
+  // Optimized packing: 7 words x 32 bits
+  function automatic link_param_t unpack_link_config(input logic [223:0] raw_packed);
+    logic        [31:0] raw[0:6];
+    link_param_t        p;
+    // Unpack 224 bits into 7x32 words
+    for (int k = 0; k < 7; k++) raw[k] = raw_packed[k*32+:32];
+
+    // Word 0
     p.r00         = raw[0][31:16];
     p.r01         = raw[0][15:0];
+    // Word 1
     p.r02         = raw[1][31:16];
     p.r10         = raw[1][15:0];
+    // Word 2
     p.r11         = raw[2][31:16];
     p.r12         = raw[2][15:0];
+    // Word 3
     p.r20         = raw[3][31:16];
     p.r21         = raw[3][15:0];
+    // Word 4: Packed r22 and tx
     p.r22         = raw[4][31:16];
-    p.tx          = raw[5][31:16];
-    p.ty          = raw[5][15:0];
-    p.tz          = raw[6][31:16];
-    p.active      = raw[7][31];
-    p.is_last     = raw[7][30];
-    p.axis_type   = axis_t'(raw[7][29:28]);
-    p.joint_idx   = raw[7][27:24];
-    p.invert_axis = raw[7][23];
+    p.tx          = raw[4][15:0];
+    // Word 5: Packed ty and tz
+    p.ty          = raw[5][31:16];
+    p.tz          = raw[5][15:0];
+    // Word 6: Flags
+    p.active      = raw[6][31];
+    p.is_last     = raw[6][30];
+    p.axis_type   = axis_t'(raw[6][29:28]);
+    p.joint_idx   = raw[6][27:24];
+    p.invert_axis = raw[6][23];
     return p;
   endfunction
 
@@ -141,7 +137,7 @@ module fk_engine
 
   assign trig_accept         = ser_busy && trig_ready_out && !pipe_stall;
   assign in_fifo_re          = trig_accept && (fetched_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1));
-  
+
   // Consumer param comes from the end of the pipeline
   assign cons_valid          = pipe_valid[4];
   assign cons_link_idx       = pipe_link_idx[4];
@@ -157,31 +153,78 @@ module fk_engine
   assign is_idle_o           = in_fifo_empty && !ser_busy && !acc_valid;
 
   // =========================================================================
+  // SRAM Macro Instantiation: Single Port (1RW)
+  // =========================================================================
+  logic [3:0] sram_addr;
+  logic       sram_ce_n;
+
+  // Read when idle (prefetch 0) OR when pipeline advances (trig_accept)
+  assign sram_re_n           = !((!ser_busy) || trig_accept);
+
+  // Address Mux: Write has priority (though they are mutually exclusive in practice)
+  assign sram_addr = (!sram_we_n) ? sram_wr_addr : link_cnt;
+  // Chip Enable: Active low. Enable if write pulse OR read request
+  assign sram_ce_n = sram_we_n && sram_re_n;
+
+  sram_sp #(
+    .DATA_WIDTH(224),
+    .DEPTH     (16)
+  ) u_urdf_mem (
+    .clk (clk),
+    .ce_n(sram_ce_n),
+    .we_n(sram_we_n),
+    .addr(sram_addr),
+    .din (sram_wdata),
+    .dout(sram_rdata)
+  );
+
+  // =========================================================================
   // Synchronous Logic: SRAM Read (Simulated Sync Read)
   // =========================================================================
+
+  // Connect SRAM output directly to logic (SRAM has internal output register)
+  assign fetched_param = unpack_link_config(sram_rdata);
+
   always_ff @(posedge clk) begin
-    // Direct wide read from 256-bit memory
-    fetched_param    <= unpack_link_config(urdf_mem[link_cnt]);
-    fetched_link_idx <= link_cnt;
+    // Align link index with SRAM read latency (1 cycle)
+    if (!ser_busy || trig_accept) begin
+      fetched_link_idx <= link_cnt;
+    end
   end
 
   // =========================================================================
-  // Sequential Logic: Config Memory Write
+  // Sequential Logic: Config Memory Write (Assembly Buffer)
   // =========================================================================
-  always_ff @(posedge clk) begin
-    if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      // Calculate row index (0..31) and sub-word index (0..7)
-      // Base 0x100. 32 bytes per row.
-      logic [4:0] row_idx;
-      logic [2:0] word_idx;
-      
-      row_idx  = 5'((cfg_addr_i - 12'h100) >> 5);
-      word_idx = cfg_addr_i[4:2]; // (addr % 32) / 4
-      
-      // Safety check: urdf_mem is depth 16
-      if (row_idx < 16) begin
-        // Partial write to 256-bit word
-        urdf_mem[row_idx[3:0]][word_idx*32 +: 32] <= cfg_wdata_i;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      sram_we_n    <= 1'b1;
+      sram_wr_addr <= '0;
+      sram_wdata   <= '0;
+      asm_buf      <= '0;
+    end else begin
+      sram_we_n <= 1'b1;  // Default inactive
+
+      if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
+        // Base 0x100. 
+        // Use address bits [4:2] to determine word index (0-7, but only 0-6 used)
+        logic [2:0] word_idx;
+        word_idx = cfg_addr_i[4:2];  // (addr % 32) / 4
+
+        // Write to buffer
+        asm_buf[word_idx*32+:32] <= cfg_wdata_i;
+
+        // Trigger write on the last word (offset 6) - Note: 7 words (0-6)
+        if (word_idx == 3'd6) begin
+          // Row Address: (Addr - 0x100) / 32 bytes per row
+          sram_wr_addr <= 4'((cfg_addr_i - 12'h100) >> 5);
+          sram_wdata   <= {cfg_wdata_i, asm_buf[191:0]};  // Combine current word with buffer
+          sram_we_n    <= 1'b0;  // Pulse write
+
+          // synthesis translate_off
+          $display("[FK_CFG] WR Link=%0d Data=%h (Last=%b Active=%b)", 4'((cfg_addr_i - 12'h100) >> 5), {
+                   cfg_wdata_i, asm_buf[191:0]}, cfg_wdata_i[30], cfg_wdata_i[31]);
+          // synthesis translate_on
+        end
       end
     end
   end
@@ -237,19 +280,19 @@ module fk_engine
           if (!in_fifo_empty) begin
             ser_busy <= 1'b1;
             // Prep link 1 (fetched has link 0)
-            link_cnt <= 1; 
+            link_cnt <= 1;
           end else begin
-             link_cnt <= 0; // Keep fetching 0
+            link_cnt <= 0;  // Keep fetching 0
           end
         end else begin
           if (trig_accept) begin
             // Check if the link we just processed (fetched_param) was the last one
             if (fetched_param.is_last) begin
-               ser_busy <= 1'b0;
-               link_cnt <= 0; // Pre-fetch Link 0 for next robot
+              ser_busy <= 1'b0;
+              link_cnt <= 0;  // Pre-fetch Link 0 for next robot
             end else begin
-               // Move to next link
-               link_cnt <= link_cnt + 1;
+              // Move to next link
+              link_cnt <= link_cnt + 1;
             end
           end
         end
@@ -271,13 +314,13 @@ module fk_engine
       pipe_param    <= '{default: '0};
     end else if (!pipe_stall) begin
       pipe_valid    <= {pipe_valid[3:0], trig_accept};
-      
+
       // Use fetched_link_idx which is aligned with fetched_param
       pipe_link_idx <= {pipe_link_idx[3:0], fetched_link_idx};
-      
+
       // Load pipe_param[0] from fetched_param
       pipe_param[0] <= fetched_param;
-      for(int k=1; k<5; k++) pipe_param[k] <= pipe_param[k-1];
+      for (int k = 1; k < 5; k++) pipe_param[k] <= pipe_param[k-1];
     end
   end
 

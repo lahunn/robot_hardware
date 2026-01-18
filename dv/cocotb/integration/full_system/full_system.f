@@ -3,6 +3,8 @@
 ../../../../gen_sram/generated_sram/sram_512x8/sram_512x8.v
 ../../../../gen_sram/generated_sram/sram_256x24/sram_256x24.v
 ../../../../rtl/common/sram_models/sram_1r1w_async.sv
+../../../../rtl/common/sram_models/sram_sp.sv
+../../../../rtl/common/sram_models/sram_sdp.sv
 ../../../../rtl/common/sync_fifo.sv
 ../../../../rtl/sgu/sin_cos_poly.sv
 ../../../../rtl/sgu/fk_engine.sv
@@ -13,7 +15,7 @@
 ../../../../rtl/predictor/prediction_logic.sv
 ../../../../rtl/predictor/predictor_subsystem.sv
 ../../../../rtl/dispatcher/priority_queue.sv
-../../../../rtl/dispatcher/asymmetric_fifo.sv
+../../../../rtl/dispatcher/sram_asymmetric_fifo.sv
 ../../../../rtl/dispatcher/dispatcher_unit.sv
 ../../../../rtl/quu/quu.sv
 ../../../../rtl/cdu/cdu_cluster_top.sv

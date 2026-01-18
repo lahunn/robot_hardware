@@ -62,13 +62,53 @@ package scopu_pkg;
   localparam int VERSION_ID = 32'h0100_0000;  // G_VERSION reset value
 
   // -------------------------------------------------------------------------
-  // 3. Data Types & Structs (per spec 4.3/4.5)
+  // 3. Shared Enums & Helper Types
+  // -------------------------------------------------------------------------
+  typedef enum logic [1:0] {
+    AXIS_X     = 2'b00,
+    AXIS_Y     = 2'b01,
+    AXIS_Z     = 2'b10,
+    AXIS_FIXED = 2'b11
+  } axis_t;
+
+  // -------------------------------------------------------------------------
+  // 4. Data Types & Structs (per spec 4.3/4.5)
   // -------------------------------------------------------------------------
 
   // Input joint angles packet (112b)
   typedef struct packed {
     fp16_q313_t [JOINT_DOF-1:0] angles;  // packed: [6:0] of [15:0]
   } joint_angles_t;
+
+  // Link Configuration (FK Parameters)
+  typedef struct packed {
+    fp16_q214_t            r00,      r01, r02;
+    fp16_q214_t            r10,      r11, r12;
+    fp16_q214_t            r20,      r21, r22;
+    fp16_q214_t            tx,       ty,  tz;
+    logic                  active;
+    logic                  is_last;
+    axis_t                 axis_type;
+    logic [LINK_IDX_W-1:0] joint_idx;
+    logic                  invert_axis;
+  } link_param_t;
+
+  // Link Look-Up Table (LLUT) Entry
+  typedef struct packed {
+    logic [3:0] start_row;  // 0-15 (SRAM row index)
+    logic [5:0] count;      // 0-63 (Total spheres)
+  } llut_entry_t;
+
+  // Optimized Pose Struct for Pipeline (Removes 9x16b Rotation Matrix)
+  typedef struct packed {
+    fp16_q214_t            tx, ty, tz;
+    logic [LINK_IDX_W-1:0] link_id;
+  } pose_min_t;
+
+  // Local Sphere Data (as stored in wide geom SRAM)
+  typedef struct packed {
+    fp16_q214_t r2, cz, cy, cx;
+  } sgu_local_sphere_t;
 
   // Pose packet: 3x3 R + t + link_id (row-major)
   typedef struct packed {
@@ -109,6 +149,16 @@ package scopu_pkg;
     logic [4:0]              _padding;    // Align to 80 bits (10 bytes)
   } cdu_task_t;
 
+  // CDU Traversal Stack Entry
+  typedef struct packed {
+    logic [7:0]   node_addr;
+    fp16_q214_t   cx,              cy, cz;
+    logic [2:0]   level;
+    logic [3:0]   next_child_idx;
+    logic [3:0]   popcount_offset;
+    octree_node_t node_data;
+  } cdu_stack_entry_t;
+
   // CDU internal result packet
   typedef struct packed {
     logic                    collision;
@@ -136,5 +186,12 @@ package scopu_pkg;
     fp16_q214_t min_y, max_y;
     fp16_q214_t min_z, max_z;
   } aabb_t;
+
+  // QUU Update Request
+  typedef struct packed {
+    logic       collision;
+    logic [2:0] bank;
+    logic [8:0] addr;
+  } quu_update_req_t;
 
 endpackage

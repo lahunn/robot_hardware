@@ -79,9 +79,10 @@ module dispatcher_unit
     .valid_o(q_coll_valid)
   );
 
-  // Low Priority Queue (Non-Collision / Bulk)
-  asymmetric_fifo #(
-    .INPUT_WIDTH(PARALLELISM)
+  // Low Priority Queue (Non-Collision / Bulk) - High Capacity SRAM
+  sram_asymmetric_fifo #(
+    .INPUT_WIDTH(PARALLELISM),
+    .DEPTH(256)
   ) u_q_noncoll (
     .clk        (clk),
     .rst_n      (rst_n),

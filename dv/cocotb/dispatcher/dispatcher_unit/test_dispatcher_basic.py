@@ -119,8 +119,9 @@ async def test_dispatcher_basic(dut):
     # Enable draining for partial batch
     dut.all_preds_done_i.value = 1
 
-    # Wait for FIFO
-    await RisingEdge(dut.clk)
+    # Wait for FIFO latency (SRAM read + pipeline)
+    for _ in range(3):
+        await RisingEdge(dut.clk)
 
     # Enable CDU 1 and 2
     dut.cdu_ready_i.value = 0b0110  # CDU 1 and 2 ready

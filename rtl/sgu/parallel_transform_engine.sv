@@ -35,11 +35,7 @@ module parallel_transform_engine
     // =========================================================================
     // Internal Signal Definitions
     // =========================================================================
-    typedef struct packed {
-        fp16_q214_t r2, cz, cy, cx; 
-    } local_pkg_t;
-
-    local_pkg_t [3:0]       local_spheres;
+    sgu_local_sphere_t [3:0] local_spheres;
 
     // Pipeline Stage 1
     logic signed [31:0]     mul_x [3:0][2:0];
@@ -47,7 +43,8 @@ module parallel_transform_engine
     logic signed [31:0]     mul_z [3:0][2:0];
     logic        [3:0]      v_s1;
     logic [SPHERE_IDX_W-1:0] base_idx_s1;
-    pose_t                   pose_s1;
+    
+    pose_min_t               pose_s1;
     fp16_q214_t [3:0]        r2_s1;
 
     // Pipeline Stage 2
@@ -56,7 +53,7 @@ module parallel_transform_engine
     logic signed [31:0]     rot_z_s2 [3:0];
     logic        [3:0]      v_s2;
     logic [SPHERE_IDX_W-1:0] base_idx_s2;
-    pose_t                   pose_s2;
+    pose_min_t               pose_s2;
     fp16_q214_t [3:0]        r2_s2;
 
     // -------------------------------------------------------------------------
@@ -72,19 +69,20 @@ module parallel_transform_engine
     // Stage 1: Multiplication
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            v_s1 <= '0; base_idx_s1 <= '0; pose_s1 <= '0; r2_s1 <= '{default: '0};
+            v_s1 <= '0; base_idx_s1 <= '0; pose_s1 <= '{default: '0}; r2_s1 <= '{default: '0};
             for(int i=0; i<4; i++) for(int j=0; j<3; j++) begin
                 mul_x[i][j] <= '0; mul_y[i][j] <= '0; mul_z[i][j] <= '0;
             end
         end else if (!soft_rst_n_i) begin
-            v_s1 <= '0; base_idx_s1 <= '0; pose_s1 <= '0; r2_s1 <= '{default: '0};
+            v_s1 <= '0; base_idx_s1 <= '0; pose_s1 <= '{default: '0}; r2_s1 <= '{default: '0};
             for(int i=0; i<4; i++) for(int j=0; j<3; j++) begin
                 mul_x[i][j] <= '0; mul_y[i][j] <= '0; mul_z[i][j] <= '0;
             end
         end else if (ready_i) begin
             v_s1        <= valid_mask_i & {4{valid_i}};
             base_idx_s1 <= base_sphere_idx_i;
-            pose_s1     <= pose_i; 
+            // Pack only needed fields: Translation + ID
+            pose_s1     <= '{tx: pose_i.tx, ty: pose_i.ty, tz: pose_i.tz, link_id: pose_i.link_id}; 
             for (int i=0; i<4; i++) begin
                 r2_s1[i] <= local_spheres[i].r2;
                 mul_x[i][0] <= pose_i.r00 * local_spheres[i].cx;
@@ -103,12 +101,12 @@ module parallel_transform_engine
     // Stage 2: Summation
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            v_s2 <= '0; base_idx_s2 <= '0; pose_s2 <= '0; r2_s2 <= '{default: '0};
+            v_s2 <= '0; base_idx_s2 <= '0; pose_s2 <= '{default: '0}; r2_s2 <= '{default: '0};
             for(int i=0; i<4; i++) begin
                 rot_x_s2[i] <= '0; rot_y_s2[i] <= '0; rot_z_s2[i] <= '0;
             end
         end else if (!soft_rst_n_i) begin
-            v_s2 <= '0; base_idx_s2 <= '0; pose_s2 <= '0; r2_s2 <= '{default: '0};
+            v_s2 <= '0; base_idx_s2 <= '0; pose_s2 <= '{default: '0}; r2_s2 <= '{default: '0};
             for(int i=0; i<4; i++) begin
                 rot_x_s2[i] <= '0; rot_y_s2[i] <= '0; rot_z_s2[i] <= '0;
             end

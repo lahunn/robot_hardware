@@ -59,18 +59,10 @@ module cdu_core
   // -------------------------------------------------------------------------
   // Stack & Traversal Context
   // -------------------------------------------------------------------------
-  typedef struct packed {
-    logic [7:0]   node_addr;
-    fp16_q214_t   cx,              cy, cz;
-    logic [2:0]   level;
-    logic [3:0]   next_child_idx;
-    logic [3:0]   popcount_offset;
-    octree_node_t node_data;
-  } stack_entry_t;
 
-  stack_entry_t       stack                                                [CDU_STACK_DEPTH-1:0];
+  cdu_stack_entry_t   stack                                                [CDU_STACK_DEPTH-1:0];
   logic         [3:0] sp;  // Stack Pointer (4-bit to include overflow bit)
-  stack_entry_t       curr;  // Current Traversal State
+  cdu_stack_entry_t   curr;  // Current Traversal State
   cdu_task_t          task_reg;
   logic               is_collision;
 
