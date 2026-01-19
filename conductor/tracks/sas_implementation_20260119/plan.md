@@ -1,14 +1,14 @@
 # Implementation Plan: Spatially Aware Scheduler (SAS)
 
-## Phase 1: Analysis and Cleanup
+## Phase 1: Analysis and Cleanup [checkpoint: 3791986]
 - [x] Task: Analyze existing `axi_wrapper` and top-level IO.
     - [x] Read `rtl/top/s_copu_top.sv` and `rtl/axi_wrapper.sv`.
     - [x] Document the current IO signals and their purpose.
-- [~] Task: Remove `axi_wrapper`.
-    - [ ] Create a backup/branch.
-    - [ ] Delete `rtl/axi_wrapper.sv`.
-    - [ ] Modify `rtl/top/s_copu_top.sv` to expose the core interfaces (SGU input, result output) directly or prepare them for SAS connection.
-- [ ] Task: Conductor - User Manual Verification 'Phase 1: Analysis and Cleanup' (Protocol in workflow.md)
+- [x] Task: Remove `axi_wrapper`.
+    - [x] Create a backup/branch.
+    - [x] Delete `rtl/axi_wrapper.sv`.
+    - [x] Modify `rtl/top/s_copu_top.sv` to expose the core interfaces (SGU input, result output) directly or prepare them for SAS connection.
+- [x] Task: Conductor - User Manual Verification 'Phase 1: Analysis and Cleanup' (Protocol in workflow.md)
 
 ## Phase 2: SAS RTL Implementation
 - [ ] Task: Implement SAS Data Processing Unit.
