@@ -11,20 +11,20 @@
 - [x] Task: Conductor - User Manual Verification 'Phase 1: Analysis and Cleanup' (Protocol in workflow.md)
 
 ## Phase 2: SAS RTL Implementation
-- [ ] Task: Implement SAS Data Processing Unit.
-    - [ ] Define module interface (metadata input, configuration).
-    - [ ] Implement command parsing logic.
-- [ ] Task: Implement SAS CD Query Generator (MCSP Logic).
-    - [ ] Implement the Coarse-step state machine (step size 8).
-    - [ ] Implement the Inter-motion parallelism logic (group size 16).
-    - [ ] Write cocotb unit test for Query Generator to verify scheduling order.
-- [ ] Task: Implement SAS Result Processing Unit.
-    - [ ] Implement result aggregation logic.
-    - [ ] Implement early-exit logic for "Feasibility" and "Connectivity" modes.
-- [ ] Task: Assemble `sas_top`.
-    - [ ] Connect DPU, Query Generator, and Result Processor.
-    - [ ] Add internal SRAM/Register file for motion storage.
-- [ ] Task: Conductor - User Manual Verification 'Phase 2: SAS RTL Implementation' (Protocol in workflow.md)
+- [x] Task: Implement SAS Data Processing Unit.
+    - [x] Define module interface (metadata input, configuration).
+    - [x] Implement command parsing logic.
+- [x] Task: Implement SAS CD Query Generator (MCSP Logic).
+    - [x] Implement the Coarse-step state machine (step size 8).
+    - [x] Implement the Inter-motion parallelism logic (group size 16).
+    - [x] Write cocotb unit test for Query Generator to verify scheduling order.
+- [x] Task: Implement SAS Result Processing Unit.
+    - [x] Implement result aggregation logic.
+    - [x] Implement early-exit logic for "Feasibility" and "Connectivity" modes.
+- [x] Task: Assemble `sas_top`.
+    - [x] Connect DPU, Query Generator, and Result Processor.
+    - [x] Add internal SRAM/Register file for motion storage.
+- [x] Task: Conductor - User Manual Verification 'Phase 2: SAS RTL Implementation' (Protocol in workflow.md)
 
 ## Phase 3: System Integration
 - [ ] Task: Integrate SAS into `s_copu_top`.
