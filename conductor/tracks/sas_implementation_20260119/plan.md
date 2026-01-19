@@ -1,6 +1,6 @@
 # Implementation Plan: Spatially Aware Scheduler (SAS)
 
-## Phase 1: Analysis and Cleanup [checkpoint: 3791986]
+## Phase 1: Analysis and Cleanup [checkpoint: 51e8c7a]
 - [x] Task: Analyze existing `axi_wrapper` and top-level IO.
     - [x] Read `rtl/top/s_copu_top.sv` and `rtl/axi_wrapper.sv`.
     - [x] Document the current IO signals and their purpose.
