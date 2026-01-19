@@ -71,7 +71,7 @@ S-COPU 作为一个 AXI 从设备挂载于系统总线上，内部包含三个�
 | **Map Format**    | Linear Octree (Compressed) | 24-bit Node, Dadu-P Style  |
 | **Precision**     | 16-bit Fixed-Point (Q2.14)  | $\epsilon \approx 0.06mm$  |
 | **Max Frequency** | **800 MHz** (ASIC 28nm)    | **250 MHz** (FPGA Zynq)    |
-| **Memory Size**   | **~8.2 KB** Total SRAM     | SGU(0.5)+CHT(4)+CDU(3)+FIFOs(0.7)|
+| **Memory Size**   | **~10.7 KB** Total SRAM    | SGU(1.1)+CHT(4)+CDU(3)+Dispatcher(2.6)|
 | **Throughput**    | **> 400 MQPS** (Est.)      | Million Queries Per Second |
 | **Power Target**  | **< 50 mW**                | High Energy Efficiency     |
 | **Interface**     | AXI4-Lite + Interrupt      | Easy SoC Integration       |
@@ -303,11 +303,13 @@ typedef struct packed {
 
 ```
 typedef struct packed {
-    logic [15:0] cx, cy, cz;     // 球心坐标 (用于 QUU 哈希)
-    logic        is_coll;        // 碰撞标志
-    logic [5:0]  sphere_id;      // 任务追踪 ID
+    logic        collision;      // 碰撞标志 (1=Collision, 0=Safe)
+    logic [5:0]  sphere_idx;     // 任务追踪 ID
+    logic [15:0] cx;             // 球心坐标 X (用于 QUU 哈希)
+    logic [15:0] cy;             // 球心坐标 Y
+    logic [15:0] cz;             // 球心坐标 Z
 } cdu_result_t;
-// Total Width: 3*16 + 1 + 6 = 55 bits
+// Total Width: 1 + 6 + 3*16 = 55 bits
 ```
 
 ### 4.3.5 CDU Task Packet (`cdu_task_t`)
@@ -1073,9 +1075,9 @@ Architect's Note:
   - **Rate**: 1 Read / Cycle.
   - **Function**: 向 Dispatcher 提供标准的标量数据流。FIFO 内部控制器自动处理“写 1 行 = 4 个条目”的地址映射，使得后端看来这就是一个深度更深的普通 FIFO。
 - **Capacity**:
-  - **Write Depth**: **16 Lines**.
-  - **Read Depth**: **64 Entries** (Equivalent).
-  - *Rationale*: 由于 `MAX_SPHERES` 为 64，此深度足以缓存整个批次的所有任务，实现前端与后端的完全解耦。
+  - **Write Depth**: **64 Lines**.
+  - **Read Depth**: **256 Entries** (Equivalent).
+  - *Rationale*: 此深度足以缓存整个批次的所有任务，实现前端与后端的完全解耦。
 
 #### 2. Validity Handling (有效性处理)
 
@@ -2126,11 +2128,11 @@ S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准
 | **Memory Block**  | **Configuration** | **Size (KB)** | **Quantity** | **Total Size (KB)** | **Notes**             |
 | ----------------- | ----------------- | ------------- | ------------ | ------------------- | --------------------- |
 | **DEM (Map)**     | 256 x 24-bit      | 0.75 KB       | 4            | **3 KB**            | 分布式环境存储        |
-| **CHT (History)** | 4096 x 8-bit      | 4 KB          | 1            | **4 KB**            | 碰撞历史表 (Hash Map) |
-| **SGU SRAM**      | 16 x 256-bit      | 0.5 KB        | 1            | **0.5 KB**          | 局部几何参数存储      |
+| **CHT (History)** | 512 x 8-bit       | 0.5 KB        | 8            | **4 KB**            | 碰撞历史表 (8 Banks)  |
+| **SGU Storage**   | 16 x (256+224)b   | 1.1 KB        | 1            | **1.1 KB**          | 几何参数与URDF配置    |
 | **Q_COLL**        | 8 x 80-bit        | ~0.1 KB       | 1            | **0.1 KB**          | 高优先级任务队列      |
-| **Q_NONCOLL**     | 16 x 320-bit      | ~0.6 KB       | 1            | **0.6 KB**          | 高吞吐安全队列        |
-| **Total**         |                   |               |              | **~ 8.2 KB**        | **极低 (Very Low)**   |
+| **Q_NONCOLL**     | 256 x 320-bit     | 10 KB         | 1            | **10 KB**           | 高吞吐安全队列        |
+| **Total**         |                   |               |              | **~ 18.2 KB**       | **极低 (Very Low)**   |
 
 *分析*: 整个加速器的 SRAM 用量极小，甚至远小于典型 CPU 的 L1 Cache (32KB)，这意味着成本极低。
 

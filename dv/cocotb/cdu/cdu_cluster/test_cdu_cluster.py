@@ -67,21 +67,6 @@ async def test_cdu_cluster_direct(dut):
     dut.cfg_we_i.value = 0
     await RisingEdge(dut.clk)
 
-    # Verification of DEM loading (Backdoor)
-    dut._log.info("Verifying DEM Content...")
-    # Access Core 0 DEM. Path depends on simulator hierarchy.
-    # Verilator flattens: Vtop.cdu_cluster_top.gen_cdu_cores[0].i_dem.u_sram.mem
-    # Cocotb access: dut.gen_cdu_cores[0].i_dem.u_sram.mem
-    try:
-        # Note: Depending on SRAM model, it might be 'mem' array or similar.
-        # Checking first value (root node)
-        expected_root = int("014001", 16) # From head of hex file
-        # We need to find the correct signal handle.
-        # For now, just print what we can find or rely on functional check.
-        pass 
-    except Exception as e:
-        dut._log.warning(f"Could not verify DEM backdoor: {e}")
-
     # 3. Dispatch Tasks
     # Core 0: Coll 1
     # Core 1: Safe

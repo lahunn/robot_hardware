@@ -1,10 +1,10 @@
 # Implementation Plan: Spatially Aware Scheduler (SAS)
 
 ## Phase 1: Analysis and Cleanup
-- [ ] Task: Analyze existing `axi_wrapper` and top-level IO.
-    - [ ] Read `rtl/top/s_copu_top.sv` and `rtl/axi_wrapper.sv`.
-    - [ ] Document the current IO signals and their purpose.
-- [ ] Task: Remove `axi_wrapper`.
+- [x] Task: Analyze existing `axi_wrapper` and top-level IO.
+    - [x] Read `rtl/top/s_copu_top.sv` and `rtl/axi_wrapper.sv`.
+    - [x] Document the current IO signals and their purpose.
+- [~] Task: Remove `axi_wrapper`.
     - [ ] Create a backup/branch.
     - [ ] Delete `rtl/axi_wrapper.sv`.
     - [ ] Modify `rtl/top/s_copu_top.sv` to expose the core interfaces (SGU input, result output) directly or prepare them for SAS connection.

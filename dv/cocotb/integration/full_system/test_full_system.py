@@ -216,9 +216,8 @@ async def test_full_system_integration(dut):
             (rf[2] << 16) | rf[3],
             (rf[4] << 16) | rf[5],
             (rf[6] << 16) | rf[7],
-            (rf[8] << 16),
-            (tf[0] << 16) | tf[1],
-            (tf[2] << 16),
+            (rf[8] << 16) | (tf[0] & 0xFFFF), 
+            (tf[1] << 16) | (tf[2] & 0xFFFF),
             (1 << 31) | (int(is_last) << 30) | (axis_type << 28) | (input_idx << 24),
         ]
 

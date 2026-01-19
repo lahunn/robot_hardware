@@ -82,7 +82,7 @@ module dispatcher_unit
   // Low Priority Queue (Non-Collision / Bulk) - High Capacity SRAM
   sram_asymmetric_fifo #(
     .INPUT_WIDTH(PARALLELISM),
-    .DEPTH(256)
+    .DEPTH      (64)
   ) u_q_noncoll (
     .clk        (clk),
     .rst_n      (rst_n),

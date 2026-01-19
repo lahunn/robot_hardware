@@ -42,13 +42,16 @@ module env_memory_wrapper
   // =========================================================================
   // SRAM Instantiation
   // =========================================================================
-  sram_256x24 u_sram (
-    .clk0 (clk),
-    .csb0 (sram_ce_n),
-    .web0 (sram_we_n),
-    .addr0(addr_i),
-    .din0 (wdata_i),
-    .dout0(sram_dout)
+  sram_sp #(
+    .DATA_WIDTH(24),
+    .DEPTH(256)
+  ) u_sram (
+    .clk (clk),
+    .ce_n(sram_ce_n),
+    .we_n(sram_we_n),
+    .addr(addr_i),
+    .din (wdata_i),
+    .dout(sram_dout)
   );
 
   // =========================================================================
