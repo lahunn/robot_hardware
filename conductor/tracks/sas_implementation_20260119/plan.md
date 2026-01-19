@@ -10,7 +10,7 @@
     - [x] Modify `rtl/top/s_copu_top.sv` to expose the core interfaces (SGU input, result output) directly or prepare them for SAS connection.
 - [x] Task: Conductor - User Manual Verification 'Phase 1: Analysis and Cleanup' (Protocol in workflow.md)
 
-## Phase 2: SAS RTL Implementation
+## Phase 2: SAS RTL Implementation [checkpoint: fb57524]
 - [x] Task: Implement SAS Data Processing Unit.
     - [x] Define module interface (metadata input, configuration).
     - [x] Implement command parsing logic.
