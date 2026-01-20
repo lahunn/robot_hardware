@@ -2,7 +2,7 @@
 // =============================================================================
 // File: sas_query_gen.sv
 // Description: SAS Query Generator. Implements MCSP scheduling logic.
-//              Optimized for Strided Scan (Coarse then Interleaved Fine).
+//              Dispatches to 4 independent S-COPU instances.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -25,11 +25,11 @@ module sas_query_gen
   output logic [SAS_POSE_IDX_W-1:0]             pose_rd_idx_o,
   input  joint_angles_t                         pose_rd_data_i,
 
-  // Interface to SGU (Stream Output)
-  output logic              sgu_valid_o,
-  input  logic              sgu_ready_i,
-  output joint_angles_t     sgu_angles_o,
-  output logic [7:0]        sgu_motion_id_o
+  // Interface to S-COPUs (4 parallel streams)
+  output logic [SAS_GROUP_SIZE-1:0]             sgu_valid_o,
+  input  logic [SAS_GROUP_SIZE-1:0]             sgu_ready_i,
+  output joint_angles_t                         sgu_angles_o,
+  output logic [7:0]                            sgu_motion_id_o 
 );
 
   // =========================================================================
@@ -37,22 +37,26 @@ module sas_query_gen
   // =========================================================================
   typedef enum logic [2:0] {
     IDLE,
-    ANCHOR_START, // Send Start Poses (Idx 0)
-    ANCHOR_END,   // Send End Poses (Idx Count-1)
-    SCAN,         // Strided Scan (Coarse then Fine)
+    ANCHOR_START,
+    ANCHOR_END,
+    SCAN,
     DONE
   } state_t;
 
   state_t state;
 
   // Iterators
-  logic [SAS_MOTION_IDX_W-1:0] m_cnt;      // Motion Counter (0 to M-1)
-  logic [2:0]                  offset_cnt; // Offset within Step (0 to S-1)
-  logic [5:0]                  base_cnt;   // Base Step (0, S, 2S...)
+  logic [SAS_MOTION_IDX_W-1:0] m_cnt;      // Motion Counter (0 to 3)
+  logic [2:0]                  offset_cnt; // Offset within Step (0 to 7)
+  logic [5:0]                  base_cnt;   // Base Step (0, 8, 16...)
   
   // Pipeline Registers (Stage 1 -> Stage 2)
-  logic        p1_valid;
-  logic [7:0]  p1_motion_id;
+  logic [SAS_GROUP_SIZE-1:0]   p1_valid;
+  logic [7:0]                  p1_motion_id;
+
+  // Flow Control
+  logic current_ready;
+  assign current_ready = sgu_ready_i[m_cnt];
 
   // =========================================================================
   // Next State Logic & Counters
@@ -73,8 +77,9 @@ module sas_query_gen
         end
 
         ANCHOR_START: begin
-          if (!p1_valid || sgu_ready_i) begin
-            if (m_cnt == SAS_GROUP_SIZE - 1) begin
+          // Only advance if the current slot can accept a new request
+          if (!p1_valid[m_cnt] || sgu_ready_i[m_cnt]) begin
+            if (m_cnt == SAS_GROUP_SIZE[1:0] - 1'b1) begin
               m_cnt <= '0;
               state <= ANCHOR_END;
             end else begin
@@ -84,10 +89,10 @@ module sas_query_gen
         end
 
         ANCHOR_END: begin
-          if (!p1_valid || sgu_ready_i) begin
-            if (m_cnt == SAS_GROUP_SIZE - 1) begin
+          if (!p1_valid[m_cnt] || sgu_ready_i[m_cnt]) begin
+            if (m_cnt == SAS_GROUP_SIZE[1:0] - 1'b1) begin
               m_cnt      <= '0;
-              offset_cnt <= '0; // Start with Coarse (Offset 0)
+              offset_cnt <= '0;
               base_cnt   <= '0;
               state      <= SCAN;
             end else begin
@@ -97,13 +102,11 @@ module sas_query_gen
         end
 
         SCAN: begin
-          if (!p1_valid || sgu_ready_i) begin
-            if (m_cnt == SAS_GROUP_SIZE - 1) begin
+          if (!p1_valid[m_cnt] || sgu_ready_i[m_cnt]) begin
+            if (m_cnt == SAS_GROUP_SIZE[1:0] - 1'b1) begin
               m_cnt <= '0;
-              // Advance Base (Inner scan loop)
               if (base_cnt + SAS_STEP_SIZE >= 64) begin
                 base_cnt <= '0;
-                // Advance Offset (Outer scan loop)
                 if (offset_cnt == SAS_STEP_SIZE - 1) begin
                   state <= DONE;
                 end else begin
@@ -137,7 +140,6 @@ module sas_query_gen
 
   assign curr_start_idx = motion_meta_i[m_cnt].start_idx;
   assign curr_count     = motion_meta_i[m_cnt].count;
-  // Motion is valid if configured AND not stopped by result processor
   assign curr_valid     = motion_valid_i[m_cnt] && !motion_stop_i[m_cnt];
 
   always_comb begin
@@ -159,9 +161,7 @@ module sas_query_gen
       end
       SCAN: begin
         req_pose_idx = base_cnt + {3'd0, offset_cnt};
-        // Check bounds and redundancy
         if (curr_valid && (req_pose_idx < curr_count)) begin
-           // Skip if it overlaps with Anchor Start (0) or End (Count-1)
            if (req_pose_idx != 0 && req_pose_idx != (curr_count - 1)) begin
              req_valid = 1'b1;
            end
@@ -174,21 +174,32 @@ module sas_query_gen
   assign pose_rd_idx_o = curr_start_idx + req_pose_idx;
 
   // =========================================================================
-  // Output Pipeline Stage (Latch Data from DPU)
+  // Output Pipeline Stage
   // =========================================================================
   logic req_issued;
-  assign req_issued = req_valid && (!p1_valid || sgu_ready_i);
+  // A request is issued if the FSM wants to and the target slot is available
+  assign req_issued = req_valid && (!p1_valid[m_cnt] || sgu_ready_i[m_cnt]);
   
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      p1_valid     <= 1'b0;
+      p1_valid     <= '0;
       p1_motion_id <= '0;
     end else begin
-      if (sgu_ready_i) begin
-        p1_valid     <= req_issued;
-        p1_motion_id <= motion_meta_i[m_cnt].motion_id;
-      end else if (!p1_valid) begin
-        p1_valid     <= req_issued;
+      // Corrected valid register logic:
+      // For each slot, it only updates if it's the target or if it's being cleared by downstream.
+      for (int i = 0; i < SAS_GROUP_SIZE; i++) begin
+        if (m_cnt == i[SAS_MOTION_IDX_W-1:0]) begin
+          // This is the active slot being generated
+          if (sgu_ready_i[i] || !p1_valid[i]) begin
+            p1_valid[i] <= req_issued;
+          end
+        end else if (sgu_ready_i[i]) begin
+          // Not the active slot, but downstream is clearing it
+          p1_valid[i] <= 1'b0;
+        end
+      end
+      
+      if (req_issued) begin
         p1_motion_id <= motion_meta_i[m_cnt].motion_id;
       end
     end

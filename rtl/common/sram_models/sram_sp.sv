@@ -43,7 +43,7 @@ module sram_sp #(
             );
         end
         else begin : gen_behavioral
-            // Fallback if no macro matches
+            // Fallback if no macro matches (including 16x256 and 16x224 which are better as regs)
             logic [DATA_WIDTH-1:0] mem [DEPTH];
             logic [DATA_WIDTH-1:0] dout_reg;
 

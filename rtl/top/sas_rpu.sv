@@ -1,7 +1,7 @@
 // Implementation Stage: SAS Functional
 // =============================================================================
 // File: sas_rpu.sv
-// Description: SAS Result Processing Unit. Aggregates results and handles Early Exit.
+// Description: SAS Result Processing Unit. Aggregates results from 4 S-COPUs.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -15,10 +15,10 @@ module sas_rpu
   // Control
   input  logic              batch_start_i,
 
-  // Result Stream (from CDU/Result Collector)
-  input  logic              result_valid_i,
-  input  logic [7:0]        result_motion_id_i,
-  input  logic              result_collision_i,
+  // Result Stream (from 4 S-COPUs)
+  input  logic [SAS_GROUP_SIZE-1:0] result_valid_i,
+  input  result_t [SAS_GROUP_SIZE-1:0] result_data_i,
+  // Note: Motion ID is implicit via index (S-COPU i handles Motion i)
 
   // Feedback to Query Generator
   output logic [SAS_GROUP_SIZE-1:0] motion_stop_o,
@@ -43,12 +43,11 @@ module sas_rpu
     end else begin
       if (batch_start_i) begin
         collision_mask <= '0;
-      end else if (result_valid_i && result_collision_i) begin
-        // Mark motion as collided
-        // Ensure motion_id is within range [0, SAS_GROUP_SIZE-1]
-        // In simulation, we might get garbage IDs if not careful, but HW is strict.
-        if (result_motion_id_i < SAS_GROUP_SIZE) begin
-           collision_mask[result_motion_id_i[SAS_MOTION_IDX_W-1:0]] <= 1'b1;
+      end else begin
+        for (int i = 0; i < SAS_GROUP_SIZE; i++) begin
+           if (result_valid_i[i] && result_data_i[i].collision) begin
+              collision_mask[i] <= 1'b1;
+           end
         end
       end
     end

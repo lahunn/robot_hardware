@@ -25,8 +25,54 @@ module sram_sdp #(
     output logic [DATA_WIDTH-1:0]       dout
 );
 
+`ifdef USE_SRAM_MACROS
+    generate
+        if (DATA_WIDTH == 320 && DEPTH == 64) begin : gen_macro_64x320
+            // Note: Assuming macro supports 1R1W. If macro is 1RW, 
+            // this needs a wrapper to handle ports.
+            sram_64x320 u_macro (
+                .clk0  (clk),
+                .csb0  (we_n),
+                .web0  (we_n),
+                .addr0 (waddr),
+                .din0  (din),
+                .clk1  (clk),
+                .csb1  (re_n),
+                .addr1 (raddr),
+                .dout1 (dout)
+            );
+        end
+        else if (DATA_WIDTH == 112 && DEPTH == 1024) begin : gen_macro_1024x112
+            sram_1024x112 u_macro (
+                .clk0  (clk),
+                .csb0  (we_n),
+                .web0  (we_n),
+                .addr0 (waddr),
+                .din0  (din),
+                .clk1  (clk),
+                .csb1  (re_n),
+                .addr1 (raddr),
+                .dout1 (dout)
+            );
+        end
+        else begin : gen_behavioral
+            logic [DATA_WIDTH-1:0] mem [DEPTH];
+            logic [DATA_WIDTH-1:0] dout_reg;
+
+            always_ff @(posedge clk) begin
+                if (!we_n) mem[waddr] <= din;
+                if (!re_n) dout_reg   <= mem[raddr];
+            end
+            assign dout = dout_reg;
+
+            initial begin
+                for (int i = 0; i < DEPTH; i++) mem[i] = '0;
+            end
+        end
+    endgenerate
+`else
   // =========================================================================
-  // Internal Memory Array
+  // Behavioral Model
   // =========================================================================
   logic [DATA_WIDTH-1:0] mem [DEPTH];
   logic [DATA_WIDTH-1:0] dout_reg;
@@ -57,5 +103,6 @@ module sram_sdp #(
   initial begin
     for (int i = 0; i < DEPTH; i++) mem[i] = '0;
   end
+`endif
 
 endmodule

@@ -27,10 +27,11 @@
 - [x] Task: Conductor - User Manual Verification 'Phase 2: SAS RTL Implementation' (Protocol in workflow.md)
 
 ## Phase 3: System Integration
-- [ ] Task: Integrate SAS into `s_copu_top`.
-    - [ ] Instantiate `sas_top` in `s_copu_top.sv`.
+- [~] Task: Integrate SAS with `s_copu_top` (Update Pipeline for Motion ID).
+    - [ ] Instantiate `sas_top` in `s_copu_top.sv` (Actually, use `sas_top` as new top).
     - [ ] Connect SAS outputs (poses) to SGU inputs.
     - [ ] Connect CDU/Result Collector outputs back to SAS Result Processor.
+    - [ ] Update `scopu_pkg.sv` and submodules to propagate `motion_id`.
 - [ ] Task: Update Verification Environment.
     - [ ] Update `dv/cocotb/integration/full_system/test_full_system.py` to drive the new SAS interface.
     - [ ] Update makefiles to include new SAS source files.

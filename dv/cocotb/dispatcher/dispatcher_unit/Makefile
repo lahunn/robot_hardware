@@ -9,7 +9,7 @@ EXTRA_ARGS += --trace --trace-structs --Wno-fatal
 VERILOG_SOURCES = $(shell cat dispatcher_unit.f)
 
 TOPLEVEL ?= dispatcher_unit
-MODULE ?= test_dispatcher_basic
+MODULE ?= test_dispatcher
 
 SIM_BUILD ?= sim_build
 COCOTB_RESULTS_FILE ?= $(SIM_BUILD)/results.xml

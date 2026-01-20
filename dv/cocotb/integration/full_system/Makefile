@@ -11,7 +11,7 @@ EXTRA_ARGS += -I$(PROJECT_ROOT)/rtl/include
 # Source Files
 VERILOG_SOURCES = $(shell cat full_system.f)
 
-TOPLEVEL = s_copu_axi_wrapper
+TOPLEVEL = sas_top
 MODULE = test_full_system
 
 SHELL := /bin/bash

@@ -64,28 +64,32 @@ module sas_dpu
   // 0x5040         : Command Register (Write 1 to start batch)
   // 0x5044         : Reset Pointers
   
+  // Make batch_start_o a combinational pulse for faster/more robust triggering
+  assign batch_start_o = cfg_we && (cfg_addr[15:0] == 16'h5040) && cfg_wdata[0];
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       motion_meta_reg  <= '0;
       motion_valid_reg <= '0;
       wr_ptr           <= '0;
-      batch_start_o    <= 1'b0;
     end else begin
-      batch_start_o <= 1'b0;
-      
       if (cfg_we) begin
+        // synthesis translate_off
+        if (cfg_addr[15:12] == 4'h5) begin
+          $display("T=%0t [DPU_CFG] Write Addr=%h Data=%h", $time, cfg_addr, cfg_wdata);
+        end
+        // synthesis translate_on
+
         case (cfg_addr[15:0])
           16'h5040: begin
-            batch_start_o <= cfg_wdata[0];
+            // Handled by combinational logic
           end
           16'h5044: begin
             wr_ptr           <= '0;
             motion_valid_reg <= '0;
           end
           default: begin
-            // Metadata writes: 0x5000 to 0x503C (aligned to 4 bytes)
-            // SAS_GROUP_SIZE is 4. ID is cfg_addr[3:2].
-            // Check if address is within range 0x5000 - 0x500F (Motions 0-3)
+            // Metadata writes: 0x5000 to 0x500F (aligned to 4 bytes)
             if (cfg_addr[15:4] == 12'h500) begin 
               motion_meta_reg[cfg_addr[3:2]] <= cfg_wdata;
               motion_valid_reg[cfg_addr[3:2]] <= 1'b1;
@@ -101,7 +105,7 @@ module sas_dpu
     end
   end
 
-  assign rx_ready       = 1'b1; // Always ready for now
+  assign rx_ready       = 1'b1; 
   assign motion_meta_o  = motion_meta_reg;
   assign motion_valid_o = motion_valid_reg;
 

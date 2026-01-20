@@ -121,6 +121,23 @@ module cdu_core
   // FSM Sequential Logic (3-Segment / Separate Datapath)
   // =========================================================================
 
+  // synthesis translate_off
+  always_ff @(posedge clk) begin
+    if (state != next_state) begin
+        $display("[CDU_DEBUG] T=%0t State: %s -> %s | SP=%d Level=%d NodeAddr=%h Status=%b Valid=%b", 
+                 $time, state.name(), next_state.name(), sp, curr.level, curr.node_addr, active_status, task_valid_i);
+    end
+    if (state == S_IDLE && task_valid_i && task_ready_o) begin
+        $display("[CDU_DEBUG] %m T=%0t New Task: Sphere=%d Link=%d R2=%h Pos=(%h, %h, %h)", 
+                 $time, task_payload_i.sphere_idx, task_payload_i.link_id, task_payload_i.radius_sq,
+                 task_payload_i.cx, task_payload_i.cy, task_payload_i.cz);
+    end
+    if (state == S_CHECK_RESULT && alu_intersect) begin
+        $display("[CDU_DEBUG] T=%0t INTERSECT! Level=%d Status=%b", $time, curr.level, active_status);
+    end
+  end
+  // synthesis translate_on
+
   // 1. State Register
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) state <= S_IDLE;

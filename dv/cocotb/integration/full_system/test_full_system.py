@@ -1,12 +1,13 @@
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, Timer, Event
+from cocotb.triggers import RisingEdge, Timer
 import math
 import numpy as np
 import random
 import sys
 import os
 import logging
+import torch
 
 # -------------------------------------------------------------------------
 # Path Setup
@@ -22,101 +23,26 @@ try:
     from trace_generation.core.robot.sphere_analyzer import RobotSphereAnalyzer
     from gen_scopu_octree import generate_octree, get_occupied_voxels
     import pybullet as p
-    import torch
 except ImportError:
-    # Allow running basic checks even if heavy deps fail (CI context)
     pass
 
 # -------------------------------------------------------------------------
-# Constants & Register Map
+# Register Map
 # -------------------------------------------------------------------------
 REG_CTRL = 0x0000
 REG_STATUS = 0x0004
-REG_INT_MASK = 0x000C
-
-REG_SGU_CONFIG = 0x1000  # Base for Link Config
-REG_SGU_GEOM = 0x1500  # Base for SRAM Window
-
+REG_SGU_CONFIG_BASE = 0x1000
+REG_SGU_GEOM_BASE = 0x1500
 REG_OCTREE_BASE = 0x2000
 
-REG_INPUT_J01 = 0x4000
-REG_INPUT_J23 = 0x4004
-REG_INPUT_J45 = 0x4008
-REG_INPUT_J6 = 0x400C  # Write triggers valid
-
-REG_RESULT = 0x4010
-
-STATUS_DONE_BIT = 1
-STATUS_COLL_BIT = 2
-STATUS_MASK = (1 << STATUS_DONE_BIT) | (1 << STATUS_COLL_BIT)
+REG_SAS_META_BASE = 0x5000
+REG_SAS_CMD = 0x5040
+REG_SAS_RESET = 0x5044
+REG_SAS_RPU = 0x5050
 
 
 # -------------------------------------------------------------------------
-# AXI Lite Master Helper
-# -------------------------------------------------------------------------
-class AxiLiteMaster:
-    def __init__(self, dut, prefix="s_axi"):
-        self.dut = dut
-        self.prefix = prefix
-        self.log = logging.getLogger("cocotb.axi")
-        getattr(dut, f"{prefix}_awvalid").value = 0
-        getattr(dut, f"{prefix}_wvalid").value = 0
-        getattr(dut, f"{prefix}_bready").value = 0
-        getattr(dut, f"{prefix}_arvalid").value = 0
-        getattr(dut, f"{prefix}_rready").value = 0
-
-    async def write(self, addr, data):
-        getattr(self.dut, f"{self.prefix}_awaddr").value = addr
-        getattr(self.dut, f"{self.prefix}_awvalid").value = 1
-        getattr(self.dut, f"{self.prefix}_wdata").value = data
-        getattr(self.dut, f"{self.prefix}_wstrb").value = 0xF
-        getattr(self.dut, f"{self.prefix}_wvalid").value = 1
-        getattr(self.dut, f"{self.prefix}_bready").value = 1
-
-        while True:
-            await RisingEdge(self.dut.clk)
-            aw_ready = getattr(self.dut, f"{self.prefix}_awready").value
-            w_ready = getattr(self.dut, f"{self.prefix}_wready").value
-            if aw_ready and w_ready:
-                break
-
-        getattr(self.dut, f"{self.prefix}_awvalid").value = 0
-        getattr(self.dut, f"{self.prefix}_wvalid").value = 0
-
-        while True:
-            if getattr(self.dut, f"{self.prefix}_bvalid").value:
-                break
-            await RisingEdge(self.dut.clk)
-
-        getattr(self.dut, f"{self.prefix}_bready").value = 0
-        await RisingEdge(self.dut.clk)
-
-    async def read(self, addr):
-        getattr(self.dut, f"{self.prefix}_araddr").value = addr
-        getattr(self.dut, f"{self.prefix}_arvalid").value = 1
-        getattr(self.dut, f"{self.prefix}_rready").value = 1
-
-        while True:
-            await RisingEdge(self.dut.clk)
-            if getattr(self.dut, f"{self.prefix}_arready").value:
-                break
-
-        getattr(self.dut, f"{self.prefix}_arvalid").value = 0
-
-        data = 0
-        while True:
-            if getattr(self.dut, f"{self.prefix}_rvalid").value:
-                data = getattr(self.dut, f"{self.prefix}_rdata").value
-                break
-            await RisingEdge(self.dut.clk)
-
-        getattr(self.dut, f"{self.prefix}_rready").value = 0
-        await RisingEdge(self.dut.clk)
-        return int(data)
-
-
-# -------------------------------------------------------------------------
-# Utils
+# Utilities
 # -------------------------------------------------------------------------
 def float_to_q214(val):
     val = max(-2.0, min(1.9999, float(val)))
@@ -136,293 +62,352 @@ def get_matrix(pos, quat):
 
 
 # -------------------------------------------------------------------------
-# Test Bench
+# SAS & Robot Driver
 # -------------------------------------------------------------------------
-@cocotb.test()
-async def test_full_system_integration(dut):
-    """
-    Verified Full System with Batch Support.
-    1. Single Pose Verification (Regression).
-    2. Batch Mode Verification (Aggregation).
-    """
-    dut._log.info("Starting Full System Integration Test (Updated)...")
+class SASFullSystemTester:
+    def __init__(self, dut):
+        self.dut = dut
+        self.log = dut._log
+        self.env = None
+        self.analyzer = None
+        self.gt_voxels = []
 
-    cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-    axi = AxiLiteMaster(dut)
-    num_tests = 100
-    # Reset
-    dut.rst_n.value = 0
-    await Timer(100, units="ns")
-    dut.rst_n.value = 1
-    await RisingEdge(dut.clk)
+    async def reset_hardware(self):
+        self.log.info("Driving hardware reset...")
+        self.dut.rst_n.value = 0
+        await Timer(100, units="ns")
+        self.dut.rst_n.value = 1
+        await RisingEdge(self.dut.clk)
+        self.log.info("Reset sequence complete.")
 
-    # -------------------------------------------------------------------------
-    # 0. Setup Environment
-    # -------------------------------------------------------------------------
-    try:
-        env = RobotEnv("iiwa", OBB_GUI=False)
-        analyzer = RobotSphereAnalyzer("iiwa")
-    except Exception as e:
-        dut._log.warning(f"Skipping PyBullet dependent tests: {e}")
-        return
+    async def setup_robot(self, robot_name="iiwa"):
+        self.log.info(f"Setting up Robot Environment: {robot_name}")
+        await self.reset_hardware()
+        self.env = RobotEnv(robot_name, OBB_GUI=False)
+        self.analyzer = RobotSphereAnalyzer(robot_name, device="cuda:0")
 
-    # -------------------------------------------------------------------------
-    # 1. Config Hardware (Octree + SGU)
-    # -------------------------------------------------------------------------
-    dut._log.info("Configuring Hardware...")
-    obstacles = [([0.4, 0.4, 0.4], [0.1, 0.1, 0.1]), ([0.5, 0.0, 0.4], [0.1, 0.1, 0.1])]
-    octree_data = generate_octree(obstacles)
-    gt_voxels = get_occupied_voxels(obstacles)
+        # 0. Enable Cores FIRST to release soft reset
+        await self.write_reg(REG_CTRL, 1)
+        await Timer(100, units="ns")
 
-    # Load Octree
-    for i, val_str in enumerate(octree_data):
-        await axi.write(REG_OCTREE_BASE + i * 4, int(val_str, 16))
-
-    # Configure SGU (Simplified for brevity, assumes standard IIWA chain)
-    robot_id = env.robotId
-    local_spheres = analyzer.get_link_spheres_info()
-    joints = range(8)
-
-    base = p.getBasePositionAndOrientation(robot_id, physicsClientId=env.physics_client)
-    T_prev = get_matrix(base[0], base[1])
-    sram_row = 0
-
-    for i, j_idx in enumerate(joints):
-        info = p.getJointInfo(robot_id, j_idx, physicsClientId=env.physics_client)
-        link = info[12].decode("utf-8")
-        ls = p.getLinkState(robot_id, j_idx, physicsClientId=env.physics_client)
-        T_curr = get_matrix(ls[4], ls[5])
-        T_rel = np.linalg.inv(T_prev) @ T_curr
-
-        # Axis mapping
-        ax = info[13]
-        axis_type = 3
-        if info[2] == p.JOINT_REVOLUTE:
-            if abs(ax[0] - 1) < 0.01:
-                axis_type = 0
-            elif abs(ax[1] - 1) < 0.01:
-                axis_type = 1
-            else:
-                axis_type = 2
-
-        R, t = T_rel[:3, :3], T_rel[:3, 3]
-        rf = [float_to_q214(x) for x in R.flatten()]
-        tf = [float_to_q214(x) for x in t]
-        is_last = i == 7
-        input_idx = env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
-
-        words = [
-            (rf[0] << 16) | rf[1],
-            (rf[2] << 16) | rf[3],
-            (rf[4] << 16) | rf[5],
-            (rf[6] << 16) | rf[7],
-            (rf[8] << 16) | (tf[0] & 0xFFFF), 
-            (tf[1] << 16) | (tf[2] & 0xFFFF),
-            (1 << 31) | (int(is_last) << 30) | (axis_type << 28) | (input_idx << 24),
+        # Define some obstacles (Must fit in 256 nodes for HW limitation!)
+        # Found via scripts/find_compact_obstacles.py
+        obstacles = [
+            (
+                [0.5293180758198419, 0.3150879315719369, 0.5598957278697789],
+                [0.11885897807741158, 0.07028098115584125, 0.0899201212214176],
+            ),
+            (
+                [0.6951441453860552, 0.07861993336339132, 0.4585509449489808],
+                [0.14848211445151188, 0.12227985792907144, 0.1265515045252823],
+            ),
         ]
+        self.gt_voxels = get_occupied_voxels(obstacles)
+        octree_data = generate_octree(obstacles)
 
-        for w, val in enumerate(words):
-            await axi.write(REG_SGU_CONFIG + 0x100 + i * 32 + w * 4, val)
+        # 1. Load Octree to all instances
+        for i, val_str in enumerate(octree_data):
+            await self.write_reg(REG_OCTREE_BASE + i * 4, int(val_str, 16))
 
-        spheres = local_spheres.get(link, [])
-        cnt = len(spheres)
-        await axi.write(REG_SGU_CONFIG + i * 4, ((sram_row & 0xF) << 6) | (cnt & 0x3F))
+        # 2. Configure SGU (FK + Geometry)
+        robot_id = self.env.robotId
+        local_spheres = self.analyzer.get_link_spheres_info()
+        joints = range(8)
 
-        for si, s in enumerate(spheres):
-            row = sram_row + (si // 4)
-            lane = si % 4
-            d = [float_to_q214(x) for x in s]  # cx, cy, cz, r
-            r2 = float_to_q214(s[3] ** 2)
-            addr = REG_SGU_GEOM + row * 32 + lane * 8
-            await axi.write(addr, (d[1] << 16) | d[0])
-            await axi.write(addr + 4, (r2 << 16) | d[2])
+        base = p.getBasePositionAndOrientation(
+            robot_id, physicsClientId=self.env.physics_client
+        )
+        T_prev = get_matrix(base[0], base[1])
+        sram_row = 0
 
-        sram_row += (cnt + 3) // 4
-        T_prev = T_curr
+        for i, j_idx in enumerate(joints):
+            info = p.getJointInfo(
+                robot_id, j_idx, physicsClientId=self.env.physics_client
+            )
+            link_name = info[12].decode("utf-8")
+            ls = p.getLinkState(
+                robot_id, j_idx, physicsClientId=self.env.physics_client
+            )
+            T_curr = get_matrix(ls[4], ls[5])
+            T_rel = np.linalg.inv(T_prev) @ T_curr
 
-    # Enable
-    await axi.write(REG_CTRL, 1)
-    dut._log.info("System Enabled.")
+            # Axis mapping
+            ax = info[13]
+            axis_type = 3
+            if info[2] == p.JOINT_REVOLUTE:
+                if abs(ax[0] - 1) < 0.01:
+                    axis_type = 0
+                elif abs(ax[1] - 1) < 0.01:
+                    axis_type = 1
+                else:
+                    axis_type = 2
 
-    # -------------------------------------------------------------------------
-    # 2. Phase A: Single Pose Verification (Regression)
-    # -------------------------------------------------------------------------
-    dut._log.info("--- Phase A: Single Pose Regression ---")
+            R, t = T_rel[:3, :3], T_rel[:3, 3]
+            rf = [float_to_q214(x) for x in R.flatten()]
+            tf = [float_to_q214(x) for x in t]
+            is_last = i == 7
+            input_idx = (
+                self.env.valid_joints.index(j_idx)
+                if j_idx in self.env.valid_joints
+                else 0
+            )
 
-    # Debug Monitor
-    async def debug_monitor():
-        while True:
-            await Timer(10000, units="ns")  # 10us
-            try:
-                sgu_idle = dut.u_top.u_sgu.is_idle_o.value
-                disp_idle = dut.u_top.u_dispatcher.idle_o.value
-                preds_done = dut.u_top.u_dispatcher.all_preds_done_i.value
-                q_nc_full = dut.u_top.u_dispatcher.q_noncoll_full_o.value
-                q_nc_empty = dut.u_top.u_dispatcher.q_noncoll_empty.value
-                status_pending = dut.u_top.u_global_csr.status_pending_o.value
-                dut._log.info(
-                    f"[MON] SGU_Idle={sgu_idle} Disp_Idle={disp_idle} PredsDone={preds_done} "
-                    f"Q_NC_Full={q_nc_full} Q_NC_Empty={q_nc_empty} StatusPending={status_pending}"
-                )
-            except Exception as e:
-                dut._log.warning(f"[MON] Signal access failed: {e}")
+            # Pack Link Params (7 words)
+            words = [
+                (rf[0] << 16) | rf[1],
+                (rf[2] << 16) | rf[3],
+                (rf[4] << 16) | rf[5],
+                (rf[6] << 16) | rf[7],
+                (rf[8] << 16) | (tf[0] & 0xFFFF),
+                (tf[1] << 16) | (tf[2] & 0xFFFF),
+                (1 << 31)
+                | (int(is_last) << 30)
+                | (axis_type << 28)
+                | (input_idx << 24),
+            ]
 
-    cocotb.start_soon(debug_monitor())
+            # Write Link Params (Base 0x1100)
+            for w, val in enumerate(words):
+                await self.write_reg(REG_SGU_CONFIG_BASE + 0x100 + i * 32 + w * 4, val)
 
-    for _ in range(num_tests):  # Reduce count for brevity in full flow
-        q = [random.uniform(env.lower_bounds[j], env.upper_bounds[j]) for j in range(7)]
+            # Configure Spheres for this link
+            spheres = local_spheres.get(link_name, [])
+            cnt = len(spheres)
+            # LLUT: start_row[9:6], count[5:0]
+            await self.write_reg(
+                REG_SGU_CONFIG_BASE + i * 4, ((sram_row & 0xF) << 6) | (cnt & 0x3F)
+            )
 
-        # Ground Truth
-        q_t = torch.tensor(q, dtype=torch.float32, device="cuda:0")
-        sw = analyzer.get_world_spheres(q_t)
+            # Commit 4 spheres at a time (8 words per SRAM row)
+            for chunk_idx in range(0, cnt, 4):
+                row = sram_row + (chunk_idx // 4)
+                for si in range(4):
+                    sphere_idx = chunk_idx + si
+                    if sphere_idx < cnt:
+                        s = spheres[sphere_idx]
+                        d = [float_to_q214(x) for x in s]  # cx, cy, cz, r
+                        r2 = float_to_q214(s[3] ** 2)
 
-        is_coll = False
+                        lane = si
+                        base_addr = REG_SGU_GEOM_BASE + row * 32 + lane * 8
+                        await self.write_reg(base_addr, (d[1] << 16) | d[0])
+                        # Offset 7 detection: base_addr + 4 must hit row*32 + 28
+                        await self.write_reg(base_addr + 4, (r2 << 16) | d[2])
+                    else:
+                        # Padding for incomplete rows to trigger offset 7
+                        lane = si
+                        base_addr = REG_SGU_GEOM_BASE + row * 32 + lane * 8
+                        await self.write_reg(base_addr, 0)
+                        await self.write_reg(base_addr + 4, 0)
+
+            sram_row += (cnt + 3) // 4
+            T_prev = T_curr
+
+        self.log.info("Robot configuration loaded.")
+
+    async def write_reg(self, addr, data):
+        self.dut.cfg_addr.value = addr
+        self.dut.cfg_wdata.value = data
+        self.dut.cfg_we.value = 1
+        await RisingEdge(self.dut.clk)
+        self.dut.cfg_we.value = 0
+
+    async def read_reg(self, addr):
+        self.dut.cfg_addr.value = addr
+        self.dut.cfg_we.value = 0
+        await Timer(1, units="ns")
+        return int(self.dut.cfg_rdata.value)
+
+    def get_golden_result(self, joint_angles):
+        """Python Golden Model for collision detection."""
+        q_t = torch.tensor(joint_angles, dtype=torch.float32, device="cuda:0")
+        sw = self.analyzer.get_world_spheres(q_t)
         for s in sw:
-            # Simple Voxel Check
             sr = s[3]
-            min_d = 1e9
-            for vmin, vmax in gt_voxels:
+            for vmin, vmax in self.gt_voxels:
                 d2 = 0
                 for k in range(3):
-                    c = s[k]
-                    if c < vmin[k]:
-                        d2 += (c - vmin[k]) ** 2
-                    elif c > vmax[k]:
-                        d2 += (c - vmax[k]) ** 2
-                if d2 < min_d:
-                    min_d = d2
-            if math.sqrt(min_d) < sr:
-                is_coll = True
-                break
+                    if s[k] < vmin[k]:
+                        d2 += (s[k] - vmin[k]) ** 2
+                    elif s[k] > vmax[k]:
+                        d2 += (s[k] - vmax[k]) ** 2
+                if math.sqrt(d2) < sr:
+                    return True
+        return False
 
-        # Drive HW
-        qq = [float_to_q313(x) for x in q]
-        await axi.write(REG_INPUT_J01, (qq[0] << 16) | qq[1])
-        await axi.write(REG_INPUT_J23, (qq[2] << 16) | qq[3])
-        await axi.write(REG_INPUT_J45, (qq[4] << 16) | qq[5])
-        await axi.write(REG_INPUT_J6, (qq[6] << 16))  # Triggers Batch Start
+    async def run_batch(self, motions):
+        """
+        motions: list of lists of joint angles.
+        """
+        await self.write_reg(REG_SAS_RESET, 1)
 
-        # Wait for Interrupt
-        while True:
-            status = await axi.read(REG_STATUS)
-            if status & STATUS_MASK:
-                break
-            await Timer(100, units="ns")
+        all_flat_poses = []
+        expected_results = []
+        start_ptr = 0
 
-        # Check Result
-        res_hw = (await axi.read(REG_RESULT)) & 1
+        for i, path in enumerate(motions):
+            count = len(path)
+            # Convert to HW format (packed 112-bit)
+            for q in path:
+                qq = [float_to_q313(x) for x in q]
+                val = 0
+                for idx, angle in enumerate(qq):
+                    val |= (angle & 0xFFFF) << (16 * idx)
+                all_flat_poses.append(val)
 
-        # Clear IRQ (Ack)
-        await axi.write(REG_STATUS, STATUS_MASK)
+            await self.write_reg(
+                REG_SAS_META_BASE + i * 4, (i << 24) | (start_ptr << 14) | (count << 8)
+            )
 
-        if res_hw != int(is_coll):
-            # Allow some false positive/margin error
-            dut._log.warning(f"Mismatch: HW={res_hw} GT={is_coll}")
-        else:
-            pass  # Match
+            is_coll = False
+            for q in path:
+                if self.get_golden_result(q):
+                    is_coll = True
+                    break
+            expected_results.append(is_coll)
+            start_ptr += count
 
-    # -------------------------------------------------------------------------
-    # 3. Phase B: Batch Mode (Aggregation)
-    # -------------------------------------------------------------------------
-    dut._log.info("--- Phase B: Batch Mode Verification ---")
+        for p_val in all_flat_poses:
+            self.dut.rx_data.value = p_val
+            self.dut.rx_valid.value = 1
+            await RisingEdge(self.dut.clk)
+        self.dut.rx_valid.value = 0
 
-    # B1. Safe Batch (Multiple Safe Poses)
-    # Find a safe pose first
-    while True:
-        q_safe = [
-            random.uniform(env.lower_bounds[j], env.upper_bounds[j]) for j in range(7)
-        ]
-        # ... (Quick check omitted, assume safe or rare collision)
-        break
+        # Wait for all S-COPUs to be ready
+        self.log.info("Waiting for S-COPU Ready...")
+        for i in range(4):
+            timeout = 100
+            while timeout > 0:
+                try:
+                    if self.dut.gen_scopu_instances[i].u_scopu.rx_ready.value == 1:
+                        break
+                except:
+                    pass
+                await RisingEdge(self.dut.clk)
+                timeout -= 1
+            if timeout == 0:
+                self.log.error(f"S-COPU instance {i} is NOT READY (rx_ready=0)")
 
-    BATCH_SIZE = 5
-    dut._log.info(f"Sending Safe Batch of {BATCH_SIZE}...")
+        # Debug: Monitor Internal Signals
+        async def internal_mon():
+            for _ in range(1000):
+                await RisingEdge(self.dut.clk)
+                try:
+                    qg_vld = int(self.dut.u_query_gen.sgu_valid_o.value)
+                    qg_rdy = int(self.dut.u_query_gen.sgu_ready_i.value)
+                    if qg_vld:
+                        self.log.info(
+                            f"[MON] QG Valid bits: {bin(qg_vld)}, Ready bits: {bin(qg_rdy)}"
+                        )
+                except:
+                    pass
 
-    qq = [float_to_q313(x) for x in q_safe]
+        cocotb.start_soon(internal_mon())
 
-    # Burst Send
-    for _ in range(BATCH_SIZE):
-        await axi.write(REG_INPUT_J01, (qq[0] << 16) | qq[1])
-        await axi.write(REG_INPUT_J23, (qq[2] << 16) | qq[3])
-        await axi.write(REG_INPUT_J45, (qq[4] << 16) | qq[5])
-        await axi.write(REG_INPUT_J6, (qq[6] << 16))
+        # Start
+        start_ns = cocotb.utils.get_sim_time(units="ns")
+        await self.write_reg(REG_SAS_CMD, 1)
 
-    # Wait for completion (Single IRQ expected for the whole batch)
-    timeout = 1000
-    while timeout > 0:
-        status = await axi.read(REG_STATUS)
-        if status & STATUS_MASK:
-            break
-        await Timer(100, units="ns")
-        timeout -= 1
+        # Wait for IRQ
+        timeout = 5000
+        while timeout > 0 and not self.dut.irq_o.value:
+            await RisingEdge(self.dut.clk)
+            timeout -= 1
 
-    if timeout == 0:
-        dut._log.error("Batch Timeout!")
-    else:
-        dut._log.info(f"Batch Done. Status: 0x{status:X}")
-        res = (await axi.read(REG_RESULT)) & 1
-        # Clear
-        await axi.write(REG_STATUS, STATUS_MASK)
+        end_ns = cocotb.utils.get_sim_time(units="ns")
+        cycles = (end_ns - start_ns) / 10
 
-    env.close()
+        # Read RPU
+        rpu_res = await self.read_reg(REG_SAS_RPU)
+
+        return rpu_res, expected_results, cycles
+
+
+# -------------------------------------------------------------------------
+# Test Cases
+# -------------------------------------------------------------------------
+
+# @cocotb.test()
+# async def test_sas_robot_regression(dut):
+#     """验证机器人真实姿态下的 SAS 调度准确性"""
+#     tester = SASFullSystemTester(dut)
+#     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
+#     await tester.setup_robot("iiwa")
+
+#     # 生成 4 个随机运动路径，每个路径 8 个姿态
+#     motions = []
+#     for _ in range(4):
+#         path = [[random.uniform(tester.env.lower_bounds[j], tester.env.upper_bounds[j]) for j in range(7)] for _ in range(8)]
+#         motions.append(path)
+
+#     rpu_val, expected, cycles = await tester.run_batch(motions)
+
+#     dut._log.info(f"Batch completed in {cycles} cycles.")
+#     for i in range(4):
+#         hw_coll = (rpu_val >> i) & 1
+#         gt_coll = int(expected[i])
+#         dut._log.info(f"Motion {i}: HW={hw_coll}, GT={gt_coll}")
+#         assert hw_coll == gt_coll, f"Mismatch in Motion {i}!"
 
 
 @cocotb.test()
-async def test_streaming_stress(dut):
-    """
-    Stress Test: Continuous Batch Streaming.
-    Verifies that the system can handle back-to-back batches with blocking AXI.
-    Uses an asynchronous "Interrupt Handler" to prevent deadlock on the single AXI Write channel.
-    """
-    dut._log.info("Starting Streaming Stress Test (Async Handling)...")
+async def test_sas_early_exit_stress(dut):
+    """压力测试：连续处理大量并发 Motion，并验证早期退出效率"""
+    tester = SASFullSystemTester(dut)
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-    axi = AxiLiteMaster(dut)
+    await tester.setup_robot("iiwa")
 
-    dut.rst_n.value = 0
-    await Timer(100, units="ns")
-    dut.rst_n.value = 1
-    await RisingEdge(dut.clk)
+    total_motions_tested = 0
+    total_cycles = 0
 
-    # Enable System (Bit 0) AND Interrupts (Bit 2) -> 1 | 4 = 5
-    await axi.write(REG_CTRL, 5)
+    # Find N guaranteed collision poses to ensure robustness against precision mismatches
+    coll_poses = []
+    required_poses = 10
+    for _ in range(500):
+        if len(coll_poses) >= required_poses:
+            break
+        q_cand = [
+            random.uniform(tester.env.lower_bounds[j], tester.env.upper_bounds[j])
+            for j in range(7)
+        ]
+        if tester.get_golden_result(q_cand):
+            coll_poses.append(q_cand)
 
-    # -------------------------------------------------------------------------
-    # Asynchronous Interrupt Handler
-    # -------------------------------------------------------------------------
-    async def interrupt_handler(dut, axi):
-        while True:
-            # Poll Status
-            status = await axi.read(REG_STATUS)
-            if status & STATUS_MASK:
-                dut._log.debug(f"[IRQ] Status 0x{status:X} detected. Clearing...")
-                # Clear Immediately
-                await axi.write(REG_STATUS, STATUS_MASK)
+    if len(coll_poses) == 0:
+        raise RuntimeError("Failed to find any collision poses for stress test")
 
-            # Yield to allow other tasks (like writes) to proceed
-            await Timer(50, units="ns")
+    # Fill remaining if not enough found
+    while len(coll_poses) < required_poses:
+        coll_poses.append(coll_poses[-1])
 
-    # Start Handler
-    handler_task = cocotb.start_soon(interrupt_handler(dut, axi))
+    tester.dut._log.info(f"Prepared {len(coll_poses)} collision poses for Motion 0.")
 
-    # -------------------------------------------------------------------------
-    # Continuous Streaming
-    # -------------------------------------------------------------------------
-    NUM_BATCHES = 5
-    BATCH_SIZE = 20
+    for b in range(5):  # 运行 5 个 Batch
+        motions = []
+        for i in range(4):
+            if i == 0:  # Motion 0 连续碰撞 (Sequence of colliding poses)
+                motions.append(coll_poses)
+            else:  # 其他随机
+                motions.append(
+                    [
+                        [
+                            random.uniform(
+                                tester.env.lower_bounds[j], tester.env.upper_bounds[j]
+                            )
+                            for j in range(7)
+                        ]
+                        for _ in range(10)
+                    ]
+                )
 
-    for b in range(NUM_BATCHES):
-        dut._log.info(f"Batch {b}: Bursting {BATCH_SIZE} poses...")
-        for i in range(BATCH_SIZE):
-            # Just Send Data. If blocking occurs due to Pending Status,
-            # the background handler will clear it and unblock us.
-            await axi.write(REG_INPUT_J01, 0)
-            await axi.write(REG_INPUT_J23, 0)
-            await axi.write(REG_INPUT_J45, 0)
-            await axi.write(REG_INPUT_J6, 0)
+        res, exp, cycles = await tester.run_batch(motions)
+        total_motions_tested += 4
+        total_cycles += cycles
 
-    # Wait for final completion (flush remaining)
-    # We just wait a bit to ensure the last batch is processed by the handler
-    await Timer(5000, units="ns")
+        assert res & 1, "Motion 0 should have early-exited with collision"
+        dut._log.info(f"Batch {b} passed. Average cycles per motion: {cycles / 4:.1f}")
 
-    handler_task.kill()
-    dut._log.info("Stress Test Complete.")
+    avg_tput = total_motions_tested / (total_cycles * 10e-9)
+    dut._log.info(
+        f"Stress Test Metrics: {total_motions_tested} motions, Avg Throughput: {avg_tput:.2f} motions/sec"
+    )

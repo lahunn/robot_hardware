@@ -1,5 +1,6 @@
 ../../../../rtl/include/fixed_point_pkg.sv
 ../../../../rtl/include/scopu_pkg.sv
+../../../../rtl/include/sas_pkg.sv
 ../../../../rtl/common/sram_models/sram_sp.sv
 ../../../../rtl/common/sram_models/sram_sdp.sv
 ../../../../rtl/common/sync_fifo.sv
@@ -11,8 +12,8 @@
 ../../../../rtl/predictor/spatial_hasher.sv
 ../../../../rtl/predictor/prediction_logic.sv
 ../../../../rtl/predictor/predictor_subsystem.sv
-../../../../rtl/dispatcher/priority_queue.sv
-../../../../rtl/dispatcher/sram_asymmetric_fifo.sv
+../../../../rtl/common/fifo.sv
+../../../../rtl/common/sram_asymmetric_fifo.sv
 ../../../../rtl/dispatcher/dispatcher_unit.sv
 ../../../../rtl/quu/quu.sv
 ../../../../rtl/cdu/cdu_cluster_top.sv
@@ -23,4 +24,7 @@
 ../../../../rtl/top/cht_memory_controller.sv
 ../../../../rtl/top/global_csr.sv
 ../../../../rtl/top/s_copu_top.sv
-../../../../rtl/top/s_copu_axi_wrapper.sv
+../../../../rtl/top/sas_dpu.sv
+../../../../rtl/top/sas_query_gen.sv
+../../../../rtl/top/sas_rpu.sv
+../../../../rtl/top/sas_top.sv

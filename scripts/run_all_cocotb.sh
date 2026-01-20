@@ -29,10 +29,14 @@ TEST_DIRS=(
     "predictor/predictor_subsystem"
     "quu"
     "dispatcher/dispatcher_unit"
+    "dispatcher/cluster_integration"
     "cdu/cdu_core"
     "cdu/intersection_unit"
     "cdu/cdu_cluster"
     "integration/cht_subsystem"
+    "integration/full_system"
+    "unit/sas_query_gen"
+    "unit/sas_top"
 )
 
 # Colors for output
