@@ -64,6 +64,13 @@ package scopu_pkg;
   } joint_angles_t;
 
   typedef struct packed {
+    logic [15:0]      motion_id;
+    logic [15:0]      pose_count;
+    joint_angles_t    step_delta;
+    joint_angles_t    start_pose;
+  } motion_metadata_t;
+
+  typedef struct packed {
     fp16_q214_t            r00, r01, r02;
     fp16_q214_t            r10, r11, r12;
     fp16_q214_t            r20, r21, r22;
