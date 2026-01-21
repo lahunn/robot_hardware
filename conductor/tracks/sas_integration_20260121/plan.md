@@ -5,9 +5,9 @@ This plan outlines the steps to implement the SAS module and integrate it into t
 ## Phase 1: SAS Module Implementation
 Focus on the core scheduling logic and AXI4-Lite interface for the SAS.
 
-- [ ] Task: SAS Register Map Definition
-    - [ ] Define the register map for motion tasks, control, and status.
-    - [ ] Implement the AXI4-Lite slave interface in SAS.
+- [x] Task: SAS Register Map Definition (f54beb8)
+    - [x] Define the register map for motion tasks, control, and status.
+    - [x] Implement the AXI4-Lite slave interface in SAS.
 - [ ] Task: MCSP Scheduling Logic
     - [ ] Write cocotb tests for the MCSP scheduling policy.
     - [ ] Implement the MCSP logic in SystemVerilog.
