@@ -27,8 +27,7 @@ module quu
   input  logic       cht_grant_i,
 
   // Status
-  output logic [3:0] lane_ready_o,     // Per-lane backpressure
-  output logic       error_overflow_o
+  output logic [3:0] lane_ready_o      // Per-lane backpressure
 );
 
   // =========================================================================
@@ -168,7 +167,7 @@ module quu
   endgenerate
 
   // Combine overflow flags for reporting (sticky or instantaneous)
-  assign error_overflow_o = |(fifo_full & lane_write_en);
+  // error_overflow_o logic removed per new requirements
 
   // -------------------------------------------------------------------------
   // 3. Round-Robin Arbiter & Multiplexer

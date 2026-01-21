@@ -86,8 +86,11 @@ class SASFullSystemTester:
         self.env = RobotEnv(robot_name, OBB_GUI=False)
         self.analyzer = RobotSphereAnalyzer(robot_name, device="cuda:0")
 
-        # 0. Enable Cores FIRST to release soft reset
-        await self.write_reg(REG_CTRL, 1)
+        # 0. Enable Cores FIRST to release soft reset (Bit 0: Enable, Bit 2: IRQ_EN)
+        # New Mapping: [0] SAS_EN, [1] SCOPU_EN, [2] SOFT_RST, [3] IRQ_EN
+        await self.write_reg(REG_CTRL, 4) # Assert Soft Reset
+        await Timer(100, units="ns")
+        await self.write_reg(REG_CTRL, 11) # Release Reset, Enable SAS+SCOPU+IRQ
         await Timer(100, units="ns")
 
         # Define some obstacles (Must fit in 256 nodes for HW limitation!)
@@ -327,27 +330,27 @@ class SASFullSystemTester:
 # Test Cases
 # -------------------------------------------------------------------------
 
-# @cocotb.test()
-# async def test_sas_robot_regression(dut):
-#     """验证机器人真实姿态下的 SAS 调度准确性"""
-#     tester = SASFullSystemTester(dut)
-#     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-#     await tester.setup_robot("iiwa")
+@cocotb.test()
+async def test_sas_robot_regression(dut):
+    """验证机器人真实姿态下的 SAS 调度准确性"""
+    tester = SASFullSystemTester(dut)
+    cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
+    await tester.setup_robot("iiwa")
 
-#     # 生成 4 个随机运动路径，每个路径 8 个姿态
-#     motions = []
-#     for _ in range(4):
-#         path = [[random.uniform(tester.env.lower_bounds[j], tester.env.upper_bounds[j]) for j in range(7)] for _ in range(8)]
-#         motions.append(path)
+    # 生成 4 个随机运动路径，每个路径 8 个姿态
+    motions = []
+    for _ in range(4):
+        path = [[random.uniform(tester.env.lower_bounds[j], tester.env.upper_bounds[j]) for j in range(7)] for _ in range(8)]
+        motions.append(path)
 
-#     rpu_val, expected, cycles = await tester.run_batch(motions)
+    rpu_val, expected, cycles = await tester.run_batch(motions)
 
-#     dut._log.info(f"Batch completed in {cycles} cycles.")
-#     for i in range(4):
-#         hw_coll = (rpu_val >> i) & 1
-#         gt_coll = int(expected[i])
-#         dut._log.info(f"Motion {i}: HW={hw_coll}, GT={gt_coll}")
-#         assert hw_coll == gt_coll, f"Mismatch in Motion {i}!"
+    dut._log.info(f"Batch completed in {cycles} cycles.")
+    for i in range(4):
+        hw_coll = (rpu_val >> i) & 1
+        gt_coll = int(expected[i])
+        dut._log.info(f"Motion {i}: HW={hw_coll}, GT={gt_coll}")
+        assert hw_coll == gt_coll, f"Mismatch in Motion {i}!"
 
 
 @cocotb.test()
@@ -403,7 +406,6 @@ async def test_sas_early_exit_stress(dut):
         res, exp, cycles = await tester.run_batch(motions)
         total_motions_tested += 4
         total_cycles += cycles
-
         assert res & 1, "Motion 0 should have early-exited with collision"
         dut._log.info(f"Batch {b} passed. Average cycles per motion: {cycles / 4:.1f}")
 

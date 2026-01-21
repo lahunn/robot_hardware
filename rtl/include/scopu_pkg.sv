@@ -125,6 +125,11 @@ package scopu_pkg;
   } cdu_task_t;
 
   typedef struct packed {
+    logic [15:0] child_status;
+    logic [7:0]  child_base_idx;
+  } octree_node_t;
+
+  typedef struct packed {
     logic [7:0]   node_addr;
     fp16_q214_t   cx, cy, cz;
     logic [2:0]   level;
@@ -141,15 +146,7 @@ package scopu_pkg;
     fp16_q214_t              cz;
   } cdu_result_t;
 
-  typedef struct packed {
-    logic        collision;
-    logic [30:0] padding;
-  } result_t;
-
-  typedef struct packed {
-    logic [15:0] child_status;
-    logic [7:0]  child_base_idx;
-  } octree_node_t;
+  // result_t removed per interface simplification
 
   typedef struct packed {
     fp16_q214_t min_x, max_x;

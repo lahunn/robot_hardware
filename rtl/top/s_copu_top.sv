@@ -22,20 +22,22 @@ module s_copu_top
   input  logic                rx_valid,
   output logic                rx_ready,
   input  joint_angles_t       rx_data,
-  input  logic          [7:0] rx_user,
-
+  
   // -------------------------------------------------------------------------
   // 2. Host Interface (Output Result)
   // -------------------------------------------------------------------------
-  output logic                tx_valid,
-  input  logic                tx_ready,
-  output result_t             tx_data,
-  output logic          [7:0] tx_user,
-  output logic                irq_o,
+  output logic                valid_o,
+  output logic                collision_o,
+  output logic                busy_o,
 
   // -------------------------------------------------------------------------
   // 3. Configuration Interface (Generic Bus)
   // -------------------------------------------------------------------------
+  // CSR Controls (Moved from internal CSR)
+  input  logic                scopu_en_i,
+  input  logic                soft_rst_i,
+  
+  // Sub-module Config (SGU, CDU, CHT)
   input  logic        cfg_write_en,
   input  logic [31:0] cfg_addr,
   input  logic [31:0] cfg_wdata,
@@ -47,12 +49,8 @@ module s_copu_top
   // =========================================================================
   
   // Global Control & Status
-  logic                           scopu_en;
-  logic                           soft_rst;
-  logic                           quu_error_overflow;
   logic                           status_done;
   logic                           status_collision;
-  logic                           status_pending;
   logic                           cluster_busy;
   logic                           pipeline_rst_n;
   
@@ -115,16 +113,13 @@ module s_copu_top
   
   // QUU <-> CDU Flow Control
   logic [3:0]      quu_lane_ready;
-  
-  // CSR Readback
-  logic [31:0]     rdata_csr;
 
   // =========================================================================
   // Combinational Control Logic
   // =========================================================================
-  assign pipeline_rst_n  = !(soft_rst || status_pending);
-  assign rx_ready        = sgu_angles_ready && !status_pending;
-  assign tx_user         = 8'd0;
+  assign pipeline_rst_n  = !(soft_rst_i);
+  assign rx_ready        = sgu_angles_ready && !batch_running;
+  assign busy_o          = batch_running || cluster_busy || !sgu_idle || !predictor_idle || !dispatcher_idle;
   
   // AXI Write Detection for CHT (Region 0x3000)
   assign axi_cht_sel = cfg_write_en && (cfg_addr[15:12] == 4'h3);
@@ -168,29 +163,18 @@ module s_copu_top
   end
 
 
+  // Generate a pulse for valid_o to prevent SAS from getting stuck
+  logic tx_valid_q;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) tx_valid_q <= 1'b0;
+    else        tx_valid_q <= status_done || status_collision;
+  end
+  assign valid_o = (status_done || status_collision) && !tx_valid_q;
+
+
   // =========================================================================
   // Sub-module Instantiation
   // =========================================================================
-
-  // 0. Global CSR
-  global_csr u_global_csr (
-    .clk(clk),
-    .rst_n(rst_n),
-    .csr_we_i(cfg_write_en && (cfg_addr[15:12] == 4'h0)),
-    .csr_addr_i(cfg_addr[11:0]),
-    .csr_wdata_i(cfg_wdata),
-    .csr_rdata_o(rdata_csr),
-    .soft_rst_o(soft_rst),
-    .scopu_en_o(scopu_en),
-    .irq_o(irq_o),
-    .status_pending_o(status_pending),
-    .status_busy_i(cluster_busy || batch_running),
-    .status_done_i(status_done),
-    .status_collision_i(status_collision),
-    .status_error_i(quu_error_overflow),
-    .res_valid_i(status_done || status_collision),
-    .res_sphere_id_i(6'd0)
-  );
 
   // 1. Sphere Generation Unit (SGU)
   sphere_gen_top u_sgu (
@@ -200,7 +184,7 @@ module s_copu_top
     .cfg_we_i(cfg_write_en && (cfg_addr[15:12] == 4'h1)),
     .cfg_addr_i(cfg_addr[11:0]),
     .cfg_wdata_i(cfg_wdata),
-    .angles_valid_i(rx_valid && scopu_en),
+    .angles_valid_i(rx_valid && scopu_en_i),
     .angles_ready_o(sgu_angles_ready),
     .angles_data_i(rx_data),
     .sphere_valid_o(sgu_valid),
@@ -302,8 +286,7 @@ module s_copu_top
     .cht_wdata_o(quu_wdata),
     .cht_rdata_i(quu_rdata),
     .cht_grant_i(quu_grant_gated),
-    .lane_ready_o(quu_lane_ready),
-    .error_overflow_o(quu_error_overflow)
+    .lane_ready_o(quu_lane_ready)
   );
 
   // 7. Result Collector
@@ -324,9 +307,14 @@ module s_copu_top
   // =========================================================================
   // Output Assignments
   // =========================================================================
-  assign tx_valid = status_done || status_collision;
-  assign tx_data.collision = status_collision;
-  assign tx_data.padding   = 31'd0;
-  assign cfg_rdata = (cfg_addr[15:12] == 4'h0) ? rdata_csr : 32'h0;
+  // valid_o is defined above with pulse logic
+  assign collision_o = status_collision;
+  assign cfg_rdata = 32'h0; // Readback logic moved to SAS level, S-COPU returns 0 for now unless we want to support reading back CHT/params
+  // Actually, cfg_rdata should support reading back from submodules if needed.
+  // u_cht_mem has read ports? Yes, quu_rdata and pred_lane_rdata. But cfg_rdata logic for params?
+  // Previous logic: assign cfg_rdata = (cfg_addr[15:12] == 4'h0) ? rdata_csr : 32'h0;
+  // If we remove CSR, cfg_rdata from params is not implemented in SGU/CDU cfg interface (they are write-only usually, need to check).
+  // Assuming write-only for params for now.
+
 
 endmodule

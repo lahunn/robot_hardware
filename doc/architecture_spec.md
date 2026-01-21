@@ -1,4 +1,4 @@
-### S-COPU Hardware Architecture Specification (Outline)
+### MPAccel (Motion Planning Accelerator) Hardware Architecture Specification
 
 ------
 
@@ -11,17 +11,19 @@
 | **v0.1**    | 2025-09-01 | lanhui     | Initial Draft. Defined basic concept of S-COPU.              |
 | **v0.5**    | 2025-10-15 | lanhui     | Added detailed microarchitecture for CDU and Predictor. Defined Linear Octree format. |
 | **v0.9**    | 2025-12-01 | lanhui     | Integrated QUU with probabilistic update policy. Finalized 2-stage pipeline timing. |
-| **v1.0**    | 2025-12-22 | lanhui     | **Current Release**. Complete specification including System Integration and Verification Strategy. |
+| **v1.0**    | 2025-12-22 | lanhui     | **S-COPU Release**. Complete specification including System Integration and Verification Strategy. |
+| **v1.1**    | 2026-01-21 | Gemini     | **Renamed to MPAccel**. Integrated SAS (Spatially Aware Scheduler) as top-level scheduler. Defined MPAccel = SAS + S-COPU Kernel. |
 
 ## 1.2 Scope (文档范围)
 
-本文档详细定义了 S-COPU (Safety-Critical Co-Processor Unit) 的硬件架构规格。
+本文档详细定义了 **MPAccel (Motion Planning Accelerator)** 的硬件架构规格。
 
 涵盖范围包括：
 
-- 顶层系统架构与接口定义。
-- 内部子模块（Predictor, Dispatcher, CDU, QUU）的微架构设计。
-- 数据结构（Linear Octree, CHT）的物理存储格式。
+- **MPAccel 顶层架构**: 包含 SAS 调度器与 S-COPU 计算核心的集成。
+- **SAS (Spatially Aware Scheduler)**: 负责多任务调度与粗粒度并行的前端模块。
+- **S-COPU (Safety-Critical Co-Processor Unit)**: 负责几何计算与碰撞检测的核心流水线 (SGU, Predictor, CDU, QUU)。
+- **接口与存储**: AXI4-Lite 寄存器映射、数据结构定义。
 - 针对 28nm ASIC 及 FPGA 原型的实现与验证策略。
 
 本文档**不**包含：
@@ -41,151 +43,182 @@
 - **架构失配**: 传统的通用处理器 (CPU) 在处理这种海量、随机且非结构化的几何数据时，面临严重的缓存失效 (Cache Miss) 和分支预测失败 (Branch Misprediction) 问题。
 - **能效挑战**: 现有的 GPU 加速方案虽然吞吐量高，但功耗巨大且延迟（Latency）不可控，难以满足嵌入式机器人的实时性与能效要求。
 
-## 2.2 Solution: S-COPU (解决方案)
+## 2.2 Solution: MPAccel (解决方案)
 
-**S-COPU** 是一款专为机器人运动规划设计的 **领域专用架构 (DSA) 协处理器**。它通过软硬协同设计，将复杂的几何运算卸载至专用的硬件流水线上。
+**MPAccel** 是一款专为机器人运动规划设计的 **领域专用架构 (DSA) 加速器**。它采用分层架构，结合了智能调度与专用计算流水线。
 
-S-COPU 的核心设计理念是：
+MPAccel 的核心组成：
 
-1. **利用时间相干性 (Exploiting Temporal Coherence)**: 机器人运动是连续的。利用 **CHT (Collision History Table)** 记忆上一帧的危险区域，大幅减少冗余计算。
-2. **MIMD 并行集群**: 针对八叉树遍历的不确定性，采用多指令多数据 (MIMD) 架构，彻底消除 SIMD 架构中的分支发散 (Branch Divergence) 问题。
-3. **近似计算优化**: 采用 **Q2.14 定点数算术** 和 **去开方化 (Square-Root-Free)** 算法，在保证安全精度的前提下，将能效比提升 2-3 个数量级。
+1.  **SAS (Spatially Aware Scheduler)**: 利用运动连续性进行任务调度和粗步长预检，最大化计算资源的利用率。
+2.  **S-COPU Kernel Array**: 专用的几何计算核心阵列（默认 4 核），采用 MIMD 架构和近似计算优化（Q2.14 定点数），提供极高的能效比。
+
+核心设计理念：
+-   **智能调度 (Smart Scheduling)**: SAS 利用 MCSP 策略管理多任务并发与粗粒度剪枝。
+-   **时间相干性 (Temporal Coherence)**: 利用 CHT (Collision History Table) 记忆危险区域。
+-   **MIMD 并行集群**: 消除分支发散。
 
 ## 2.3 High-Level Architecture (顶层架构概览)
 
-S-COPU 作为一个 AXI 从设备挂载于系统总线上，内部包含三个主要处理阶段：
+MPAccel 作为一个 AXI 从设备挂载于系统总线上，内部包含两个主要子系统：
 
-1. **Front-End (Predictor & Dispatcher)**:
-   - 负责任务接收、基于历史的快速推断以及负载均衡分发。
-2. **Execution Core (CDU Cluster)**:
-   - **4x Parallel Cores**: 物理独立的计算核心，运行频率高达 800MHz。
-   - **Distributed Environment Memory (DEM)**: 每个核心拥有专属的 768 Bytes (256 * 24 bit) SRAM 用于存储压缩的环境地图，确定的 1 周期访问延迟。
-3. **Back-End (Collector & QUU)**:
-   - 负责结果聚合、中断生成以及 CHT 的闭环更新。
+1.  **Scheduler (SAS)**:
+    -   负责接收上位机的 Motion 任务 (Metadata)。
+    -   执行多运动粗步长调度 (MCSP)。
+    -   生成 Pose 序列并分发给下游的 S-COPU 计算阵列。
+2.  **Kernel Array (S-COPU Instances)**:
+    -   MPAccel 包含 $N$ 个（默认 N=4）并行的 S-COPU 计算核心实例。
+    -   每个 S-COPU 实例内部包含完整的几何计算流水线：
+        -   **Front-End**: SGU (几何生成) & Predictor (历史推断)。
+        -   **Execution Core**: 4x CDU Cores (并行碰撞检测) + Distributed Memory.
+        -   **Back-End**: Result Collector & QUU (历史更新).
+
+系统架构图示:
+Host CPU <--> [AXI4-Lite] <--> SAS ==(Dispatch)==> [S-COPU 0] ... [S-COPU N-1]
 
 ## 2.4 Key Specifications (关键技术指标)
 
 | **Feature**       | **Specification**          | **Note**                   |
 | ----------------- | -------------------------- | -------------------------- |
-| **Architecture**  | MIMD, 4 Cores              | Out-of-Order Execution     |
+| **Architecture**  | MIMD Cluster               | 1 SAS + 4 S-COPUs (16 CDUs)|
 | **Map Format**    | Linear Octree (Compressed) | 24-bit Node, Dadu-P Style  |
 | **Precision**     | 16-bit Fixed-Point (Q2.14)  | $\epsilon \approx 0.06mm$  |
 | **Max Frequency** | **800 MHz** (ASIC 28nm)    | **250 MHz** (FPGA Zynq)    |
-| **Memory Size**   | **~10.7 KB** Total SRAM    | SGU(1.1)+CHT(4)+CDU(3)+Dispatcher(2.6)|
-| **Throughput**    | **> 400 MQPS** (Est.)      | Million Queries Per Second |
-| **Power Target**  | **< 50 mW**                | High Energy Efficiency     |
+| **Memory Size**   | **~45 KB** Total SRAM      | (10.7KB per S-COPU) * 4    |
+| **Throughput**    | **> 1600 MQPS** (Est.)     | 400 MQPS per S-COPU        |
+| **Power Target**  | **< 200 mW**               | < 50mW per S-COPU core     |
 | **Interface**     | AXI4-Lite + Interrupt      | Easy SoC Integration       |
 
 # 3. Interface Description (顶层接口描述)
-本章定义 S-COPU 顶层模块 (`s_copu_top`) 的外部接口信号。系统接口划分为五个主要功能组：全局信号、AXI4-Lite 配置接口、数据输入流接口、结果输出接口以及环境存储器接口。
+
+本章定义 MPAccel 顶层模块的外部接口信号。作为运动规划加速器，MPAccel 主要通过 AXI4-Lite 总线进行任务配置与状态监控，并通过中断信号与主机通信。
+
+
 
 ## 3.1 Global Signals (全局信号)
 
-全局时钟与复位信号驱动整个 S-COPU 核心逻辑。
+
+
+全局时钟与复位信号驱动整个 MPAccel 核心逻辑。
+
+
 
 | Signal Name | Direction | Width | Description |
+
 | --- | --- | --- | --- |
+
 | `clk` | Input | 1 | **System Clock**. 全局主时钟。ASIC 目标频率 800 MHz，FPGA 建议 250 MHz。 |
-| `rst_n` | Input | 1 | **Active Low Asynchronous Reset**. 异步复位信号，低电平有效。复位时 FSM 回归 IDLE 状态，所有 Valid 信号拉低。 |
+
+| `rst_n` | Input | 1 | **Active Low Asynchronous Reset**. 异步复位信号，低电平有效。 |
+
+
 
 ## 3.2 Control & Configuration Interface (控制与配置接口)
 
-S-COPU 作为一个从设备 (Slave) 挂载在系统总线上，通过 **AXI4-Lite (AMBA AXI4-Lite)** 协议进行参数配置（如 CHT 阈值、启动控制）和状态读取。
+
+
+MPAccel 作为一个从设备 (Slave) 挂载在系统总线上，通过 **AXI4-Lite** 协议接收运动规划任务元数据、配置子模块参数以及读取检测结果位图。
+
+
 
 | Signal Name | Direction | Width | Description |
+
 | --- | --- | --- | --- |
-| `s_axi_awaddr` / `s_axi_araddr` | Input | 32 | **Write/Read Address**. AXI4-Lite 地址通道，地址对齐为 32-bit。 |
-| `s_axi_awvalid` / `s_axi_arvalid` | Input | 1 | **Address Valid**. 主设备地址通道有效指示。 |
-| `s_axi_awready` / `s_axi_arready` | Output | 1 | **Address Ready**. 从设备准备接收地址。 |
-| `s_axi_wdata` | Input | 32 | **Write Data**. 写数据总线。 |
-| `s_axi_wstrb` | Input | 4 | **Write Strobes**. 对应写字节使能。 |
-| `s_axi_wvalid` | Input | 1 | **Write Valid**. 写数据有效指示。 |
-| `s_axi_wready` | Output | 1 | **Write Ready**. 从设备准备接收写数据。 |
-| `s_axi_bresp` | Output | 2 | **Write Response**. 写响应 (OKAY/SLVERR)。 |
-| `s_axi_bvalid` | Output | 1 | **Write Response Valid**. 写响应有效指示。 |
-| `s_axi_bready` | Input | 1 | **Write Response Ready**. 主设备准备接收写响应。 |
-| `s_axi_rdata` | Output | 32 | **Read Data**. 读数据总线。 |
-| `s_axi_rresp` | Output | 2 | **Read Response**. 读响应 (OKAY/SLVERR)。 |
-| `s_axi_rvalid` | Output | 1 | **Read Valid**. 读数据/响应有效指示。 |
-| `s_axi_rready` | Input | 1 | **Read Ready**. 主设备准备接收读数据/响应。 |
 
-## 3.3 Data Input Interface (数据输入接口)
+| `s_axi_awaddr` / `s_axi_araddr` | Input | 32 | **Address**. AXI4-Lite 地址通道，16位有效地址宽度。 |
 
-该接口用于接收机器人的实时姿态数据（关节角度）。采用基于流的 **Valid/Ready** 握手协议，支持反压 (Back-pressure)。
+| `s_axi_wdata` / `s_axi_rdata` | I/O | 32 | **Data**. 32位数据总线。 |
+
+| ... | ... | ... | 标准 AXI4-Lite 握手信号 (Valid/Ready/Resp)。 |
+
+
+
+## 3.3 Task Input Model (任务输入模型)
+
+
+
+与传统的逐点输入不同，MPAccel 采用**元数据批处理写入 (Metadata Bulk Write)** 模型：
+
+1.  **Metadata SRAM**: 上位机通过 AXI 总线将一组（最多16个）Motion 的元数据（起始姿态、步进、点数）一次性写入 SAS 内部的元数据存储区。
+
+2.  **Internal Generation**: SAS 根据元数据自动在内部生成关节角度流，并分发给 S-COPU 内核。
+
+
+
+## 3.4 Data Output & Interrupt (结果输出与中断)
+
+
+
+检测结果通过寄存器位图展示，并通过硬连线中断通知主机。
+
+
 
 | Signal Name | Direction | Width | Description |
+
 | --- | --- | --- | --- |
-| `rx_valid` | Input | 1 | **Input Valid**. 指示 `rx_data` 总线上的数据有效。 |
-| `rx_ready` | Output | 1 | **Input Ready**. 指示 S-COPU 内部 FIFO 未满，可以接收新数据。仅当 `rx_valid` && `rx_ready` 同时为高时，数据传输成功。 |
-| `rx_data` | Input | 112 | **Joint Angles Payload**. 包含 7 个关节角度数据 (7-DOF)。<br />格式: Packed Array `[6:0][15:0]` (Q3.13 Fixed Point)。<br />Width Calculation: $7 \times 16 = 112$ bits |
-| `rx_user` | Input | 8 | **User Sideband (Optional)**. 用户自定义边带信号，可用于传递 Frame ID 或 Trajectory ID，用于结果匹配。 |
 
-## 3.4 Data Output Interface (结果输出接口)
+| `irq_o` | Output | 1 | **Interrupt Request**. 电平触发。当一批任务完成或触发早期退出（碰撞/连通）时拉高。 |
 
-该接口向主机或下游处理单元输出碰撞检测结果。S-COPU 会在处理完一个姿态的所有球体后输出最终结论。
 
-| Signal Name | Direction | Width | Description |
-| --- | --- | --- | --- |
-| `tx_valid` | Output | 1 | **Output Valid**. 指示碰撞检测结果有效。 |
-| `tx_ready` | Input | 1 | **Output Ready**. 下游模块准备好接收结果。 |
-| `tx_data` | Output | 32 | **Result Packet**. 结果数据包。<br>`[0]`: `is_collision` (1=碰撞, 0=安全)<br>`[31:1]`: Reserved / Debug Info |
-| `tx_user` | Output | 8 | **User Sideband**. 透传输入的 `rx_user` 信号，用于数据对齐。 |
-| `irq_o` | Output | 1 | **Interrupt Request**. 电平触发中断信号。当检测到碰撞或一批任务完成时拉高 (可配置)。 |
 
-## 3.5 Environment Map Load Interface (Map Configuration)
+## 3.5 System Address Map (系统地址映射)
 
-由于环境存储器 (Distributed Environment Memory, DEM) 是集成在每个 CDU 核心内部的私有 SRAM，本接口**不作为**顶层物理引脚直接暴露，而是逻辑上映射到 **3.2 Control & Configuration Interface** 的地址空间中。
 
-Host 通过 AXI4-Lite 总线将预处理好的 Linear Octree 数据写入 S-COPU 的内部缓冲区，S-COPU 控制器随后自动将数据广播并装载到所有 CDU Core 的 DEM 中。
 
-| Logical Function | Implementation | Description |
-| --- | --- | --- |
-| **Map Loading** | via `s_axi_wdata` | 环境地图数据通过 AXI 写操作载入。映射到顶层地址空间的 DEM 段（绝对地址见 3.6 节）。 |
-| **Broadcasting** | Internal Logic | 写入的数据会被内部控制器同时分发到 4 个 Core 的 DEM 副本中，确保环境视图一致。 |
+MPAccel 占用系统总线上的 **64KB** 地址空间。
 
-*(注：原 `env_mem_*` 物理接口已被移除，以匹配 DEM 的分布式内部架构。)*
 
-## 3.6 System Address Map (系统地址映射)
-
-S-COPU 作为 AXI4-Lite Slave 占用系统总线上的 64KB 地址空间 (16-bit Address Width)。为了避免配置冲突，内部子模块被映射到互不重叠的地址段。
 
 | **Address Range (Hex)** | **Region Name** | **Description** |
+
 | :--- | :--- | :--- |
-| `0x0000 - 0x0FFF` | **Global CSR** | 全局控制与状态寄存器 (Control, Status, IRQ, Performance Counters)。 |
-| `0x1000 - 0x1FFF` | **SGU Configuration** | 机器人模型配置区域。<br> - `0x1000 - 0x10FF`: Link Look-Up Table (LLUT) (Offset 0x000)<br> - `0x1100 - 0x14FF`: URDF Parameters (Offset 0x100)<br> - `0x1500 - 0x1FFF`: Sphere Geometry Data (Offset 0x500) |
-| `0x2000 - 0x2FFF` | **DEM Area** | 分布式环境存储器 (Distributed Environment Memory) 映射区。<br> - 支持最大 4KB 的 Octree 数据加载。 |
-| `0x3000 - 0xFFFF` | *Reserved* | 保留区域。 |
 
-> **Design Note**: 
-> 1. 上表中的地址为相对于 S-COPU 基地址 (Base Address) 的偏移。
-> 2. SGU 模块接收的 `cfg_addr_i` 为去除基地址 `0x1000` 后的 **Local Offset**。
+| `0x0000 - 0x0FFF` | **SAS CSR Region** | SAS 全局控制、状态寄存器、碰撞结果位图。 |
 
-## 3.7 Global CSR Details (全局寄存器详解)
+| `0x1000 - 0x10FF` | **SGU LLUT** | S-COPU Link Look-Up Table (Link与球体映射)。 |
 
-Global CSR 位于基地址 `0x0000`，用于控制 S-COPU 的运行模式、监控状态以及处理中断。所有寄存器均为 32-bit 宽度，且支持字节选通 (Byte Strobes)。
+| `0x1100 - 0x14FF` | **SGU URDF Params** | 机器人运动学参数 (Rotation/Translation)。 |
 
-| **Offset** | **Name** | **Type** | **Reset** | **Description** |
-| :--- | :--- | :--- | :--- | :--- |
-| `0x000` | `G_CTRL` | RW | `0x0000_0000` | **Control Register**<br>`[0] SCOPU_EN`: 1 = Enable Core, 0 = Stop/Pause.<br>`[1] SOFT_RST`: Write 1 to trigger soft reset (self-clearing).<br>`[2] IRQ_EN`: Master Interrupt Enable.<br>`[3] CHT_UPDATE`: 1 = Enable CHT Update Mode.<br>`[31:4]`: Reserved. |
-| `0x004` | `G_STATUS` | RO/W1C | `0x0000_0000` | **Status Register**<br>`[0] BUSY`: 1 = Pipeline is active.<br>`[1] DONE`: 1 = Batch processing complete (Write 1 to Clear).<br>`[2] COLLISION`: 1 = Collision detected (Write 1 to Clear).<br>`[3] ERROR`: 1 = Internal Error (FIFO Overflow etc.) (W1C). |
-| `0x008` | `G_RESULT` | RO | `0x0000_0000` | **Result Register**<br>`[0] IS_COLL`: 1 = Collision confirmed.<br>`[6:1] COLL_ID`: ID of the first colliding sphere (0~63).<br>`[31:7]`: Reserved. |
-| `0x00C` | `G_INT_MASK` | RW | `0x0000_0000` | **Interrupt Mask**<br>`[0] M_DONE`: Mask 'Done' IRQ.<br>`[1] M_COLL`: Mask 'Collision' IRQ.<br>`[2] M_ERR`: Mask 'Error' IRQ. |
-| `0x010` | `G_PERF_CNT` | RO | `0x0000_0000` | **Cycle Counter**<br>Running cycle count since `SCOPU_EN` asserted. |
-| `0x0FC` | `G_VERSION` | RO | `0x0100_0000` | **Version ID**<br>Returns hardware version (e.g., v1.0). |
+| `0x1500 - 0x1FFF` | **SGU Sphere Geom** | 局部球体几何参数 (x, y, z, r)。 |
+
+| `0x2000 - 0x2FFF` | **DEM Area** | 分布式环境存储器映射区（加载 Octree 地图）。 |
+
+| `0x3000 - 0x3FFF` | **CHT Memory** | 碰撞历史表 (CHT) 直接访问区（调试/初始化）。 |
+
+| `0x4000 - 0x41FF` | **Motion Metadata** | **SAS Metadata SRAM**. 16个 Motion 任务的紧凑存储区。 |
+
+| `0x4200 - 0xFFFF` | *Reserved* | 保留区域。 |
+
+
+
+## 3.6 SAS Metadata Slot Layout (元数据槽位结构)
+
+
+
+每个 Motion 占用 32 Bytes (`0x20`)：
+
+
+
+| 槽内偏移 | 字段名 | 位宽 | 描述 |
+
+| :--- | :--- | :--- | :--- |
+
+| `0x00 - 0x0D` | **Start_Pose** | 112-bit | 起始关节角度向量 (7x16-bit Q3.13)。 |
+
+| `0x0E - 0x1B` | **Step_Delta** | 112-bit | 步进增量向量 (7x16-bit)。 |
+
+| `0x1C - 0x1D` | **Pose_Count** | 16-bit | 该 Motion 的采样点总数 $N$。 |
+
+| `0x1E - 0x1F` | **motion_id** | 16-bit | 运动路径标识符（用于结果追溯）。 |
+
+
 
 ---
 
-### 设计备注 (Design Notes):
 
-1. **Back-pressure Handling**: 模块内部必须实现 Skid Buffer 或 FIFO。当 `tx_ready` 为低时，S-COPU 必须暂停流水线，这将反向传递导致 `rx_ready` 拉低。
-2. **Throughput Matching**: 输入接口的带宽 (224-bit/cycle) 远高于处理速度 (S-COPU 需要多个周期处理一个 Pose)，因此 `rx_ready` 在大多数周期可能为低电平，这是正常行为。
-3. **Coordinate System**: 所有输入关节角度假定符合机器人连杆坐标系定义，内部计算将在世界坐标系 (World Frame) 下进行。
-
-------
 
 # 4. Global Data Structures (全局数据结构)
 
-本章规范了 S-COPU 硬件加速器中使用的数值表示、系统常量以及模块间通信的标准化数据包格式。这些定义直接映射到 RTL 设计中的 `scopu_pkg.sv` 文件。
+
 
 ## 4.1 Numerical Representation (数值表示)
 
@@ -233,11 +266,11 @@ Global CSR 位于基地址 `0x0000`，用于控制 S-COPU 的运行模式、监�
 
 模块间通信采用 SystemVerilog `struct` 定义的标准数据包。
 
-### 4.3.1 Input Data Packets (输入数据包)
+### 4.3.1 Input & Scheduling Packets (输入与调度数据包)
 
 #### 1. Joint Angles Packet (`joint_angles_t`)
 
-用于顶层输入接口 `rx_data`，接收原始机器人状态。
+用于内部姿态传递，包含 7 个关节角度数据。
 
 ```
 typedef struct packed {
@@ -246,7 +279,21 @@ typedef struct packed {
 // Total Width: 7 * 16 = 112 bits
 ```
 
-#### 2. Pose Packet (`pose_t`)
+#### 2. Motion Metadata Packet (`motion_metadata_t`)
+
+**SAS 专用**。存储在 Metadata SRAM 中，描述一个完整的运动路径任务。
+
+```
+typedef struct packed {
+    logic [15:0]      motion_id;  // 运动路径标识符
+    logic [15:0]      pose_count; // 总采样点数 N
+    joint_angles_t    step_delta; // 步进增量向量 (Interpolation Delta)
+    joint_angles_t    start_pose; // 起始姿态向量
+} motion_metadata_t;
+// Total Width: 112 + 112 + 16 + 16 = 256 bits (32 Bytes)
+```
+
+#### 3. Pose Packet (`pose_t`)
 
 由 **FK Engine** 输出给 **Transform Engine**，描述单个连杆在世界坐标系下的变换矩阵。
 
@@ -361,15 +408,131 @@ typedef struct packed {
 
 # 5. Module Micro-architecture (子模块微架构详解)
 
+MPAccel 的微架构在逻辑上划分为两个主要层级：
+
+1.  **SAS (Spatially Aware Scheduler)**: 顶层调度器，负责多运动任务的管理与粗粒度分发。
+2.  **S-COPU Array (S-COPU Instances)**: 具体的几何计算核心阵列。MPAccel 集成了 $N$ 个（默认为 4，最大支持 16）并行的 S-COPU 实例。
+
+**每个 S-COPU 实例**内部包含独立的完整流水线：
+-   **SGU (Sphere Generation Unit)**: 几何生成前端。
+-   **CP (Collision Predictor)**: 碰撞预测与过滤。
+-   **Queue System**: 任务缓冲队列。
+-   **Dispatcher**: 任务分发单元。
+-   **CDU Cluster (Collision Detection Unit)**: 后端求交计算集群 (含 4 个 CDU Cores)。
+-   **QUU (Query Update Unit)**: 历史表更新单元。
+-   **Result Collector**: 结果收集。
+
+本章将依次详细描述这些模块的设计。
+
 ------
 
-## 5.1 Sphere Generation Unit (SGU)
+## 5.1 Spatially Aware Scheduler (SAS)
+
+**Spatially Aware Scheduler (SAS)** 是 MPAccel 加速器的中央调度引擎，负责处理碰撞检测中的粗粒度并行（Coarse-grained parallelism）。它通过管理运动规划任务的分发，充分利用机器人运动与环境的空间局部性（Spatial Locality）来最大化计算能效。
+
+### 5.1.1 Functional Overview (功能概述)
+
+SAS 接收上位机通过系统总线下发的**运动规划任务 (Motion Planning Tasks)**。
+-   **输入数据**: 上位机提供 Motion 的**元数据 (Metadata)**，包括起始姿态、步进增量和总点数。
+-   **调度目标**: SAS 将这些 Motion 映射到下游的 **S-COPU 阵列**（`SAS_GROUP_SIZE` = 4），通过硬件实时插值生成具体的 Pose 关节角度，并根据调度策略流式分发。
+
+SAS 实现 **多运动粗步长调度策略 (MCSP - Multi-motion Coarse-step Scheduling Policy)**：
+1.  **多运动并行 (Inter-motion parallelism)**: 同时调度多个独立的 Motion。SAS 采用动态分发机制，根据 S-COPU 核心的实时空闲状态灵活分配任务。
+2.  **动态绑定与运行至完成 (Run-to-Completion Binding)**: SAS 将一个 Motion 唯一且持续地绑定到一个 S-COPU 实例，直到该 Motion 完成或被终止。这使得 S-COPU 流水线内无需携带 `Motion ID`，简化了内部逻辑。
+3.  **运动内粗步长采样 (Intra-motion CSP)**: 在单个 Motion 内部，SAS 根据 **Step Size** 参数，以跳跃的方式（如索引 0, 8, 16...）生成并发送 Pose。这种“由粗到细”的策略能更早探测到碰撞，从而实现快速剪枝。
+
+### 5.1.2 Operation Modes (操作模式)
+
+SAS 的工作模式通过内部 **AXI-Lite 寄存器** (`REG_CTRL`) 配置，支持以下三种模式以适应运动规划算法的不同阶段：
+
+#### 1. 可行性测试模式 (Feasibility Test Mode)
+-   **目的**: 验证一组 Motion 是否**全部安全**。
+-   **终止条件**: 一旦组内任何一个 Motion 报告“发生碰撞 (Collision)”，SAS 立即停止所有生成器的调度，触发 **Flush** 信号清除所有 S_COPU 内部队列，并拉高中断报告失败。
+
+#### 2. 连通性测试模式 (Connectivity Test Mode)
+-   **目的**: 在多条备选路径中寻找**至少一条可行路径**（常用于路径优化或捷径算法）。
+-   **终止条件**: 一旦组内任何一个 Motion 被判定为“无碰撞 (Safe)”（即该 Motion 的所有离散采样点均检测完毕且无碰撞），SAS 立即停止调度并触发 **Flush** 信号中止其他 Motion 的检测，报告成功。
+
+#### 3. 完整测试模式 (Complete Test Mode)
+-   **目的**: 获取 Group 内所有 Motion 的详尽碰撞检测结果。
+-   **终止条件**: 仅在 Group 内所有 Motion 的所有离散采样点均检测完毕后结束，不进行早期退出。
+
+### 5.1.3 Microarchitecture (微架构设计)
+
+#### 1. Data Reception & Storage (数据接收与存储)
+-   **Bulk Write Input**: 为了最大化总线效率，SAS 内部的元数据 SRAM 被映射到系统地址空间。上位机一次性连续写入 16 个 Motion 的元数据包（包括 `Start_Pose`, `Step_Delta`, `Pose_Count`）。Motion ID 由写入地址偏移自动决定。
+-   **On-Chip Storage**: SAS 内部集成约 2.56 KB 的 SRAM，分为 16 个槽位。除了元数据，该存储还维护硬件生成的当前索引进度 (Current Index)。
+-   **Free Core Pool**: 动态资源管理逻辑维护一个 FIFO 或位图，记录当前 `Ready` 且空闲的 S_COPU 物理核心。
+
+#### 2. Dynamic Scheduling Logic (CD Query Generator)
+这是 SAS 的控制核心，负责将 Motion 任务实时分发给 S_COPU 阵列。
+
+-   **Simple Dynamic Scheduler**: 
+    -   实时监听 16 个 S_COPU 的 `busy_o` 信号。
+    -   采用 **Find-First-Ready (FFR)** 组合逻辑选择空闲核心。
+    -   当有 Pending Motion 且有空闲核心时，执行动态绑定，并锁定该核心直到 Motion 完成。
+-   **Interpolator Pipeline**: 
+    -   包含 $N$ (16) 个并行的插值通道。每个通道独占绑定到一个 Motion 和一个 S_COPU 核心。
+    -   **Stage 1 (Fetch & Compute)**: 从 SRAM 读取元数据，根据 MCSP 策略计算当前 `Pose = Start + Index * Delta`。
+    -   **Stage 2 (Dispatch)**: 将计算好的 Pose 通过 `rx_data` 推送到绑定核心。
+-   **Motion Issue Iterator**: 
+    -   基于 **运动状态寄存器 (`REG_MOTION_STATUS`)** 管理任务生命周期。
+    -   迭代器扫描 PENDING 状态并触发调度。当 S_COPU 返回结果时，更新状态为 DONE。
+
+#### 3. Result Processing (结果处理)
+-   **Result Monitor & Back-tracing**: 
+    -   内部维护 **Binding Scoreboard**，记录 Core ID 到 Motion ID 的映射。
+    -   当核心返回 `valid_o` 时，回溯查找对应的 Motion ID，将结果更新到全局位图，并释放核心。
+-   **Bitmap Update**: 
+    -   `REG_COLLISION_BITMAP`: 记录发生碰撞的 Motion ID。
+    -   `REG_MOTION_STATUS`: 即使无碰撞，核心返回 `valid_o` 也会触发状态更新为 DONE。
+-   **Early-Exit Controller**: 
+    -   根据模式（Feasibility/Connectivity）检查位图状态。
+    -   **Feasibility**: 任意碰撞 -> Global Stop。
+    -   **Connectivity**: 任意 Safe Done -> Global Stop。
+    -   **Global Stop**: 锁定生成器，发送 `soft_rst_i` 清空核心，拉高中断。
+
+#### 4. Interrupt & Status
+-   **BUSY**: 从 Start 到所有 Active 任务 Done 或 Global Stop 期间为 '1'。
+-   **DONE**: 任务结束时置位，触发 `irq_o` 上升沿。
+-   **IRQ Logic**: 硬件自动管理中断状态，支持屏蔽。
+
+### 5.1.4 SAS Interface & Register Map (接口与寄存器)
+
+#### 1. SAS Control Registers (CSR)
+位于 SAS CSR Region (`0x0000 - 0x0FFF`)。
+
+| 偏移地址 | 寄存器名 | 类型 | 描述 |
+| :--- | :--- | :--- | :--- |
+| `0x00` | `REG_CTRL` | RW | Bit[0]: Start (写 1 触发), Bit[2:1]: Mode, Bit[7:3]: Step Size, Bit[31]: Soft Reset。 |
+| `0x04` | `REG_STATUS` | RO | Bit[0]: Busy, Bit[1]: Done, Bit[2]: IRQ_Active。 |
+| `0x08` | `REG_COLLISION_BITMAP` | RO | **碰撞结论位图 [15:0]**。第 $i$ 位表示任务 $i$ 是否检测到碰撞。 |
+| `0x0C` | `REG_MOTION_STATUS` | RO | **全任务状态机 [31:0]**。每 2 位表示一个任务的状态 (00:待处理, 01:执行中, 10:已结束)。 |
+
+#### 2. SAS Internal Interface (To S_COPU Array)
+SAS 作为 Master，连接 $N$ ($N \in [4, 16]$) 个物理 S_COPU 实例。
+
+**SAS -> S_COPU (控制与数据总线)**:
+-   `rx_valid[N-1:0]`: 针对 N 个核心的独立任务触发信号。
+-   `rx_data`: 包含生成的 Pose 关节角度数据包 (`joint_angles_t`)。所有 S-COPU 共享此数据总线，通过 `rx_valid` 选通。
+-   `soft_rst_i`: **全局复位/清除信号**。用于早期退出时清空核心内部队列。
+-   `scopu_en_i`: 核心使能控制。
+
+**S_COPU -> SAS (状态与结果总线)**:
+-   `rx_ready[N-1:0]`: 指示各核心是否可接收下一个 Pose。
+-   `busy_o[N-1:0]`: 核心忙闲指示。SAS 调度器根据此信号分配 Motion。
+-   `valid_o[N-1:0]`: 结果有效脉冲。表示该核心已完成当前 Motion 的所有检测。
+-   `collision_o[N-1:0]`: 1-bit 最终碰撞状态结果 (1=Collision, 0=Safe)。
+
+------
+
+## 5.2 Sphere Generation Unit (SGU)
 
 SGU 是 S-COPU 流水线的第一级，负责将输入的机器人关节角度转换为所有覆盖球体在世界坐标系下的绝对坐标。它内部集成了 **正运动学 (Forward Kinematics, FK) 引擎** 和 **并行变换引擎**。
 
 为了支持多种机器人构型并在运行时切换模型，局部几何参数存储在可配置的**片上 SRAM** 中，而非固化的 ROM。
 
-### 5.1.1 Overview (概述)
+### 5.2.1 Overview (概述)
 
 SGU 的主要功能分为两个阶段：
 1. **Forward Kinematics (FK)**: 接收 7-DOF 关节角度，根据配置的机器人几何参数计算各连杆的世界位姿矩阵 (`pose_t`)。
@@ -381,7 +544,7 @@ SGU 的主要功能分为两个阶段：
   - $\mathbf{p}_{world} = \mathbf{R}_{link} \cdot \mathbf{p}_{local} + \mathbf{t}_{link}$
 - **Throughput**: 设计目标为 **4 Spheres/Cycle**，以匹配下游预测器的并行度 $P=4$。
 
-### 5.1.2 Module Interface (接口定义)
+### 5.2.2 Module Interface (接口定义)
 
 SGU 接口增加了 **Configuration Port**，用于通过 AXI4-Lite 总线或本地适配器初始化机器人模型参数（包括连杆位姿参数和球体几何）。
 ```
@@ -408,7 +571,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 ------
 
-### 5.1.3 Local Geometry SRAM (局部几何配置存储)
+### 5.2.3 Local Geometry SRAM (局部几何配置存储)
 
 该子系统是 SGU 的静态数据源，存储机器人所有刚体连杆包含的碰撞检测球体参数。为了适应 $P=4$ 的高吞吐率并在运行时支持不同机器人模型，该 SRAM 采用宽字（Wide-Word）架构。
 
@@ -480,7 +643,7 @@ module sphere_gen_unit import scopu_pkg::*; (
   3. 当 Buffer 填满，或检测到 Host 发出的 `COMMIT` 指令（或地址跳转）时，SGU 触发一次宽字 SRAM 写操作 (`mem_we = 1`)，将 Buffer 内容写入 `Start_Row_Addr` 指向的物理行。
 - **Alignment Constraint**: 软件需保证每个 Link 的球体数据从新的物理行起始位置开始写入 (256-bit Aligned)。
 
-### 5.1.4 Forward Kinematics (FK) Engine (正运动学引擎)
+### 5.2.4 Forward Kinematics (FK) Engine (正运动学引擎)
 
 **Forward Kinematics (FK) Engine** 是 S-COPU 几何流水线的起点。它负责执行机器人的正运动学解算，将输入的 **关节角度 (Joint Angles, $\mathcal{Q}$)** 实时转换为各连杆在世界坐标系下的 **位姿矩阵 (Link Poses, $SE(3)$)**。
 
@@ -565,7 +728,7 @@ module fk_engine import scopu_pkg::*; (
 
 
 
-### 5.1.5 Parallel Transform Engine (并行变换引擎)
+### 5.2.5 Parallel Transform Engine (并行变换引擎)
 
 该引擎是 SGU 的算力核心。为了在保持 $P=4$ 高吞吐率的同时最小化硬件复杂度。
 
@@ -623,7 +786,7 @@ module fk_engine import scopu_pkg::*; (
 ------
 
 
-### 5.1.6 Control Logic & FSM (控制逻辑与状态机)
+### 5.2.6 Control Logic & FSM (控制逻辑与状态机)
 
 SGU 控制器是一个集中式的有限状态机 (FSM)，负责管理配置与计算模式，并协调关节输入、FK 触发、SRAM 读取及流水线流控。
 
@@ -655,7 +818,7 @@ SGU 控制器是一个集中式的有限状态机 (FSM)，负责管理配置与�
   - *Transition*: 返回 `IDLE`。
 ------
 
-### 5.1.7 Pipeline Details (流水线详解)
+### 5.2.7 Pipeline Details (流水线详解)
 
 本节详细描述 SGU 从接收到新任务（Joint Angles）到流水线进入满载状态的时序行为，重点阐述 FK Engine 与 Parallel Transform Engine 之间的握手与并行机制。
 
@@ -697,13 +860,13 @@ SGU 控制器是一个集中式的有限状态机 (FSM)，负责管理配置与�
 
 ------
 
-## 5.2 Collision Predictor (CP)
+## 5.3 Collision Predictor (CP)
 
 CP 是 S-COPU 的推测核心。它负责将 SGU 生成的球体流映射到碰撞历史表 (CHT) 并输出预测结果。
 
 **架构变更说明**: 本模块专注于 **只读预测 (Read-Only Prediction)**。CHT 的写回与状态更新由独立的 **Query Update Unit (QUU)** 负责。CP 仅为 QUU 提供必要的 SRAM 写访问接口。
 
-### 5.2.1 Module Interface (接口定义)
+### 5.3.1 Module Interface (接口定义)
 
 CP 的接口包含两条主要路径：前向预测路径（数据流）和后向更新接口（存储器访问）。
 
@@ -739,7 +902,7 @@ module collision_predictor_top #(
 
 ------
 
-### 5.2.2 Parallel Hash Engine (并行哈希引擎)
+### 5.3.2 Parallel Hash Engine (并行哈希引擎)
 
 该引擎由 4 个独立的哈希通道 (Hash Lanes) 组成，负责将球体的世界坐标映射为 12-bit 的 CHT 物理地址。为了追求极致的硬件效率，我们采用 **固定位提取与拼接 (Fixed Bit Extraction & Concatenation)** 策略。
 
@@ -788,7 +951,7 @@ module collision_predictor_top #(
 
   
 
-### 5.2.3 Banked CHT Memory System (多体存储子系统)
+### 5.3.3 Banked CHT Memory System (多体存储子系统)
 
 为了支持 $P=4$ 的并行预测读取以及来自 QUU 的异步写入，CHT 被物理分割为 **8 个 SRAM Banks**。
 
@@ -799,7 +962,7 @@ module collision_predictor_top #(
 - **Banking Strategy**:
   - 采用 **低位交叉 (Low-order Interleaving)**：连续的空间哈希值通常映射到不同的 Bank，从而最大化并行访问的概率。
 
-### 5.2.4 Conflict Resolution Arbiter (读写仲裁器)
+### 5.3.4 Conflict Resolution Arbiter (读写仲裁器)
 
 由于 4 个预测通道 (Lanes) 和 1 个更新通道 (QUU) 可能在同一周期竞争同一个 SRAM Bank，需要一个仲裁器来管理访问。
 
@@ -814,7 +977,7 @@ module collision_predictor_top #(
 
 ------
 
-### 5.2.5 Prediction & Routing Logic (预测与路由逻辑)
+### 5.3.5 Prediction & Routing Logic (预测与路由逻辑)
 
 本模块位于 CP 流水线的 **Stage 3**（或组合逻辑级联在 Stage 2 之后）。它接收从 SRAM 读回的计数器数据，执行比率预测算法，并根据预测结果将球体任务分流至 **Q_COLL**（串行化路径）或 **Q_NONCOLL**（并行路径）。
 
@@ -882,7 +1045,7 @@ CP 何时能接收 SGU 的新数据？必须满足三个条件：
 
 ------
 
-### 5.2.6 Physical Pipeline View (物理流水线视图)
+### 5.3.6 Physical Pipeline View (物理流水线视图)
 
 为了在处理复杂的非对称路由逻辑时仍能保持高主频（Target: 800MHz+），CP 采用 **3 级深度流水线**。
 
@@ -960,7 +1123,7 @@ Architect's Note:
 
 ------
 
-## 5.3 Q_COLL & Q_NONCOLL (Task Buffering Queues) 
+## 5.4 Q_COLL & Q_NONCOLL (Task Buffering Queues) 
 
 本节定义连接推测前端 (SGU + Predictor) 与执行后端 (CDU Cluster) 的中间存储子系统。由于前端产生任务的速率（高吞吐 Burst）与后端消耗任务的速率（高延迟计算）存在显著差异，且不同预测结果的任务具有截然不同的调度优先级，因此我们需要一组**不对称的缓冲队列**来实现流量隔离与整形。
 
@@ -973,11 +1136,11 @@ Architect's Note:
 
 这一改动将直接使 `cdu_task_t` 的位宽减少约 **30%** (从 ~112 bits 降至 ~80 bits)，显著降低了 Q_NONCOLL 和 Q_COLL 的 SRAM 面积开销。
 
-以下是针对这一变更重新编写的 **5.3.1** 和 **5.3.2** 完整内容。
+以下是针对这一变更重新编写的 **5.4.1** 和 **5.4.2** 完整内容。
 
 ------
 
-### 5.3.1 Overview & Decoupling Role (概述与解耦角色)
+### 5.4.1 Overview & Decoupling Role (概述与解耦角色)
 
 本节定义连接推测前端 (SGU + Predictor) 与执行后端 (CDU Cluster) 的中间存储子系统。这两个队列不仅承载了流量整形的功能，还体现了 S-COPU **"Lightweight Dispatch" (轻量级分发)** 的设计理念。
 
@@ -1000,7 +1163,7 @@ Architect's Note:
 
 ------
 
-### 5.3.2 Task Data Structure (任务数据包定义)
+### 5.4.2 Task Data Structure (任务数据包定义)
 
 为了最大化片上存储效率，`cdu_task_t` 被精简为 CDU 执行求交测试所需的**最小几何数据集**。环境信息不再随任务传递，而是隐含在 CDU 的本地存储中。
 
@@ -1020,7 +1183,7 @@ Architect's Note:
 
 
 
-### 5.3.3 Q_COLL: High-Priority Queue (高优先级碰撞队列)
+### 5.4.3 Q_COLL: High-Priority Queue (高优先级碰撞队列)
 
 该队列是 S-COPU **"Fail-Fast"** 机制的核心物理载体。它负责缓存被预测器标记为 **"Potential Collision"** 的稀疏任务，供后端 CDU 优先抢占执行。
 
@@ -1058,7 +1221,7 @@ Architect's Note:
 
 ------
 
-### 5.3.4 Q_NONCOLL: High-Throughput Queue (高吞吐安全队列) [Finalized]
+### 5.4.4 Q_NONCOLL: High-Throughput Queue (高吞吐安全队列) [Finalized]
 
 该队列是 S-COPU 架构中解决带宽失配问题的核心组件。为了匹配前端的突发高带宽 (Burst Bandwidth) 与后端的标量处理逻辑 (Scalar Processing)，本队列被设计为 **非对称同步 FIFO (Asymmetric Synchronous FIFO)**。
 
@@ -1125,7 +1288,7 @@ Architect's Note:
 
 ------
 
-### 5.3.5 Flow Control Signals (流控信号)
+### 5.4.5 Flow Control Signals (流控信号)
 
 本节定义用于管理数据流动、防止缓冲区溢出 (Overflow) 或下溢 (Underflow) 的关键信号。这些信号直接驱动上游 Collision Predictor 的反压逻辑和下游 Distributor 的仲裁逻辑。
 
@@ -1166,11 +1329,11 @@ Architect's Note:
 
 
 
-## 5.4 Dispatcher Unit (调度单元)
+## 5.5 Dispatcher Unit (调度单元)
 
 本模块位于任务队列与 CDU 计算核心之间。作为后端执行引擎的控制器，Dispatcher 负责执行 **优先级仲裁** 和 **任务分发**，确保计算资源被高效利用，同时严格遵守“碰撞优先”的调度原则。
 
-### 5.4.1 Module Interface (接口定义)
+### 5.5.1 Module Interface (接口定义)
 
 Dispatcher 模块采用标准的 SystemVerilog 接口定义，导入了 `scopu_pkg` 以使用统一的 `cdu_task_t` 数据结构。
 
@@ -1222,7 +1385,13 @@ module dispatcher_unit import scopu_pkg::*; (
     // Core Control (Issue)
     // Dispatcher routes the scalar task to ONE of these ports at a time.
     output cdu_task_t [3:0] cdu_task_o,     // Task Payload to Cores
-    output logic [3:0]      cdu_valid_o     // 1 = Trigger Execution
+    output logic [3:0]      cdu_valid_o,    // 1 = Trigger Execution
+
+    // ---------------------------------------------------------
+    // 5. Result Collector Interface
+    // ---------------------------------------------------------
+    // Connects to result_collector.dispatcher_fire_i
+    output logic            task_fired_o    // Pulse when any task is dispatched (for tracking)
 );
 ```
 
@@ -1254,7 +1423,7 @@ Dispatcher 充当 CDU Cores 的发射器 (Issuer)。
 
 ------
 
-### 5.4.2 Arbitration Logic (仲裁逻辑)
+### 5.5.2 Arbitration Logic (仲裁逻辑)
 
 仲裁逻辑是 Dispatcher 的决策核心。为了贯彻 **"Collision-First" (碰撞优先)** 的设计理念，本单元采用带有门控条件的抢占式仲裁策略。
 
@@ -1282,7 +1451,7 @@ Dispatcher 充当 CDU Cores 的发射器 (Issuer)。
 
 ------
 
-### 5.4.3 Distribution Logic (分发逻辑)
+### 5.5.3 Distribution Logic (分发逻辑)
 
 分发逻辑负责将仲裁器选中的任务路由到具体的物理核心，并处理 `Q_NONCOLL` 数据流中的无效气泡。
 
@@ -1302,13 +1471,13 @@ Dispatcher 充当 CDU Cores 的发射器 (Issuer)。
   - **Bubble (Valid=0)**: 这是一个来自上游并行打包产生的无效空隙。Dispatcher 必须置高 `re_o` 将其从 FIFO 中弹出，但**禁止**置高 `cdu_valid_o`。这消耗 1 个分发周期，但不占用 CDU 计算周期。
   - **Task (Valid=1)**: 这是一个有效任务，正常路由给 CDU。
 
-## 5.5 Collision Detection Unit (CDU)
+## 5.6 Collision Detection Unit (CDU)
 
 **CDU (Collision Detection Unit)** 是 S-COPU 的后端执行引擎，也是整个架构中算力最密集的子系统。它接收来自 Dispatcher 的球体任务，并在本地维护的 **Linear Octree (线性八叉树)** 环境地图中执行高精度的 **OOCD (Object-Oriented Collision Detection)** 算法。
 
 CDU 的设计核心是为了解决传统架构中的 **“访存墙” (Memory Wall)** 和 **“分支发散” (Branch Divergence)** 问题。
 
-### 5.5.1 Overview & Cluster Architecture (概述与集群架构)
+### 5.6.1 Overview & Cluster Architecture (概述与集群架构)
 
 为了应对复杂环境遍历带来的不确定延迟 (Variable Latency) 和高强度的随机访存需求，CDU 摒弃了传统的 SIMD（单指令多数据）架构，转而采用 **MIMD (Multiple Instruction Multiple Data)** 集群架构。
 
@@ -1345,7 +1514,7 @@ CDU 集群位于 Dispatcher 与 Result Collector 之间，形成了一个并行�
 
 
 
-### 5.5.2 Module Interface (接口定义)
+### 5.6.2 Module Interface (接口定义)
 
 CDU Core 作为一个独立的计算实体，通过标准的 **Ready-Valid** 握手协议与外界交互。这种解耦设计使得核心能够容忍任意长度的计算延迟（由八叉树遍历深度决定），而不会破坏系统的时序约束。
 
@@ -1429,7 +1598,7 @@ CDU Core 的生命周期由握手信号严格控制：
 
 ------
 
-### 5.5.3 CDU Core Microarchitecture (核心微架构)
+### 5.6.3 CDU Core Microarchitecture (核心微架构)
 
 CDU Core 被设计为一个由 FSM 驱动的 **DFS (深度优先搜索) 遍历引擎**。其数据通路 (Datapath) 包含四个关键子模块：任务锁存器、遍历堆栈、隐式几何生成器以及求交算术单元 (ALU)。
 
@@ -1526,7 +1695,7 @@ ALU 负责执行具体的几何测试。为了提高效率，S-COPU 采用 **两
 
 #### 5. Address Calculation Logic (地址计算逻辑)
 
-用于计算下一个子节点在 SRAM 中的物理地址。为了匹配 5.5.4 节定义的压缩格式，偏移量计算仅统计 Inner Nodes (01)。
+用于计算下一个子节点在 SRAM 中的物理地址。为了匹配 5.6.4 节定义的压缩格式，偏移量计算仅统计 Inner Nodes (01)。
 
 - **Logic**:
   对于要访问的子节点索引 $k$：
@@ -1543,7 +1712,7 @@ ALU 负责执行具体的几何测试。为了提高效率，S-COPU 采用 **两
 
 ------
 
-### 5.5.4 Distributed Environment Memory (DEM, 分布式环境存储)
+### 5.6.4 Distributed Environment Memory (DEM, 分布式环境存储)
 
 为了彻底解决多核并行时的访存竞争 (Memory Contention) 问题，S-COPU 实施了 **全量数据复制 (Full Data Replication)** 策略。每个 CDU Core 拥有自己专属的静态环境地图副本。
 
@@ -1609,7 +1778,7 @@ ALU 负责执行具体的几何测试。为了提高效率，S-COPU 采用 **两
 
 ------
 
-### 5.5.5 OOCD Algorithm & Arithmetic (算法与算术逻辑)
+### 5.6.5 OOCD Algorithm & Arithmetic (算法与算术逻辑)
 
 CDU 的核心计算任务是执行 **Sphere-AABB (Axis-Aligned Bounding Box)** 求交测试。为了适配 FPGA/ASIC 的硬件特性并满足时序收敛要求，我们将标准的几何算法进行了 **定点化 (Fixed-Point)**、**去开方化 (Square-Root-Free)** 以及 **流水线化 (Pipelined)** 处理。
 
@@ -1720,13 +1889,13 @@ CDU 的核心计算任务是执行 **Sphere-AABB (Axis-Aligned Bounding Box)** �
 
 ---
 
-### 5.5.6 Control State Machine (控制状态机)
+### 5.6.6 Control State Machine (控制状态机)
 
 CDU Core 的控制逻辑被实现为一个 **Mealy 型有限状态机**。它负责管理遍历栈（Stack）的操作（Push/Pop），驱动流水线，并根据算术单元的反馈（碰撞/安全/剪枝）决定下一跳的去向。
 
 #### 1. State Definitions (状态定义)
 
-为了适配 5.5.4 节定义的 **2 级流水线 (2-Cycle Latency)**，FSM 引入了等待状态以对齐时序。
+为了适配 5.6.4 节定义的 **2 级流水线 (2-Cycle Latency)**，FSM 引入了等待状态以对齐时序。
 
 - **S_IDLE (空闲态)**:
   - 等待 Dispatcher 的 `task_valid` 信号。
@@ -1844,11 +2013,11 @@ stateDiagram-v2
 
 
 
-## 5.6 Result Collector (结果收集单元)
+## 5.7 Result Collector (结果收集单元)
 
 鉴于 S-COPU 主要用于快速剔除无效轨迹，系统不再回传逐个球体的检测结果，而是采用 **“全批次聚合 (Batch Aggregation)”** 策略。Result Collector 的职责简化为实时维护当前批次（Batch/Trajectory）的全局安全状态，并在所有任务完成后向主机报告唯一的 **最终结果 (Final Pass/Fail Result)**。
 
-### 5.6.1 Design Strategy (设计策略)
+### 5.7.1 Design Strategy (设计策略)
 
 - Boolean Reduction (布尔归约):
 
@@ -1862,7 +2031,7 @@ stateDiagram-v2
   - CDU 返回结果 $\rightarrow$ 计数器 -1。
   - 计数器归零 $\rightarrow$ 批次完成。
 
-### 5.6.2 Internal Logic (内部逻辑)
+### 5.7.2 Internal Logic (内部逻辑)
 
 Result Collector 主要包含三个寄存器逻辑块：
 
@@ -1891,7 +2060,7 @@ Result Collector 主要包含三个寄存器逻辑块：
 - **Done Interrupt**: 正常完成所有计算，CPU 读取 `Global_Coll_Reg` 获取最终结果。
 - **Fail-Fast Interrupt (Optional)**: (可选) 如果 `Global_Coll_Reg` 变高，立即触发中断。允许 CPU 提前终止后续的轨迹生成（无需等待当前批次剩下的球体跑完）。
 
-### 5.6.3 Module Interface (接口定义)
+### 5.7.3 Module Interface (接口定义)
 
 接口变得极其简单，不再有流式数据总线，只有一个状态接口。
 
@@ -1925,13 +2094,13 @@ module result_collector import scopu_pkg::*; (
 
 
 
-## 5.7 Query Update Unit (QUU)
+## 5.8 Query Update Unit (QUU)
 
 **Query Update Unit (QUU)** 是 S-COPU 架构中的反馈学习模块。它负责根据 CDU 的实际检测结果更新 **CHT (Collision History Table)**。
 
 为了在高杂乱度环境中平衡预测准确率与内存带宽开销，QUU 采用了 **基于计数器的统计更新 (Counter-based Statistical Update)** 和 **概率性写入 (Probabilistic Write)** 策略。
 
-### 5.7.1 Functional Overview (功能概述)
+### 5.8.1 Functional Overview (功能概述)
 
 QUU 监听 CDU 的输出，并对 CHT 执行 **读-改-写 (Read-Modify-Write)** 操作：
 
@@ -1939,7 +2108,7 @@ QUU 监听 CDU 的输出，并对 CHT 执行 **读-改-写 (Read-Modify-Write)**
 2. **Statistics (统计)**: 维护两个饱和计数器 (`COLL` 和 `NONCOLL`)。
 3. **Traffic Control (流量控制)**: 对“无碰撞”结果进行概率性过滤，大幅降低写回流量。
 
-### 5.7.2 CHT Entry Structure (表项结构)
+### 5.8.2 CHT Entry Structure (表项结构)
 
 CHT 的每个条目不再存储具体的节点地址，而是存储两个 **饱和计数器 (Saturating Counters)**。
 
@@ -1950,7 +2119,7 @@ CHT 的每个条目不再存储具体的节点地址，而是存储两个 **饱�
 
 - **Decision Logic**: Predictor 在读取 CHT 时，会比较这两个计数器（例如：若 `COLL_CNT > Threshold * NONCOLL_CNT `，则预测为碰撞）。
 
-### 5.7.3 Update Policy & Logic (更新策略与逻辑)
+### 5.8.3 Update Policy & Logic (更新策略与逻辑)
 
 QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑。
 
@@ -1981,7 +2150,7 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 - **Action**: 全局重置 CHT。
 - **Rationale**: 环境是动态的，旧的历史统计数据会产生误导。
 
-### 5.7.4 Internal Architecture (内部架构)
+### 5.8.4 Internal Architecture (内部架构)
 
 为了支持上述逻辑并解决“嗅探”接口无反压的问题，QUU 内部集成了一个缓冲队列：
 
@@ -1995,7 +2164,7 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 
   - **Overflow Handling**: 若 FIFO 溢出，QUU 将设置全局状态寄存器的 `G_STATUS[3] ERROR` 位。
 
-- **Coordinate Hasher**: 采用与 5.2.2 节完全一致的 **COORD Strategy** (固定位提取与拼接)。
+- **Coordinate Hasher**: 采用与 5.3.2 节完全一致的 **COORD Strategy** (固定位提取与拼接)。
 
   - 输入球心坐标 $(x, y, z)$，输出 12-bit CHT 线性索引。
 
@@ -2007,13 +2176,11 @@ QUU 根据 CDU 返回的布尔结果 (`is_coll`) 执行不对称的更新逻辑�
 
 
 
-### 5.7.5 Module Interface (接口定义)
+### 5.8.5 Module Interface (接口定义)
 
 
 
 QUU 直接监听所有 CDU Cores 的输出总线。为了处理可能的并发更新，内部包含多路仲裁逻辑或顺序处理逻辑。
-
-
 
 ```
 
@@ -2078,285 +2245,3 @@ module query_update_unit import scopu_pkg::*; (
 );
 
 ```
-
-# 6. System Integration & Implementation (系统集成与实现)
-
-本章详述 S-COPU 的顶层集成方案、目标工艺节点的物理约束以及资源利用率的预估。作为一款针对嵌入式机器人系统设计的协处理器，S-COPU 在系统集成层面遵循 **"Small-Footprint" (小面积)** 和 **"Latency-Insensitive" (延迟不敏感)** 的设计原则。
-
-## 6.1 Top-Level Architecture (顶层架构)
-
-S-COPU Top 模块封装了所有的计算与存储子系统，对外暴露标准的总线接口以适配 SoC 集成。
-
-### 6.1.1 Logical Hierarchy (逻辑层次)
-
-系统由三个主要时钟域或逻辑分区组成：
-
-1. **Front-End (前端控制)**: 包含 Register File (CSR), Predictor, CHT 和 Dispatcher。负责与主机交互及任务分发。
-2. **Execution Cluster (执行集群)**: 包含 4 个并行的 CDU Cores 及其专属的 DEM (SRAM)。这是算力与功耗的核心区域。
-3. **Back-End (后端反馈)**: 包含 Result Collector 和 Query Update Unit (QUU)。Collector 负责结果聚合与中断生成；QUU 则通过**直接监听 (Sniffing)** 执行集群的总线，获取计算结果与空间坐标以实现 CHT 的闭环更新。
-
-### 6.1.2 Interconnect Strategy (互连策略)
-
-- **Star Topology (星型拓扑)**: Dispatcher 作为中心节点，通过 1-to-4 的点对点连接分发任务。
-- **Bus Matrix**: 不使用复杂的 NoC (片上网络)，而是采用轻量级的 **Crossbar** 或直接连线，以最小化延迟。
-
-## 6.2 Target Platforms & Constraints (目标平台与约束)
-
-为了验证架构的可扩展性与性能，我们设定了双重实现目标：
-
-#### 1. ASIC Implementation (主要目标: 高性能)
-
-- **Process Node**: TSMC 28nm HPC+ (High Performance Computing).
-- **Target Frequency**: **800 MHz**.
-- **Voltage**: 0.9V (Core).
-- **Goal**: 在此频率下，配合 2 级流水线，实现单核心 ~400 MOPS (Million Operations Per Second) 的等效吞吐。
-
-#### 2. FPGA Prototyping (验证平台)
-
-- **Device**: Xilinx Zynq UltraScale+ MPSoC (e.g., XCZU9EG).
-- **Target Frequency**: **250 MHz**. (由于 FPGA 布线资源限制，频率通常为 ASIC 的 1/3 ~ 1/4).
-- **Goal**: 功能验证与与实际机器人控制栈 (Robot OS) 的软硬件协同仿真。
-
-## 6.3 Resource Estimation (资源预估)
-
-基于第 5 章确定的精简微架构，我们对关键资源的消耗进行详细统计。这些数据证明了 S-COPU 极其轻量化，非常适合作为 IP 核集成到 MCU 或机器人主控芯片中。
-
-### 6.3.1 Memory Footprint (SRAM 占用)
-
-存储是芯片面积的主要贡献者。得益于 Linear Octree 的压缩格式和 CHT 的概率更新机制，S-COPU 的片上存储极小。
-
-| **Memory Block**  | **Configuration** | **Size (KB)** | **Quantity** | **Total Size (KB)** | **Notes**             |
-| ----------------- | ----------------- | ------------- | ------------ | ------------------- | --------------------- |
-| **DEM (Map)**     | 256 x 24-bit      | 0.75 KB       | 4            | **3 KB**            | 分布式环境存储        |
-| **CHT (History)** | 512 x 8-bit       | 0.5 KB        | 8            | **4 KB**            | 碰撞历史表 (8 Banks)  |
-| **SGU Storage**   | 16 x (256+224)b   | 1.1 KB        | 1            | **1.1 KB**          | 几何参数与URDF配置    |
-| **Q_COLL**        | 8 x 80-bit        | ~0.1 KB       | 1            | **0.1 KB**          | 高优先级任务队列      |
-| **Q_NONCOLL**     | 256 x 320-bit     | 10 KB         | 1            | **10 KB**           | 高吞吐安全队列        |
-| **Total**         |                   |               |              | **~ 18.2 KB**       | **极低 (Very Low)**   |
-
-*分析*: 整个加速器的 SRAM 用量极小，甚至远小于典型 CPU 的 L1 Cache (32KB)，这意味着成本极低。
-
-### 6.3.2 Logic & DSP Utilization (逻辑与算术单元)
-
-主要计算负载集中在 CDU 的求交流水线。
-
-| **Module**           | **Logic Elements (Est. Gate Count)** | **DSP Slices (Multipliers)** | **Critical Path** |
-| -------------------- | ------------------------------------ | ---------------------------- | ----------------- |
-| **SGU (Geometry)**   | ~10k Gates                           | 36                           | Matrix Mul        |
-| **CDU Core (x1)**    | ~8k Gates                            | 3                            | $Mult(16b) + Add$ |
-| **CDU Cluster (x4)** | ~32k Gates                           | 12                           | -                 |
-| **Predictor & Hash** | ~5k Gates                            | 0                            | Wiring / Shifters |
-| **Dispatcher**       | ~2k Gates                            | 0                            | Control Logic     |
-| **Collector & QUU**  | ~3k Gates                            | 0                            | Adders/Mux        |
-| **Total System**     | **~ 60k Gates**                      | **48 DSPs**                  |                   |
-
-*分析*: 50k 门级规模在现代 SoC (通常数千万门) 中几乎可以忽略不计。仅需 12 个 DSP 乘法器，即便是低端 FPGA (如 Spartan 系列) 也能轻松容纳。
-
-## 6.4 System Interface Definition (系统接口定义)
-
-S-COPU 作为 AXI 从设备挂载在系统总线上。
-
-### 6.4.1 AXI4-Lite Slave (Control & Configuration)
-
-用于 CPU 配置寄存器、启动任务和查询状态。
-
-- **Base Address**: `0x4000_0000` (Example).
-- **Registers**:
-  - `REG_CTRL`: [0] Start, [1] Reset, [2] IRQ Enable.
-  - `REG_STATUS`: [0] Busy, [1] Done, [2] Collision_Result.
-  - `REG_MAP_WPORT`: 向 DEM 写入地图数据的端口。
-  - `REG_TASK_WPORT`: 向 Dispatcher FIFO 写入球体任务的端口 (若不支持 DMA)。
-
-### 6.4.2 Interrupt Line (中断线)
-
-- `IRQ_SCOPU`: 电平触发。
-  - 当 Batch 完成 (`batch_done`) 或 发生碰撞 (`fail_fast`) 时拉高。
-
-## 6.5 Power Analysis (功耗分析 - ASIC 28nm)
-
-基于架构特性进行的一阶功耗估算：
-
-1. **Static Power (漏功耗)**: 由于 SRAM 总量仅 39KB，漏电流极低。
-2. **Dynamic Power (翻转功耗)**:
-   - **Clock Gating**: 当 `Task FIFO` 为空时，CDU 时钟自动关闭。
-   - **Precision**: 16-bit 整数运算比 32-bit 浮点运算功耗低一个数量级。
-   - **Memory Access**: DEM 读取是本地 SRAM (Local access)，没有片外 DRAM 访问的高能耗。
-
-- **Estimated Power Envelope**: **< 50 mW** (at 800 MHz, full load).
-  - 相比于 GPU (通常 > 50W) 或 CPU 核心 (> 5W)，S-COPU 的能效比 (Operations/Watt) 提升了 **2-3 个数量级**
-
-
-
-
-
-# 7.Verification Strategy (验证策略概要)
-
-## 7.1 Verification Methodology (验证方法论
-
-为了确保 RTL 实现的逻辑正确性并评估近似计算带来的精度损失，我们采用基于 **SystemVerilog DPI-C** 的协同仿真框架。该方法论遵循 **UVM (Universal Verification Methodology)** 的核心思想，通过约束随机激励生成（Constrained-Random Stimulus Generation）和自动计分板（Scoreboard）来实现覆盖率驱动的验证。
-
-### 7.1.1 Golden Model Construction (黄金模型构建)
-
-我们在软件层面构建了两个层级的参考模型，分别用于验证算法理论和硬件行为。
-
-#### 1. Algorithmic Reference (High-Level Model)
-
-- **Library**: 基于 **FCL (Flexible Collision Library)** 或 **GJK 算法**的标准浮点数实现。
-**Purpose**: 作为“绝对真值 (Ground Truth)”。用于评估 S-COPU 采用的 **Linear Octree** 离散化方法和 **Q2.14 定点数** 相比于标准连续空间几何计算的精度误差（例如：漏检率/误检率）。
-
-#### 2. Hardware-Equivalent Model (Bit-Accurate Model)
-
-- **Implementation**: 使用 C++ 编写的定点数模拟器。
-- **Behavior**:
-  - 严格模拟 RTL 的 Q2.14 截断和溢出行为。
-  - 复现硬件的八叉树遍历栈逻辑和流水线阶段。
-  - 实现与硬件完全一致的 $Dist^2$ 比较逻辑，而非开方。
-- **Purpose**: 作为 RTL 验证的 **Golden Model**。在给定的输入下，RTL 的输出必须与该模型的输出**逐比特一致 (Bit-exact)**。
-
-### 7.1.2 Co-Simulation Framework (协同仿真框架)
-
-我们搭建了一个自动化测试平台（Testbench），通过 DPI-C 接口将 C++ Golden Model 嵌入到 SystemVerilog 仿真环境中。
-
-#### 1. Verification Components (验证组件)
-
-- **Transaction Generator (事务生成器)**:
-  - 负责生成随机的 **Environment Map** (随机填充的八叉树) 和 **Sphere Queries** (随机位置和半径的球体)。
-  - 参数化控制场景的稀疏度（Sparseness）和聚集度（Clustering），以覆盖各种边界情况。
-- **Driver (驱动器)**:
-  - 模拟 Dispatcher 的行为，遵循 AXI-Stream 或自定义握手协议，将任务注入到 DUT (Device Under Test) 和 Golden Model 中。
-- **Monitor (监视器)**:
-  - 非侵入式地监听 CDU 的输出接口，捕获 `result_valid` 及其对应的 `is_coll` 和 `sphere_id`。
-
-#### 2. Comparison Logic (比对逻辑)
-
-- **Scoreboard (计分板)**:
-  - 这是验证环境的判决核心。它维护一个 **Expected Queue (期望队列)**。
-  - 当 Driver 发送任务时，立即调用 C++ Golden Model 计算出预期结果 $R_{exp}$ 并推入队列。
-  - 当 Monitor 捕获到 RTL 输出 $R_{rtl}$ 时，从队列中弹出对应的期望值进行比对。
-  - **Pass Criteria**: $R_{rtl} \equiv R_{exp}$。任何不匹配都会触发 Error 并打印当前的测试向量（Map + Sphere），便于调试。
-
-### 7.1.3 Verification Flow (验证流程)
-
-验证过程分为三个渐进阶段：
-
-1. **Sanity Check (健全性检查)**:
-   - 使用极简单的确定性用例（例如：一个正方体障碍物，一个正对它的球体）。
-   - 目的：确认流水线通路畅通，握手信号正确。
-2. **Random Regression (随机回归测试)**:
-   - 运行数百万次随机查询 ($N = 10^6$)。
-   - 覆盖各种随机生成的复杂八叉树结构。
-   - 目的：发现深层逻辑错误（如栈溢出、流水线冒险、特殊几何角度的漏判）。
-3. **Corner Case Directed Test (定向边界测试)**:
-   - 强制生成针对性的边缘场景：
-     - **Surface Contact**: 球面与体素表面刚好接触 ($Dist^2 \approx R^2$)。
-     - **Maximum Depth**: 强制遍历到八叉树的最深层（Level 6）。
-     - **Map Boundaries**: 球体位于世界坐标系的边缘 $(0,0,0)$ 或 $(180,180,180)$。
-
-## 7.2 Functional Verification (功能验证)
-
-基于 UVM 协同仿真框架，我们采取了“分而治之”的策略，从底层的算术单元到顶层的系统交互进行逐级验证。验证的核心目标是确保 RTL 代码在各种随机和极端激励下，其行为与 C++ Golden Model 保持比特级的精确一致。
-
-### 7.2.1 Unit-Level Verification (模块级验证)
-
-在集成之前，每个子模块必须通过独立的 Testbench 验证，以隔离潜在的逻辑错误。
-
-#### 1. CDU Core Verification (CDU 核心验证)
-
-CDU 是验证工作的重中之重，占据了 60% 的验证工作量。
-
-- **Arithmetic Precision (算术精度)**:
-  - 验证 **Q2.14 定点数** 在加减乘运算中的截断与溢出行为。
-  - 重点测试 `Stage 2` 中的平方求和逻辑，确保在输入接近 $1.99$ 或 $0$ 时不会产生错误的进位。
-- **Traversal Logic (遍历逻辑)**:
-  - 通过构造特定的八叉树（如“单链”树、“满二叉”树），验证 FSM 在 `Push`（压栈）和 `Pop`（弹栈）时的指针管理。
-  - **Assertion**: 任何时刻 `Stack_Pointer` 不得超过最大深度（Level 6），且不得在空栈时执行 Pop。
-- **Pipeline Control (流水线控制)**:
-  - 验证 2 级流水线的 **Bubble Handling**。当 DEM 读取延迟波动时，Pipeline Register 应正确保持数据。
-
-#### 2. QUU Verification (查询更新单元验证)
-
-- **Probabilistic Logic (概率逻辑)**:
-  - 输入固定流的“无碰撞”结果，扫描更新阈值 $U$ (0~255)。统计长时间运行后的 CHT 写入次数，验证其实际更新频率是否收敛于 $U/256$。
-- **Saturating Counters (饱和计数器)**:
-  - 边界测试：当计数器值为 15 (4-bit Max) 时继续触发更新，验证计数器保持 15 而非回绕（Wrap-around）至 0。
-
-#### 3. Dispatcher & Collector Verification
-
-- **Flow Control (流控)**:
-  - **Backpressure Test**: 强制下游 CDU 处于忙碌状态，验证 Dispatcher 的 FIFO 是否正确触发 `Full` 信号并暂停接收上游任务，无数据丢失。
-  - **Arbitration Fairness**: 在 Collector 端同时注入 4 路高负载请求，验证 Round-Robin 仲裁器是否公平轮询，确保无单一通道被“饿死”。
-
-### 7.2.2 System-Level Integration Verification (系统级集成验证)
-
-在顶层集成测试中，重点验证各模块间的协同工作以及对乱序执行的容错能力。
-
-#### 1. MIMD Asynchrony Test (MIMD 异步测试)
-
-- **Scenario**: 混合注入“极速任务”（Root 节点即可判断安全，耗时 ~3 cycles）和“繁重任务”（需遍历到底层叶节点，耗时 ~50 cycles）。
-- **Verification**:
-  - 检查 Result Collector 输出的 `sphere_id` 是否与输入对应。
-  - 确保 Collector 的 `In-Flight Counter` 能够正确加减，仅在所有乱序任务均返回后才触发 `Batch_Done` 中断。
-
-#### 2. Closed-Loop Consistency (闭环一致性)
-
-- **Scenario**: 连续运行两个 Batch。Batch N 中包含特定位置的碰撞球体。
-- **Verification**:
-  - 检查 Batch N+1 启动时，Predictor 是否正确从 CHT 中读到了 Batch N 写入的碰撞历史。
-  - 验证 **Temporal Coherence** 机制是否生效（即 CHT 的更新确实影响了后续的调度优先级）。
-
-### 7.2.3 Corner Case Analysis (关键边界用例)
-
-为了确保硬件的鲁棒性，我们设计了针对性的定向测试用例（Directed Tests）来覆盖边缘情况。
-
-| **Test Case Category** | **Description**                                              | **Expected Behavior**                                        |
-| ---------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| **Geometric Contact**  | 球面与 AABB 表面距离 $d < \epsilon$ (Q2.14 精度极限，$\epsilon \approx 0.061\ \text{mm}$)。        | 硬件应保守判定为“相交”或“需下钻”，宁可误报不可漏报 (Fail-Safe)。 |
-| **Stack Overflow**     | 构造恶意的无限递归树结构（理论上不可能，但需防范）。         | 硬件 FSM 应触发异常状态或强制停止，而非死锁。                |
-| **Write-After-Read**   | QUU 在同一周期对 CHT 地址 $A$ 进行写操作，而 Predictor 同时读地址 $A$。 | 验证 BRAM 的读写冲突处理（通常配置为 Read-First 或 Write-First），确保数据一致性。 |
-| **Zero Radius**        | 输入半径 $R=0$ 的点状任务。                                  | 应退化为点与 AABB 的包含测试，正常输出结果。                 |
-
-### 7.2.4 Verification Metrics (验证指标)
-
-验证工作的完成度由以下代码覆盖率指标界定：
-
-- **Line Coverage (行覆盖率)**: **100%**。确保所有 RTL 代码行均被执行。
-- **Condition Coverage (条件覆盖率)**: **>95%**。确保所有 `if-else` 分支和状态机跳转路径均被触发。
-- **Toggle Coverage (翻转覆盖率)**: **>90%**。确保主要数据总线的每一位都经历过 0/1 翻转，排除死线连接。
-
-
-
-### 7.3 Performance Evaluation (性能评估)
-
-定义衡量 S-COPU 加速效果的核心指标，并确立对比基准。
-
-- **7.3.1 Key Metrics (关键指标)**
-  - **Throughput (吞吐率)**: Million Queries Per Second (MQPS)。
-  - **Latency (延迟)**: 单次 Batch 的端到端执行时间（$\mu s$）。
-  - **Energy Efficiency (能效比)**: Operations per Watt (OPS/W)。
-- **7.3.2 Baselines for Comparison (对比基准)**
-  - **CPU Baseline**: Intel i9 / Xeon 运行 FCL 库（多线程 OMP 优化）。
-  - **GPU Baseline**: NVIDIA RTX 系列运行 cuRobo 或同类并行库。
-  - **Prior Works**: 对比 MPAccel、Fastron 等相关论文的数据。
-
-### 7.4 Benchmark Datasets (基准数据集)
-
-描述用于测试的虚拟场景，确保测试结果具有现实意义。
-
-- **7.4.1 Synthetic Benchmarks (合成基准)**
-  - **Random Spheres**: 在随机生成的体素地图中进行蒙特卡洛测试，评估最差情况下的性能。
-- **7.4.2 Realistic Robotics Scenarios (真实机器人场景)**
-  - **Manipulator**: 模拟 7-DOF 机械臂（如 Franka Panda）在杂乱桌面环境中的运动轨迹。
-  - **Environment Types**:
-    - Sparse (稀疏): <5 个障碍物。
-    - Cluttered (杂乱): >50 个障碍物。
-    - Narrow Passage (狭窄通道): 高精度需求场景。
-
-### 7.5 Implementation Verification (实现验证)
-
-基于 FPGA 原型或 ASIC 综合结果的物理指标验证。
-
-- **7.5.1 FPGA Prototyping (FPGA 原型)**
-  - 平台：Xilinx Zynq UltraScale+。
-  - 目的：验证真实电路的时序收敛（Timing Closure）和资源占用（Resource Utilization）。
-- **7.5.2 Power Analysis (功耗分析)**
-  - 使用 Vivado Power Analyzer 进行向量级（Vector-based）功耗估算。

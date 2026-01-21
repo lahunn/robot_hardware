@@ -24,7 +24,9 @@
 ../../../../rtl/top/cht_memory_controller.sv
 ../../../../rtl/top/global_csr.sv
 ../../../../rtl/top/s_copu_top.sv
+../../../../rtl/top/sas_csr.sv
 ../../../../rtl/top/sas_dpu.sv
 ../../../../rtl/top/sas_query_gen.sv
 ../../../../rtl/top/sas_rpu.sv
 ../../../../rtl/top/sas_top.sv
+../../../../rtl/top/sas_axi_wrapper.sv
