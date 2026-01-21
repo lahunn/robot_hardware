@@ -7,8 +7,8 @@
 - [x] Task: Conductor - User Manual Verification 'Phase 1' (Protocol in workflow.md)
 
 ## Phase 2: Refine and Polish
-- [ ] Task: Review `SAS.md` against the "Implement Spatially Aware Scheduler (SAS) and remove AXI Wrapper" track objectives (if available) or general architectural goals.
-- [ ] Task: Improve formatting, diagrams (descriptions), and explanations.
+- [x] Task: Review `SAS.md` against the "Implement Spatially Aware Scheduler (SAS) " track objectives (if available) or general architectural goals.
+- [~] Task: Improve formatting, diagrams (descriptions), and explanations.
 - [ ] Task: Conductor - User Manual Verification 'Phase 2' (Protocol in workflow.md)
 
 ## Phase 3: Merge into Architecture Spec
