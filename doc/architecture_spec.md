@@ -437,7 +437,7 @@ SAS 接收上位机通过系统总线下发的**运动规划任务 (Motion Plann
 -   **调度目标**: SAS 将这些 Motion 映射到下游的 **S-COPU 阵列**（`SAS_GROUP_SIZE` = 4），通过硬件实时插值生成具体的 Pose 关节角度，并根据调度策略流式分发。
 
 SAS 实现 **多运动粗步长调度策略 (MCSP - Multi-motion Coarse-step Scheduling Policy)**：
-1.  **多运动并行 (Inter-motion parallelism)**: 同时调度多个独立的 Motion。SAS 采用动态分发机制，根据 S-COPU 核心的实时空闲状态灵活分配任务。
+1.  **多运动并行 (Inter-motion parallelism)**: SAS 维护最多 16 个并发的逻辑 Motion 上下文，并根据物理资源 ($N=4$) 实时调度执行。SAS 采用动态分发机制，根据 S-COPU 核心的实时空闲状态灵活分配任务。
 2.  **动态绑定与运行至完成 (Run-to-Completion Binding)**: SAS 将一个 Motion 唯一且持续地绑定到一个 S-COPU 实例，直到该 Motion 完成或被终止。这使得 S-COPU 流水线内无需携带 `Motion ID`，简化了内部逻辑。
 3.  **运动内粗步长采样 (Intra-motion CSP)**: 在单个 Motion 内部，SAS 根据 **Step Size** 参数，以跳跃的方式（如索引 0, 8, 16...）生成并发送 Pose。这种“由粗到细”的策略能更早探测到碰撞，从而实现快速剪枝。
 
@@ -468,11 +468,12 @@ SAS 的工作模式通过内部 **AXI-Lite 寄存器** (`REG_CTRL`) 配置，支
 这是 SAS 的控制核心，负责将 Motion 任务实时分发给 S_COPU 阵列。
 
 -   **Simple Dynamic Scheduler**: 
-    -   实时监听 16 个 S_COPU 的 `busy_o` 信号。
+    -   实时监听 $N$ 个 S_COPU 的 `busy_o` 信号。
     -   采用 **Find-First-Ready (FFR)** 组合逻辑选择空闲核心。
     -   当有 Pending Motion 且有空闲核心时，执行动态绑定，并锁定该核心直到 Motion 完成。
--   **Interpolator Pipeline**: 
-    -   包含 $N$ (16) 个并行的插值通道。每个通道独占绑定到一个 Motion 和一个 S_COPU 核心。
+-   **Interpolator Pipeline (N Channels)**: 
+    -   包含 $N$ (与 S-COPU 物理实例数一致，默认为 4) 个并行的插值通道。
+    -   **Logical-to-Physical Mapping**: 调度器从 16 个逻辑 Motion 槽位中选择 $N$ 个活跃任务，将其动态绑定到物理插值通道和对应的 S_COPU 核心。
     -   **Stage 1 (Fetch & Compute)**: 从 SRAM 读取元数据，根据 MCSP 策略计算当前 `Pose = Start + Index * Delta`。
     -   **Stage 2 (Dispatch)**: 将计算好的 Pose 通过 `rx_data` 推送到绑定核心。
 -   **Motion Issue Iterator**: 
