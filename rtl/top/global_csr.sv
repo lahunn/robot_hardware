@@ -62,7 +62,7 @@ module global_csr
   // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      reg_ctrl     <= 32'h0;
+      reg_ctrl     <= 32'h4; // Default: IRQ_EN = 1
       reg_status   <= 32'h0;
       reg_int_mask <= 32'h0;
       soft_rst_o   <= 1'b0;

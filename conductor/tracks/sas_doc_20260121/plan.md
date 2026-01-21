@@ -1,6 +1,6 @@
 # Implementation Plan - SAS Documentation
 
-## Phase 1: Draft SAS.md
+## Phase 1: Draft SAS.md [checkpoint: 1c3d677]
 - [x] Task: Analyze `doc/architecture_spec.md` to identify all sections relevant to the Spatially Aware Scheduler (Predictor, Dispatcher, Queues).
 - [x] Task: Create initial draft of `SAS.md` by extracting and reorganizing content from `doc/architecture_spec.md`.
 - [x] Task: Refine the draft to ensure clarity, consistency, and focus on the "Spatially Aware" aspect.
