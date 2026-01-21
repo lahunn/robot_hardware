@@ -9,6 +9,9 @@ Focus on the core scheduling logic and AXI4-Lite interface for the SAS.
     - [x] Define the register map for motion tasks, control, and status.
     - [x] Implement the AXI4-Lite slave interface in SAS.
 - [~] Task: MCSP Scheduling Logic
+    - [ ] Refactor: Create `SAS_CDQG` for scheduling logic.
+    - [ ] Refactor: Create `MPAC_REG` for register management.
+    - [ ] Refactor: Create `MPAC_AXI_WRAPPER` for AXI interface.
     - [ ] Write cocotb tests for the MCSP scheduling policy.
     - [ ] Implement the MCSP logic in SystemVerilog.
     - [ ] Verify MCSP logic against the golden model.
