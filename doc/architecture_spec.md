@@ -471,11 +471,12 @@ SAS 的工作模式通过内部 **AXI-Lite 寄存器** (`REG_CTRL`) 配置，支
     -   实时监听 $N$ 个 S_COPU 的 `busy_o` 信号。
     -   采用 **Find-First-Ready (FFR)** 组合逻辑选择空闲核心。
     -   当有 Pending Motion 且有空闲核心时，执行动态绑定，并锁定该核心直到 Motion 完成。
--   **Interpolator Pipeline (N Channels)**: 
-    -   包含 $N$ (与 S-COPU 物理实例数一致，默认为 4) 个并行的插值通道。
-    -   **Logical-to-Physical Mapping**: 调度器从 16 个逻辑 Motion 槽位中选择 $N$ 个活跃任务，将其动态绑定到物理插值通道和对应的 S_COPU 核心。
-    -   **Stage 1 (Fetch & Compute)**: 从 SRAM 读取元数据，根据 MCSP 策略计算当前 `Pose = Start + Index * Delta`。
-    -   **Stage 2 (Dispatch)**: 将计算好的 Pose 通过 `rx_data` 推送到绑定核心。
+-   **Parallel Interpolator Channels (并行插值通道)**: 
+    -   为了最大化吞吐率并消除总线仲裁延迟，SAS 为每个物理 S-COPU 核心配备了**独立的插值计算逻辑与数据总线**。
+    -   **Dedicated Context**: 每个通道独立维护当前绑定 Motion 的上下文（Current Pose, Step Delta）。
+    -   **Parallel Issue**: 只要对应的 S_COPU `rx_ready` 为高，该通道即可在任意时钟周期独立进行计算并发送数据，互不干扰。
+    -   **Stage 1 (Fetch & Compute)**: 读取上下文，计算 `Next_Pose = Curr_Pose + Delta`。
+    -   **Stage 2 (Dispatch)**: 将 Pose 通过**专用的 `rx_data[i]`** 推送到对应的 S_COPU 核心。
 -   **Motion Issue Iterator**: 
     -   基于 **运动状态寄存器 (`REG_MOTION_STATUS`)** 管理任务生命周期。
     -   迭代器扫描 PENDING 状态并触发调度。当 S_COPU 返回结果时，更新状态为 DONE。
@@ -514,16 +515,17 @@ SAS 的工作模式通过内部 **AXI-Lite 寄存器** (`REG_CTRL`) 配置，支
 SAS 作为 Master，连接 $N$ ($N \in [4, 16]$) 个物理 S_COPU 实例。
 
 **SAS -> S_COPU (控制与数据总线)**:
--   `rx_valid[N-1:0]`: 针对 N 个核心的独立任务触发信号。
--   `rx_data`: 包含生成的 Pose 关节角度数据包 (`joint_angles_t`)。所有 S-COPU 共享此数据总线，通过 `rx_valid` 选通。
--   `soft_rst_i`: **全局复位/清除信号**。用于早期退出时清空核心内部队列。
+-   `rx_valid[N-1:0]`: 针对 N 个核心的独立任务触发信号 (Pose Request)。
+-   `rx_data[N-1:0]`: **独立数据分发总线**。每个 S-COPU 拥有自己专用的数据通道，传输 `joint_angles_t` 数据包。这种全互联拓扑 (Full-Connectivity) 允许 SAS 在同一周期向所有核心分发不同的 Pose。
+-   `soft_rst_i`: **全局复位/清除信号**。用于早期退出时清空核心内部队列（不清除 CHT）。
+-   `cht_rst_i`: **CHT 复位信号**。用于在新环境下的查询开始前清空 S-COPU 内部的碰撞历史表。
 -   `scopu_en_i`: 核心使能控制。
 
 **S_COPU -> SAS (状态与结果总线)**:
--   `rx_ready[N-1:0]`: 指示各核心是否可接收下一个 Pose。
--   `busy_o[N-1:0]`: 核心忙闲指示。SAS 调度器根据此信号分配 Motion。
--   `valid_o[N-1:0]`: 结果有效脉冲。表示该核心已完成当前 Motion 的所有检测。
--   `collision_o[N-1:0]`: 1-bit 最终碰撞状态结果 (1=Collision, 0=Safe)。
+-   `rx_ready[N-1:0]`: 指示 SGU 是否空闲，可接收下一个 Pose 任务。
+-   `busy_o[N-1:0]`: **核心忙指示**。源自 Result Collector，表示核心流水线内仍有未完成的球体任务。SAS 调度器根据此信号判断 Motion 是否全部完成。
+-   `valid_o[N-1:0]`: **单次 Pose 检测完成脉冲**。当 S-COPU 完成当前 Pose 所有球体的检测后产生一个脉冲。
+-   `collision_o[N-1:0]`: **单次 Pose 碰撞结果**。 `1` 表示当前 Pose 检测到碰撞。SAS 收到此信号后会更新全局位图并可能触发早期退出。
 
 ------
 
