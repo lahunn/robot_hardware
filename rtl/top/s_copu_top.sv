@@ -38,6 +38,7 @@ module s_copu_top
   input  logic                soft_rst_i,
   
   // Sub-module Config (SGU, CDU, CHT)
+  input  logic        cfg_en,
   input  logic        cfg_write_en,
   input  logic [31:0] cfg_addr,
   input  logic [31:0] cfg_wdata,
@@ -122,7 +123,7 @@ module s_copu_top
   assign busy_o          = batch_running || cluster_busy || !sgu_idle || !predictor_idle || !dispatcher_idle;
   
   // AXI Write Detection for CHT (Region 0x3000)
-  assign axi_cht_sel = cfg_write_en && (cfg_addr[15:12] == 4'h3);
+  assign axi_cht_sel = cfg_en && cfg_write_en && (cfg_addr[15:12] == 4'h3);
   
   // MUX Logic: AXI overrides QUU
   always_comb begin
@@ -181,7 +182,7 @@ module s_copu_top
     .clk(clk),
     .rst_n(rst_n),
     .soft_rst_n_i(pipeline_rst_n),
-    .cfg_we_i(cfg_write_en && (cfg_addr[15:12] == 4'h1)),
+    .cfg_we_i(cfg_en && cfg_write_en && (cfg_addr[15:12] == 4'h1)),
     .cfg_addr_i(cfg_addr[11:0]),
     .cfg_wdata_i(cfg_wdata),
     .angles_valid_i(rx_valid && scopu_en_i),
@@ -266,7 +267,7 @@ module s_copu_top
     .result_data_o(cdu_res_data),
     .result_ready_i(quu_lane_ready),
     .idle_o(cdu_cluster_idle),
-    .cfg_we_i(cfg_write_en && (cfg_addr[15:12] == 4'h2)),
+    .cfg_we_i(cfg_en && cfg_write_en && (cfg_addr[15:12] == 4'h2)),
     .cfg_addr_i(cfg_addr[9:2]),
     .cfg_data_i(cfg_wdata[23:0])
   );

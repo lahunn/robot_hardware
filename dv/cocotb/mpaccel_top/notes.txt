@@ -1,0 +1,10 @@
+// Missing s_copu_top mock for integration test
+// Since s_copu_top is complex, we just need a dummy module that responds to generic bus read/write
+// or we include the real one if sources allow.
+// Let's create a stub s_copu_top here or assume it exists in rtl/sgu/?
+// The real s_copu_top depends on many submodules (CDU, Octree, etc).
+// For this integration test focusing on AXI->Bus->CSR/SRAM, we might get errors if we try to compile full S-COPU.
+// Strategy: Create a mock for s_copu_top inside the file list or a separate file.
+
+// Wait, the user wants "Integration Test". Usually that implies real modules.
+// Let's check if s_copu_top exists.
