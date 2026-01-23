@@ -1,7 +1,7 @@
 # common_setup.tcl
 # Common configuration for Synopsys tools
 
-set DESIGN_NAME           "s_copu_axi_wrapper"
+set DESIGN_NAME           "mpaccel_top"
 set DESIGN_REF_DATA_PATH  ""
 
 # Library Directory (Relative to work/, normalized)
@@ -25,8 +25,19 @@ set INCLUDE_PATH "$RTL_PATH/include"
 set RTL_FILES [list \
     "$INCLUDE_PATH/scopu_pkg.sv" \
     "$INCLUDE_PATH/fixed_point_pkg.sv" \
+    "$INCLUDE_PATH/sas_pkg.sv" \
     "$RTL_PATH/common/sram_models/sram_1r1w_async.sv" \
+    "$RTL_PATH/common/sram_models/sram_sdp.sv" \
+    "$RTL_PATH/common/sram_models/sram_sp.sv" \
     "$RTL_PATH/common/sync_fifo.sv" \
+    "$RTL_PATH/common/arbiter_rr.sv" \
+    "$RTL_PATH/common/fifo.sv" \
+    "$RTL_PATH/common/skid_buffer.sv" \
+    "$RTL_PATH/common/sram_asymmetric_fifo.sv" \
+    "$RTL_PATH/sas/sas_interpolator_channel.sv" \
+    "$RTL_PATH/sas/sas_metadata_sram.sv" \
+    "$RTL_PATH/sas/sas_scheduler.sv" \
+    "$RTL_PATH/sas/sas_top.sv" \
     "$RTL_PATH/sgu/sin_cos_poly.sv" \
     "$RTL_PATH/sgu/local_geom_sram.sv" \
     "$RTL_PATH/sgu/parallel_transform_engine.sv" \
@@ -34,18 +45,17 @@ set RTL_FILES [list \
     "$RTL_PATH/sgu/sphere_gen_top.sv" \
     "$RTL_PATH/predictor/spatial_hasher.sv" \
     "$RTL_PATH/predictor/prediction_logic.sv" \
-    "$RTL_PATH/top/cht_memory_controller.sv" \
     "$RTL_PATH/predictor/predictor_subsystem.sv" \
-    "$RTL_PATH/dispatcher/priority_queue.sv" \
-    "$RTL_PATH/dispatcher/asymmetric_fifo.sv" \
     "$RTL_PATH/dispatcher/dispatcher_unit.sv" \
     "$RTL_PATH/quu/quu.sv" \
     "$RTL_PATH/cdu/intersection_unit.sv" \
     "$RTL_PATH/cdu/env_memory_wrapper.sv" \
     "$RTL_PATH/cdu/cdu_core.sv" \
     "$RTL_PATH/cdu/cdu_cluster_top.sv" \
-    "$RTL_PATH/top/global_csr.sv" \
+    "$RTL_PATH/top/cht_memory_controller.sv" \
+    "$RTL_PATH/top/mpaccel_csr.sv" \
     "$RTL_PATH/top/result_collector.sv" \
     "$RTL_PATH/top/s_copu_top.sv" \
-    "$RTL_PATH/top/s_copu_axi_wrapper.sv" \
+    "$RTL_PATH/top/mpaccel_axi_wrapper.sv" \
+    "$RTL_PATH/top/mpaccel_top.sv" \
 ]

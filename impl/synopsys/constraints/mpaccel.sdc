@@ -1,5 +1,4 @@
-# s_copu.sdc
-# Timing constraints for S-COPU
+# Timing constraint
 
 set CLK_PERIOD 10.0
 set CLK_NAME "clk"

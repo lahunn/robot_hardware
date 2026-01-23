@@ -36,7 +36,7 @@ link
 check_design > ../reports/check_design.rpt
 
 # 3. Apply Constraints
-source ../constraints/s_copu.sdc
+source ../constraints/mpaccel.sdc
 
 # 4. Compile
 compile_ultra -gate_clock -no_autoungroup
@@ -54,6 +54,10 @@ report_constraint -all_violators > ../reports/violators.rpt
 
 # 7. Sub-module Reports
 set sub_modules [list \
+    "sas_top" \
+    "s_copu_top" \
+    "mpaccel_axi_wrapper" \
+    "mpaccel_csr" \
     "sphere_gen_top" \
     "predictor_subsystem" \
     "cht_memory_controller" \

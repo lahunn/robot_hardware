@@ -2,7 +2,7 @@
 # Spyglass Project File
 
 # Set Design Name
-set_option top s_copu_axi_wrapper
+set_option top mpaccel_top
 
 # Enable SystemVerilog Support (Critical)
 set_option enableSV09 yes
@@ -16,11 +16,19 @@ set_option m_incdir ../../rtl/include
 # Read RTL
 read_file -type verilog ../../rtl/include/scopu_pkg.sv
 read_file -type verilog ../../rtl/include/fixed_point_pkg.sv
-read_file -type verilog ../../rtl/common/sram_models/sram_sp.sv
+read_file -type verilog ../../rtl/include/sas_pkg.sv
 read_file -type verilog ../../rtl/common/sram_models/sram_1r1w_async.sv
+read_file -type verilog ../../rtl/common/sram_models/sram_sdp.sv
+read_file -type verilog ../../rtl/common/sram_models/sram_sp.sv
 read_file -type verilog ../../rtl/common/sync_fifo.sv
 read_file -type verilog ../../rtl/common/arbiter_rr.sv
+read_file -type verilog ../../rtl/common/fifo.sv
 read_file -type verilog ../../rtl/common/skid_buffer.sv
+read_file -type verilog ../../rtl/common/sram_asymmetric_fifo.sv
+read_file -type verilog ../../rtl/sas/sas_interpolator_channel.sv
+read_file -type verilog ../../rtl/sas/sas_metadata_sram.sv
+read_file -type verilog ../../rtl/sas/sas_scheduler.sv
+read_file -type verilog ../../rtl/sas/sas_top.sv
 read_file -type verilog ../../rtl/sgu/sin_cos_poly.sv
 read_file -type verilog ../../rtl/sgu/local_geom_sram.sv
 read_file -type verilog ../../rtl/sgu/parallel_transform_engine.sv
@@ -29,19 +37,18 @@ read_file -type verilog ../../rtl/sgu/sphere_gen_top.sv
 read_file -type verilog ../../rtl/predictor/spatial_hasher.sv
 read_file -type verilog ../../rtl/predictor/prediction_logic.sv
 read_file -type verilog ../../rtl/predictor/predictor_subsystem.sv
-read_file -type verilog ../../rtl/top/cht_memory_controller.sv
-read_file -type verilog ../../rtl/dispatcher/priority_queue.sv
-read_file -type verilog ../../rtl/dispatcher/asymmetric_fifo.sv
 read_file -type verilog ../../rtl/dispatcher/dispatcher_unit.sv
 read_file -type verilog ../../rtl/quu/quu.sv
 read_file -type verilog ../../rtl/cdu/intersection_unit.sv
-read_file -type verilog ../../rtl/cdu/cdu_core.sv
 read_file -type verilog ../../rtl/cdu/env_memory_wrapper.sv
+read_file -type verilog ../../rtl/cdu/cdu_core.sv
 read_file -type verilog ../../rtl/cdu/cdu_cluster_top.sv
-read_file -type verilog ../../rtl/top/global_csr.sv
+read_file -type verilog ../../rtl/top/cht_memory_controller.sv
+read_file -type verilog ../../rtl/top/mpaccel_csr.sv
 read_file -type verilog ../../rtl/top/result_collector.sv
 read_file -type verilog ../../rtl/top/s_copu_top.sv
-read_file -type verilog ../../rtl/top/s_copu_axi_wrapper.sv
+read_file -type verilog ../../rtl/top/mpaccel_axi_wrapper.sv
+read_file -type verilog ../../rtl/top/mpaccel_top.sv
 
 # Rule Selection
 set_option goal lint/lint_rtl

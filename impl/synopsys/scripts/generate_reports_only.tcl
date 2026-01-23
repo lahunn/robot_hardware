@@ -23,6 +23,10 @@ echo "Successfully loaded synthesized design: $DESIGN_NAME"
 
 # 3. Define the list of sub-modules for reporting
 set sub_modules [list \
+    "sas_top" \
+    "s_copu_top" \
+    "mpaccel_axi_wrapper" \
+    "mpaccel_csr" \
     "sphere_gen_top" \
     "predictor_subsystem" \
     "cht_memory_controller" \

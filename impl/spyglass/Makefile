@@ -6,7 +6,7 @@
 #   make clean - Remove generated files
 
 SPYGLASS = spyglass
-PRJ_FILE = scopu_project.prj
+PRJ_FILE = mpaccel_project.prj
 
 .PHONY: lint cdc gui clean
 
