@@ -11,7 +11,7 @@ module fifo #(
 ) (
   input logic clk,
   input logic rst_n,
-  input logic flush,  // 清空 FIFO
+  input logic flush,
 
   // 写接口
   input  logic                  wr_en,
@@ -24,49 +24,56 @@ module fifo #(
   output logic                  empty
 );
 
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   localparam int ADDR_WIDTH = $clog2(FIFO_DEPTH);
 
-  // 存储器
-  logic [DATA_WIDTH-1:0] mem    [FIFO_DEPTH];
+  logic [DATA_WIDTH-1:0] mem[FIFO_DEPTH];
+  logic [ADDR_WIDTH:0]   wr_ptr;
+  logic [ADDR_WIDTH:0]   rd_ptr;
 
-  // 读写指针
-  logic [  ADDR_WIDTH:0] wr_ptr;
-  logic [  ADDR_WIDTH:0] rd_ptr;
+  // =========================================================================
+  // Combinational Logic
+  // =========================================================================
+  always_comb begin
+    empty = (wr_ptr == rd_ptr);
+  end
 
-  // --------------------------------------------------------
-  // 写逻辑
-  // --------------------------------------------------------
+  always_comb begin
+    full = (wr_ptr[ADDR_WIDTH] != rd_ptr[ADDR_WIDTH]) && (wr_ptr[ADDR_WIDTH-1:0] == rd_ptr[ADDR_WIDTH-1:0]);
+  end
+
+  // =========================================================================
+  // Sequential Logic (One variable per block)
+  // =========================================================================
+
+  // --- wr_ptr ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      wr_ptr <= '0;
-    end else if (flush) begin
-      wr_ptr <= '0;
-    end else if (wr_en && !full) begin
+    if (!rst_n)             wr_ptr <= '0;
+    else if (flush)         wr_ptr <= '0;
+    else if (wr_en && !full) wr_ptr <= wr_ptr + 1'b1;
+  end
+
+  // --- mem (Memory write) ---
+  always_ff @(posedge clk) begin
+    if (wr_en && !full) begin
       mem[wr_ptr[ADDR_WIDTH-1:0]] <= din;
-      wr_ptr                      <= wr_ptr + 1'b1;
     end
   end
 
-  // --------------------------------------------------------
-  // 读逻辑
-  // --------------------------------------------------------
+  // --- rd_ptr ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      rd_ptr <= '0;
-      dout   <= '0;
-    end else if (flush) begin
-      rd_ptr <= '0;
-      dout   <= '0;
-    end else if (rd_en && !empty) begin
-      dout   <= mem[rd_ptr[ADDR_WIDTH-1:0]];
-      rd_ptr <= rd_ptr + 1'b1;
-    end
+    if (!rst_n)             rd_ptr <= '0;
+    else if (flush)         rd_ptr <= '0;
+    else if (rd_en && !empty) rd_ptr <= rd_ptr + 1'b1;
   end
 
-  // --------------------------------------------------------
-  // 空满标志逻辑
-  // --------------------------------------------------------
-  assign empty = (wr_ptr == rd_ptr);
-  assign full  = (wr_ptr[ADDR_WIDTH] != rd_ptr[ADDR_WIDTH]) && (wr_ptr[ADDR_WIDTH-1:0] == rd_ptr[ADDR_WIDTH-1:0]);
+  // --- dout ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n)             dout <= '0;
+    else if (flush)         dout <= '0;
+    else if (rd_en && !empty) dout <= mem[rd_ptr[ADDR_WIDTH-1:0]];
+  end
 
 endmodule

@@ -22,10 +22,10 @@ module cdu_cluster_top
   output logic      [3:0] cdu_ready_o,
 
   // Result Interface (Exposed to Top-Level Collector)
-  output logic      [3:0] result_valid_o,
+  output logic        [3:0] result_valid_o,
   output cdu_result_t [3:0] result_data_o,
-  input  logic      [3:0] result_ready_i,
-  output logic            idle_o,
+  input  logic        [3:0] result_ready_i,
+  output logic              idle_o,
 
   // Environment Config Interface (Broadcasting to all DEMs)
   input logic        cfg_we_i,
@@ -41,9 +41,29 @@ module cdu_cluster_top
   logic         [3:0] core_result_ready;
 
   // DEM Interface for each core
-  logic         [7:0] dem_addr [4];
+  logic         [7:0] dem_addr          [4];
   logic         [3:0] dem_re;
-  octree_node_t       dem_rdata [4];
+  octree_node_t       dem_rdata         [4];
+
+  // =========================================================================
+  // Combinational Assignments
+  // =========================================================================
+
+  always_comb begin
+    result_valid_o = core_result_valid;
+  end
+
+  always_comb begin
+    result_data_o = core_result_data;
+  end
+
+  always_comb begin
+    core_result_ready = result_ready_i;
+  end
+
+  always_comb begin
+    idle_o = &cdu_ready_o;
+  end
 
   // =========================================================================
   // Sub-module Instantiation
@@ -51,8 +71,6 @@ module cdu_cluster_top
   genvar i;
   generate
     for (i = 0; i < 4; i = i + 1) begin : gen_cdu_cores
-
-      // CDU Core instantiation
       cdu_core i_core (
         .clk             (clk),
         .rst_n           (rst_n),
@@ -68,7 +86,6 @@ module cdu_cluster_top
         .dem_rdata_i     (dem_rdata[i])
       );
 
-      // Distributed Environment Memory (DEM) instantiation
       env_memory_wrapper i_dem (
         .clk    (clk),
         .we_i   (cfg_we_i),
@@ -79,13 +96,5 @@ module cdu_cluster_top
       );
     end
   endgenerate
-
-  // =========================================================================
-  // Output Assignments
-  // =========================================================================
-  assign result_valid_o    = core_result_valid;
-  assign result_data_o     = core_result_data;
-  assign core_result_ready = result_ready_i;
-  assign idle_o            = &cdu_ready_o;
 
 endmodule

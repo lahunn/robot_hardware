@@ -29,13 +29,12 @@ module mpaccel_csr
   // -------------------------------------------------------------------------
   // Internal Interface
   // -------------------------------------------------------------------------
-  // Control Outputs
-  output sas_ctrl_reg_t ctrl_reg_o,  // To Scheduler/Top
-  output logic          soft_rst_o,  // Extracted from ctrl_reg
+  output sas_ctrl_reg_t ctrl_reg_o,
+  output logic          soft_rst_o,
 
   // Status Inputs
-  input logic        sys_busy_i,          // Scheduler is busy
-  input logic        sys_done_i,          // Batch complete
+  input logic        sys_busy_i,
+  input logic        sys_done_i,
   input logic [15:0] collision_bitmap_i,
   input logic [31:0] motion_status_i,
 
@@ -43,19 +42,33 @@ module mpaccel_csr
   output logic irq_o
 );
 
-  // -------------------------------------------------------------------------
-  // Register Definitions
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   sas_ctrl_reg_t   reg_ctrl;
   sas_status_reg_t reg_status;
 
-  // -------------------------------------------------------------------------
-  // Register Write Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Register Read Logic
+  // =========================================================================
+  always_comb begin
+    cfg_rdata = 32'd0;
+    case (cfg_addr[11:0])
+      12'h000: cfg_rdata = reg_ctrl;
+      12'h004: cfg_rdata = reg_status;
+      12'h008: cfg_rdata = {16'b0, collision_bitmap_i};
+      12'h00C: cfg_rdata = motion_status_i;
+      default: cfg_rdata = 32'd0;
+    endcase
+  end
+
+  // =========================================================================
+  // Register Write Logic (reg_ctrl)
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       reg_ctrl           <= '0;
-      reg_ctrl.step_size <= 5'd1;  // Default step
+      reg_ctrl.step_size <= 5'd1;
     end else begin
       // Self-clearing start bit
       if (reg_ctrl.start) begin
@@ -67,39 +80,18 @@ module mpaccel_csr
       end
 
       if (cfg_en && cfg_we) begin
-        case (cfg_addr[11:0])
-          12'h000: begin  // REG_CTRL
-            // Simple 32-bit write
-            reg_ctrl <= cfg_wdata;
-          end
-          // Other registers are RO
-          default: ; 
-        endcase
+        if (cfg_addr[11:0] == 12'h000) begin
+          reg_ctrl <= cfg_wdata;
+        end
       end
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Register Read Logic
-  // -------------------------------------------------------------------------
-  always_comb begin
-    cfg_rdata = 32'd0;
-    // Combinatorial Read
-    case (cfg_addr[11:0])
-      12'h000: cfg_rdata = reg_ctrl;
-      12'h004: cfg_rdata = reg_status;
-      12'h008: cfg_rdata = {16'b0, collision_bitmap_i};
-      12'h00C: cfg_rdata = motion_status_i;
-      default: cfg_rdata = 32'd0;
-    endcase
-  end
-
-
-  // -------------------------------------------------------------------------
+  // =========================================================================
   // Status Update & Interrupt Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
 
-  // Status Register update
+  // --- reg_status ---
   always_comb begin
     reg_status            = '0;
     reg_status.busy       = sys_busy_i;
@@ -107,12 +99,19 @@ module mpaccel_csr
     reg_status.irq_active = irq_o;
   end
 
-  // Interrupt Generation (Level sensitive based on done state)
-  // Masking could be added in REG_CTRL if needed
-  assign irq_o      = sys_done_i;
+  // --- irq_o ---
+  always_comb begin
+    irq_o = sys_done_i;
+  end
 
-  // Output Assignments
-  assign ctrl_reg_o = reg_ctrl;
-  assign soft_rst_o = reg_ctrl.soft_rst;
+  // --- ctrl_reg_o ---
+  always_comb begin
+    ctrl_reg_o = reg_ctrl;
+  end
+
+  // --- soft_rst_o ---
+  always_comb begin
+    soft_rst_o = reg_ctrl.soft_rst;
+  end
 
 endmodule

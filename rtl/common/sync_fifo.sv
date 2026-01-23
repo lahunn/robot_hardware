@@ -31,61 +31,63 @@ module sync_fifo #(
   // =========================================================================
   localparam int ADDR_W = $clog2(DEPTH);
 
-  logic [ADDR_W:0] wptr, rptr;
+  logic [ADDR_W:0] wptr;
+  logic [ADDR_W:0] rptr;
   logic [ADDR_W:0] fifo_count;
-  
-  // RAM Signals
-  logic [WIDTH-1:0] mem [0:DEPTH-1];
+  logic [WIDTH-1:0] mem[0:DEPTH-1];
   logic [ADDR_W-1:0] raddr;
 
   // =========================================================================
-  // Pointer Logic
+  // Combinational Logic
   // =========================================================================
-  assign full         = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
-  assign empty        = (wptr == rptr);
-  assign fifo_count   = wptr - rptr;
-  assign almost_empty = (fifo_count <= 'b1);
+  
+  always_comb begin
+    full = (wptr[ADDR_W] != rptr[ADDR_W]) && (wptr[ADDR_W-1:0] == rptr[ADDR_W-1:0]);
+  end
 
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      wptr <= '0;
-      rptr <= '0;
-    end else if (flush) begin
-      wptr <= '0;
-      rptr <= '0;
-    end else begin
-      if (we && !full) begin
-        wptr <= wptr + 1'b1;
-      end
-      if (re && !empty) begin
-        rptr <= rptr + 1'b1;
-      end
-    end
+  always_comb begin
+    empty = (wptr == rptr);
+  end
+
+  always_comb begin
+    fifo_count = wptr - rptr;
+  end
+
+  always_comb begin
+    almost_empty = (fifo_count <= 1'b1);
+  end
+
+  always_comb begin
+    if (re && !empty) raddr = rptr[ADDR_W-1:0] + 1'b1;
+    else              raddr = rptr[ADDR_W-1:0];
   end
 
   // =========================================================================
-  // Synchronous RAM with Look-Ahead Read
+  // Sequential Logic (One variable per block)
   // =========================================================================
-  
-  // Write Port
+
+  // --- wptr ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n)             wptr <= '0;
+    else if (flush)         wptr <= '0;
+    else if (we && !full)   wptr <= wptr + 1'b1;
+  end
+
+  // --- rptr ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n)             rptr <= '0;
+    else if (flush)         rptr <= '0;
+    else if (re && !empty)  rptr <= rptr + 1'b1;
+  end
+
+  // --- mem (Memory Write) ---
   always_ff @(posedge clk) begin
     if (we && !full) begin
       mem[wptr[ADDR_W-1:0]] <= wdata;
     end
   end
 
-  // Read Port: Look-Ahead Logic
-  // If we are consuming data this cycle (re && !empty), we speculate that rptr
-  // will increment, so we fetch the NEXT address to have data ready in the next cycle.
-  // Otherwise, we hold the current address.
-  always_comb begin
-    if (re && !empty) begin
-      raddr = rptr[ADDR_W-1:0] + 1'b1;
-    end else begin
-      raddr = rptr[ADDR_W-1:0];
-    end
-  end
-
+  // --- rdata ---
   always_ff @(posedge clk) begin
     rdata <= mem[raddr];
   end

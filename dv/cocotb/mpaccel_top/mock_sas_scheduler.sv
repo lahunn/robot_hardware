@@ -14,10 +14,8 @@ module sas_scheduler
   input logic [SAS_NUM_PHYSICAL_CORES-1:0] channel_busy_i,
   input logic [SAS_NUM_PHYSICAL_CORES-1:0] channel_done_i,
 
-  // This input might be complex struct or flattened?
-  // Looking at sas_top usually passes array of structs or flattened.
-  // sas_top.sv:117: .ch_ctx_i (ch_ctx), // array
-  input sas_channel_ctx_t channel_ctx_i[SAS_NUM_PHYSICAL_CORES],
+  // This input must match the RTL definition (Packed Array)
+  input sas_channel_ctx_t [SAS_NUM_PHYSICAL_CORES-1:0] channel_ctx_i,
 
   // Metadata RAM Interface
   output logic               [SAS_MOTION_IDX_W-1:0] mem_addr_o,

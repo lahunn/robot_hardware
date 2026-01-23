@@ -14,7 +14,7 @@ module quu
   input cdu_result_t [3:0] cdu_result_i,
 
   // Configuration
-  input logic [15:0] cfg_prob_thresh_i,  // Threshold for safe update (0..65535)
+  input logic [15:0] cfg_prob_thresh_i,
   input logic        soft_rst_n_i,
 
   // To CHT Memory Controller (RMW Port)
@@ -27,34 +27,12 @@ module quu
   input  logic       cht_grant_i,
 
   // Status
-  output logic [3:0] lane_ready_o      // Per-lane backpressure
+  output logic [3:0] lane_ready_o
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  // Input Processing
-  logic [15:0]      lfsr;
-  logic [ 3:0][2:0] lane_bank_calc;
-  logic [ 3:0][8:0] lane_addr_calc;
-  logic [ 3:0]      lane_write_en;
-
-  // Per-Lane FIFOs
-  quu_update_req_t [3:0] fifo_wdata;
-  quu_update_req_t [3:0] fifo_rdata;
-  logic        [3:0] fifo_we;
-  logic        [3:0] fifo_re;
-  logic        [3:0] fifo_full;
-  logic        [3:0] fifo_empty;
-
-  // Arbiter
-  logic        [1:0] rr_ptr;
-  logic        [1:0] grant_idx;
-  logic              grant_valid;
-  logic              fsm_ready_for_next;
-  quu_update_req_t   active_req_in;
-
-  // RMW FSM
   typedef enum logic [1:0] {
     ST_IDLE,
     ST_READ,
@@ -62,47 +40,75 @@ module quu
     ST_WRITE
   } state_t;
 
-  state_t            state;
-  state_t            next_state;  // Moved next_state declaration up
-  quu_update_req_t   current_op;
-  logic        [7:0] old_cnts;
+  state_t state, next_state;
 
-  // Combinational Logic for Counters
-  logic        [3:0] next_coll_cnt;
-  logic        [3:0] next_noncoll_cnt;
+  // LFSR & Lane processing
+  logic            [15:0]      lfsr;
+  logic            [ 3:0][2:0] lane_bank_calc;
+  logic            [ 3:0][8:0] lane_addr_calc;
+  logic            [ 3:0]      lane_write_en;
+
+  // Per-Lane FIFOs
+  quu_update_req_t [ 3:0]      fifo_wdata;
+  quu_update_req_t [ 3:0]      fifo_rdata;
+  logic            [ 3:0]      fifo_we;
+  logic            [ 3:0]      fifo_re;
+  logic            [ 3:0]      fifo_full;
+  logic            [ 3:0]      fifo_empty;
+
+  // Arbiter
+  logic            [ 1:0]      rr_ptr;
+  logic            [ 1:0]      grant_idx;
+  logic                        grant_valid;
+  logic                        fsm_ready_for_next;
+  quu_update_req_t             active_req_in;
+
+  // Datapath registers
+  quu_update_req_t             current_op;
+  logic            [ 7:0]      old_cnts;
+
+  // Counter logic
+  logic            [ 3:0]      next_coll_cnt;
+  logic            [ 3:0]      next_noncoll_cnt;
+
+  // =========================================================================
+  // Combinational Assignments
+  // =========================================================================
 
   always_comb begin
-    next_coll_cnt    = old_cnts[7:4];
-    next_noncoll_cnt = old_cnts[3:0];
-
-    if (state == ST_WRITE) begin
-      if (current_op.collision) begin
-        if (next_coll_cnt < 4'd15) next_coll_cnt++;
-      end else begin
-        if (next_noncoll_cnt < 4'd15) next_noncoll_cnt++;
-      end
+    next_coll_cnt = old_cnts[7:4];
+    if (state == ST_WRITE && current_op.collision && (next_coll_cnt < 4'd15)) begin
+      next_coll_cnt = old_cnts[7:4] + 4'd1;
     end
   end
 
-  // -------------------------------------------------------------------------
-  // 1. Input Processing: Hashing & Probabilistic Filter
-  // -------------------------------------------------------------------------
-
-  // LFSR for Random Number Generation
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      lfsr <= 16'hACE1;
-    end else begin
-      lfsr <= {lfsr[14:0], lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]};
+  always_comb begin
+    next_noncoll_cnt = old_cnts[3:0];
+    if (state == ST_WRITE && !current_op.collision && (next_noncoll_cnt < 4'd15)) begin
+      next_noncoll_cnt = old_cnts[3:0] + 4'd1;
     end
+  end
+
+  always_comb begin
+    active_req_in = fifo_rdata[grant_idx];
+  end
+
+  // =========================================================================
+  // 1. Input Processing: LFSR & Filter
+  // =========================================================================
+
+  // --- lfsr ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) lfsr <= 16'hACE1;
+    else lfsr <= {lfsr[14:0], lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]};
   end
 
   genvar i;
   generate
     for (i = 0; i < 4; i++) begin : gen_lane_proc
-      // A. Spatial Hashing
-      sphere_geo_t hasher_input;
-      assign hasher_input = '{
+      spatial_hasher u_hasher (
+        .sphere_i(
+        '{
             cx: cdu_result_i[i].cx,
             cy: cdu_result_i[i].cy,
             cz: cdu_result_i[i].cz,
@@ -110,80 +116,62 @@ module quu
             sphere_idx: '0,
             link_id: '0,
             valid: 1'b1
-      };
-
-      spatial_hasher u_hasher (
-        .sphere_i(hasher_input),
+        }
+        ),
         .bank_id_o(lane_bank_calc[i]),
         .row_addr_o(lane_addr_calc[i])
       );
-
-      // B. Filter (Collision always passes; Safe probabilistic)
-      // Only write if valid AND passes filter
-      // Decorrelate LFSR per lane to avoid sampling bias
-      assign lane_write_en[i] = lane_valid_i[i] && 
-                                (cdu_result_i[i].collision || ((lfsr ^ (i * 16'h4321)) < cfg_prob_thresh_i));
+      always_comb begin
+        lane_write_en[i] = lane_valid_i[i] && 
+                           (cdu_result_i[i].collision || ((lfsr ^ (i * 16'h4321)) < cfg_prob_thresh_i));
+      end
     end
   endgenerate
 
-  // -------------------------------------------------------------------------
-  // 2. Per-Lane Buffers (Independent FIFOs)
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // 2. Per-Lane Buffers
+  // =========================================================================
 
   generate
     for (i = 0; i < 4; i++) begin : gen_lane_fifo
-      // Pack Data
-      assign fifo_wdata[i] = '{
-              collision: cdu_result_i[i].collision,
-              bank: lane_bank_calc[i],
-              addr: lane_addr_calc[i]
-          };
-
-      // Write Control: Write if filter passed AND not full
-      // Note: If FIFO is full, we drop the data if the upstream doesn't respect ready.
-      // But lane_ready_o tells upstream to hold.
-      assign fifo_we[i] = lane_write_en[i] && !fifo_full[i];
-
-      // Backpressure Output
-      assign lane_ready_o[i] = !fifo_full[i];
-
-      // Small FIFO (Depth 4)
+      always_comb begin
+        fifo_wdata[i] = '{collision: cdu_result_i[i].collision, bank: lane_bank_calc[i], addr: lane_addr_calc[i]};
+      end
+      always_comb begin
+        fifo_we[i] = lane_write_en[i] && !fifo_full[i];
+      end
+      always_comb begin
+        lane_ready_o[i] = !fifo_full[i];
+      end
       sync_fifo #(
-        .WIDTH($bits(update_req_t)),
+        .WIDTH($bits(quu_update_req_t)),
         .DEPTH(4)
       ) u_lane_buffer (
-        .clk          (clk),
-        .rst_n        (rst_n),
-        .flush        (~soft_rst_n_i),
-        .we           (fifo_we[i]),
-        .wdata        (fifo_wdata[i]),
-        .full         (fifo_full[i]),
-        .re           (fifo_re[i]),
-        .rdata        (fifo_rdata[i]),
-        .empty        (fifo_empty[i]),
-        .almost_empty ()
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .flush       (~soft_rst_n_i),
+        .we          (fifo_we[i]),
+        .wdata       (fifo_wdata[i]),
+        .full        (fifo_full[i]),
+        .re          (fifo_re[i]),
+        .rdata       (fifo_rdata[i]),
+        .empty       (fifo_empty[i]),
+        .almost_empty()
       );
     end
   endgenerate
 
-  // Combine overflow flags for reporting (sticky or instantaneous)
-  // error_overflow_o logic removed per new requirements
+  // =========================================================================
+  // 3. Round-Robin Arbiter
+  // =========================================================================
 
-  // -------------------------------------------------------------------------
-  // 3. Round-Robin Arbiter & Multiplexer
-  // -------------------------------------------------------------------------
-
-  // Simple RR Arbiter
-  // Scans starting from rr_ptr + 1
+  // --- grant logic ---
   always_comb begin
     grant_valid = 1'b0;
     grant_idx   = 2'd0;
-
-    // Check 4 slots in order
     for (int k = 0; k < 4; k++) begin
       logic [1:0] check_idx;
-      check_idx = rr_ptr + 2'(k);  // Wrap around is automatic for 2-bit
-
+      check_idx = rr_ptr + 2'(k);
       if (!fifo_empty[check_idx] && !grant_valid) begin
         grant_valid = 1'b1;
         grant_idx   = check_idx;
@@ -191,24 +179,14 @@ module quu
     end
   end
 
-  // Update RR pointer (Point to next lane after the one served)
+  // --- rr_ptr ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      rr_ptr <= 2'd0;
-    end else if (!soft_rst_n_i) begin
-      rr_ptr <= 2'd0;
-    end else begin
-      if (grant_valid && fsm_ready_for_next) begin
-        rr_ptr <= grant_idx + 2'd1;
-      end
-    end
+    if (!rst_n) rr_ptr <= 2'd0;
+    else if (!soft_rst_n_i) rr_ptr <= 2'd0;
+    else if (grant_valid && fsm_ready_for_next) rr_ptr <= grant_idx + 2'd1;
   end
 
-  // MUX to Feed FSM
-  assign active_req_in = fifo_rdata[grant_idx];
-
-  // FIFO Read Logic
-  // Pop from the selected FIFO if FSM is ready to consume
+  // --- fifo_re ---
   always_comb begin
     fifo_re = 4'b0;
     if (grant_valid && fsm_ready_for_next) begin
@@ -216,75 +194,74 @@ module quu
     end
   end
 
-  // -------------------------------------------------------------------------
-  // 4. Read-Modify-Write FSM
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // 4. RMW FSM
+  // =========================================================================
 
-  // State Register
+  // --- FSM: 1. State Register ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      state <= ST_IDLE;
-    end else if (!soft_rst_n_i) begin
-      state <= ST_IDLE;
-    end else begin
-      state <= next_state;
-    end
+    if (!rst_n) state <= ST_IDLE;
+    else if (!soft_rst_n_i) state <= ST_IDLE;
+    else state <= next_state;
   end
 
-  // Next State & Output Logic
+  // --- FSM: 2. Next State Logic ---
   always_comb begin
-    next_state         = state;
-    cht_req_o          = 1'b0;
-    cht_we_o           = 1'b0;
-    cht_bank_o         = current_op.bank;
-    cht_addr_o         = current_op.addr;
-    cht_wdata_o        = '0;
-    fsm_ready_for_next = 1'b0;
-
+    next_state = state;
     case (state)
-      ST_IDLE: begin
-        fsm_ready_for_next = 1'b1;
-        if (grant_valid) next_state = ST_READ;
-      end
-
-      ST_READ: begin
-        cht_req_o = 1'b1;
-        cht_we_o  = 1'b0;
-        if (cht_grant_i) next_state = ST_WAIT_DATA;
-      end
-
-      ST_WAIT_DATA: begin
-        next_state = ST_WRITE;
-      end
-
-      ST_WRITE: begin
-        cht_req_o   = 1'b1;
-        cht_we_o    = 1'b1;
-        cht_wdata_o = {next_coll_cnt, next_noncoll_cnt};
-
-        if (cht_grant_i) next_state = ST_IDLE;
-      end
-      default: next_state = ST_IDLE;
+      ST_IDLE:      if (grant_valid) next_state = ST_READ;
+      ST_READ:      if (cht_grant_i) next_state = ST_WAIT_DATA;
+      ST_WAIT_DATA: next_state = ST_WRITE;
+      ST_WRITE:     if (cht_grant_i) next_state = ST_IDLE;
+      default:      next_state = ST_IDLE;
     endcase
   end
 
-  // Datapath Registers
+  // --- Datapath Logic ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      current_op <= '0;
-      old_cnts   <= '0;
-    end else if (!soft_rst_n_i) begin
-      current_op <= '0;
-      old_cnts   <= '0;
-    end else begin
-      if (state == ST_IDLE && grant_valid) begin
-        current_op <= active_req_in;
-      end
-      if (state == ST_WAIT_DATA) begin
-        old_cnts <= cht_rdata_i;
-      end
-    end
+    if (!rst_n) current_op <= '0;
+    else if (!soft_rst_n_i) current_op <= '0;
+    else if (state == ST_IDLE && grant_valid) current_op <= active_req_in;
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) old_cnts <= '0;
+    else if (!soft_rst_n_i) old_cnts <= '0;
+    else if (state == ST_WAIT_DATA) old_cnts <= cht_rdata_i;
+  end
+
+  // =========================================================================
+  // FSM: 3. Output Logic
+  // =========================================================================
+
+  // --- fsm_ready_for_next ---
+  always_comb begin
+    fsm_ready_for_next = (state == ST_IDLE);
+  end
+
+  // --- cht_req_o ---
+  always_comb begin
+    cht_req_o = (state == ST_READ || state == ST_WRITE);
+  end
+
+  // --- cht_we_o ---
+  always_comb begin
+    cht_we_o = (state == ST_WRITE);
+  end
+
+  // --- cht_bank_o ---
+  always_comb begin
+    cht_bank_o = current_op.bank;
+  end
+
+  // --- cht_addr_o ---
+  always_comb begin
+    cht_addr_o = current_op.addr;
+  end
+
+  // --- cht_wdata_o ---
+  always_comb begin
+    cht_wdata_o = {next_coll_cnt, next_noncoll_cnt};
   end
 
 endmodule
-

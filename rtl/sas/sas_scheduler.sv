@@ -47,9 +47,9 @@ module sas_scheduler
   input logic [SAS_NUM_PHYSICAL_CORES-1:0] core_collision_i
 );
 
-  // -------------------------------------------------------------------------
-  // Constants & Types
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   typedef enum logic [1:0] {
     ST_IDLE,
     ST_SCAN,        // Scan for Next Task
@@ -64,35 +64,28 @@ module sas_scheduler
     M_DONE    = 2'b11   // Done or Failed
   } motion_state_e;
 
-  // -------------------------------------------------------------------------
-  // Internal State
-  // -------------------------------------------------------------------------
   state_e state_q, state_d;
-
-  // 16 Motion Status entries
-  motion_state_e motion_state_q[16];
-  motion_state_e motion_state_d[16];
-
-  logic [15:0] collision_bitmap_q, collision_bitmap_d;
+  motion_state_e        motion_state_q     [16];
+  motion_state_e        motion_state_d     [16];
+  logic          [15:0] collision_bitmap_q;
+  logic          [15:0] collision_bitmap_d;
 
   // Scan Pointers
-  logic [3:0] curr_scan_idx;
-  logic [3:0] target_scan_idx;
-  logic [1:0] target_core_idx;
-  logic       found_pending;
-  logic       found_core;
+  logic          [ 3:0] curr_scan_idx;
+  logic          [ 3:0] target_scan_idx;
+  logic          [ 1:0] target_core_idx;
+  logic                 found_pending;
+  logic                 found_core;
 
-  // -------------------------------------------------------------------------
-  // Loop & Temporary Variables
-  // -------------------------------------------------------------------------
-  logic       any_active;
-  logic       any_pending;
-  logic [3:0] finished_id;
-  logic [3:0] coll_id;
+  // Status Aggregation
+  logic                 any_active;
+  logic                 any_pending;
+  logic          [ 3:0] finished_id;
+  logic          [ 3:0] coll_id;
 
-  // -------------------------------------------------------------------------
-  // Main FSM - Sequential State (Segment 1)
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // FSM: 1. State Register
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state_q <= ST_IDLE;
@@ -103,97 +96,25 @@ module sas_scheduler
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Datapath Registers
-  // -------------------------------------------------------------------------
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      for (int i = 0; i < 16; i++) motion_state_q[i] <= M_IDLE;
-      collision_bitmap_q <= '0;
-      curr_scan_idx      <= '0;
-    end else if (ctrl_reg_i.soft_rst) begin
-      for (int i = 0; i < 16; i++) motion_state_q[i] <= M_IDLE;
-      collision_bitmap_q <= '0;
-      curr_scan_idx      <= '0;
-    end else begin
-      for (int i = 0; i < 16; i++) motion_state_q[i] <= motion_state_d[i];
-      collision_bitmap_q <= collision_bitmap_d;
-
-      // Update scan index if we issued
-      if (state_q == ST_ISSUE) begin
-        curr_scan_idx <= target_scan_idx + 1'b1;
-      end
-    end
-  end
-
-  // -------------------------------------------------------------------------
-  // Find First Ready (Combinational)
-  // -------------------------------------------------------------------------
-  always_comb begin
-    found_core      = 1'b0;
-    target_core_idx = 2'd0;
-    for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
-      if (!channel_busy_i[c] && !found_core) begin
-        target_core_idx = c[1:0];
-        found_core      = 1'b1;  // Priority: Core 0 > 1 > 2 > 3
-      end
-    end
-  end
-
-  // -------------------------------------------------------------------------
-  // Find Next Pending (Combinational)
-  // -------------------------------------------------------------------------
-  // Ring scan starting from curr_scan_idx is better, 
-  // but linear scan 0..15 is simpler logic. 
-  // To avoid starvation, we should remember where we left off? 
-  // Given we process batch, simple linear scan of `motion_state_q` is enough.
-  always_comb begin
-    found_pending   = 1'b0;
-    target_scan_idx = 4'd0;
-    // Simple priority encoder approach
-    for (int i = 0; i < 16; i++) begin
-      if (motion_state_q[i] == M_PENDING && !found_pending) begin
-        target_scan_idx = i[3:0];
-        found_pending   = 1'b1;
-      end
-    end
-  end
-
-  // -------------------------------------------------------------------------
-  // Status Aggregation
-  // -------------------------------------------------------------------------
-  always_comb begin
-    any_active  = 1'b0;
-    any_pending = 1'b0;
-    for (int i = 0; i < 16; i++) begin
-      if (motion_state_q[i] == M_ACTIVE) any_active = 1'b1;
-      if (motion_state_q[i] == M_PENDING) any_pending = 1'b1;
-    end
-  end
-
-  // -------------------------------------------------------------------------
-  // Next State Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // FSM: 2. Next State Logic
+  // =========================================================================
   always_comb begin
     state_d = state_q;
-
-    // 1. Handle Start Trigger
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       state_d = ST_SCAN;
     end else begin
       case (state_q)
         ST_SCAN: begin
           if (!any_active && !any_pending) begin
-            state_d = ST_IDLE;  // Batch Done
+            state_d = ST_IDLE;
           end else if (found_pending && found_core) begin
             state_d = ST_FETCH_WAIT;
           end
         end
-
         ST_FETCH_WAIT: begin
           state_d = ST_ISSUE;
         end
-
         ST_ISSUE: begin
           state_d = ST_SCAN;
         end
@@ -202,20 +123,40 @@ module sas_scheduler
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Motion State Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Datapath Logic (Separate blocks for each signal/signal-group)
+  // =========================================================================
+
+  // --- Scan Pointer: curr_scan_idx ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      curr_scan_idx <= '0;
+    end else if (ctrl_reg_i.soft_rst) begin
+      curr_scan_idx <= '0;
+    end else if (state_q == ST_ISSUE) begin
+      curr_scan_idx <= target_scan_idx + 1'b1;
+    end
+  end
+
+  // --- Motion State: motion_state_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      for (int i = 0; i < 16; i++) motion_state_q[i] <= M_IDLE;
+    end else if (ctrl_reg_i.soft_rst) begin
+      for (int i = 0; i < 16; i++) motion_state_q[i] <= M_IDLE;
+    end else begin
+      for (int i = 0; i < 16; i++) motion_state_q[i] <= motion_state_d[i];
+    end
+  end
+
+  // motion_state_d (Next State Logic)
   always_comb begin
-    // Default: Keep status
     for (int i = 0; i < 16; i++) motion_state_d[i] = motion_state_q[i];
     finished_id = 4'd0;
 
-    // 1. Handle Start Trigger
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       for (int i = 0; i < 16; i++) motion_state_d[i] = M_PENDING;
     end else begin
-      // 3. Status Updates from Environment
-      // 3.1 Channel Done
       for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
         if (channel_done_i[c]) begin
           finished_id = channel_ctx_i[c].logical_id;
@@ -224,21 +165,25 @@ module sas_scheduler
           end
         end
       end
-
-      // 3.2 Issue Logic (Update Active/Done based on validity)
       if (state_q == ST_ISSUE) begin
-        if (mem_data_i.pose_count > 0) begin
-          motion_state_d[target_scan_idx] = M_ACTIVE;
-        end else begin
-          motion_state_d[target_scan_idx] = M_DONE;
-        end
+        if (mem_data_i.pose_count > 0) motion_state_d[target_scan_idx] = M_ACTIVE;
+        else motion_state_d[target_scan_idx] = M_DONE;
       end
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Collision Bitmap Logic
-  // -------------------------------------------------------------------------
+  // --- Collision Bitmap: collision_bitmap_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      collision_bitmap_q <= '0;
+    end else if (ctrl_reg_i.soft_rst) begin
+      collision_bitmap_q <= '0;
+    end else begin
+      collision_bitmap_q <= collision_bitmap_d;
+    end
+  end
+
+  // collision_bitmap_d (Next State Logic)
   always_comb begin
     collision_bitmap_d = collision_bitmap_q;
     coll_id            = 4'd0;
@@ -246,7 +191,6 @@ module sas_scheduler
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       collision_bitmap_d = '0;
     end else begin
-      // 3.2 Core Collision
       for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
         if (core_collision_i[c]) begin
           coll_id = channel_ctx_i[c].logical_id;
@@ -258,17 +202,43 @@ module sas_scheduler
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Output Control Logic
-  // -------------------------------------------------------------------------
-  always_comb begin
-    channel_start_o = '0;
-    mem_addr_o      = '0;
+  // =========================================================================
+  // FSM: 3. Output Logic (Separate blocks for each output)
+  // =========================================================================
 
+  // --- Output: sys_busy_o ---
+  always_comb begin
+    sys_busy_o = (state_q != ST_IDLE);
+  end
+
+  // --- Output: sys_done_o ---
+  always_comb begin
+    sys_done_o = (state_q == ST_IDLE) && (state_q != ST_ISSUE);
+  end
+
+  // --- Output: collision_bitmap_o ---
+  always_comb begin
+    collision_bitmap_o = collision_bitmap_q;
+  end
+
+  // --- Output: motion_status_array_o ---
+  always_comb begin
+    for (int i = 0; i < 16; i++) begin
+      motion_status_array_o[2*i+:2] = motion_state_q[i];
+    end
+  end
+
+  // --- Output: mem_addr_o ---
+  always_comb begin
+    mem_addr_o = '0;
     if (state_q == ST_FETCH_WAIT) begin
       mem_addr_o = target_scan_idx;
     end
+  end
 
+  // --- Output: channel_start_o ---
+  always_comb begin
+    channel_start_o = '0;
     if (state_q == ST_ISSUE) begin
       if (mem_data_i.pose_count > 0) begin
         channel_start_o[target_core_idx] = 1'b1;
@@ -276,24 +246,47 @@ module sas_scheduler
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Output Mapping
-  // -------------------------------------------------------------------------
-  assign sys_busy_o         = (state_q != ST_IDLE);
-  assign sys_done_o         = (state_q == ST_IDLE) && (state_q != ST_ISSUE);  // Needs robust done signal
-  // Actually done signal usually pulses? Or level? 
-  // Let's make it level when IDLE and not freshly reset.
-  // Reg Ctrl clears it.
-
-  assign collision_bitmap_o = collision_bitmap_q;
+  // --- Output: channel_config_o ---
   always_comb begin
     channel_config_o           = mem_data_i;
     channel_config_o.motion_id = {12'd0, target_scan_idx};
   end
 
+  // =========================================================================
+  // Helper Combinational Logic
+  // =========================================================================
+
+  // --- Core Selection (found_core, target_core_idx) ---
   always_comb begin
+    found_core      = 1'b0;
+    target_core_idx = 2'd0;
+    for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
+      if (!channel_busy_i[c] && !found_core) begin
+        target_core_idx = c[1:0];
+        found_core      = 1'b1;
+      end
+    end
+  end
+
+  // --- Pending Task Scan (found_pending, target_scan_idx) ---
+  always_comb begin
+    found_pending   = 1'b0;
+    target_scan_idx = 4'd0;
     for (int i = 0; i < 16; i++) begin
-      motion_status_array_o[2*i+:2] = motion_state_q[i];
+      if (motion_state_q[i] == M_PENDING && !found_pending) begin
+        target_scan_idx = i[3:0];
+        found_pending   = 1'b1;
+      end
+    end
+  end
+
+  // --- Status Aggregation (any_active, any_pending) ---
+  always_comb begin
+    any_active  = 1'b0;
+    any_pending = 1'b0;
+    for (int i = 0; i < 16; i++) begin
+      if (motion_state_q[i] == M_ACTIVE) any_active = 1'b1;
+      if (motion_state_q[i] == M_PENDING) any_pending = 1'b1;
     end
   end
 

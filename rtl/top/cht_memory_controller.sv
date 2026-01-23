@@ -41,48 +41,67 @@ module cht_memory_controller
   // =========================================================================
   // Bank Arbitration Logic
   // =========================================================================
-  always_comb begin
-    bank_en      = 8'b0;
-    bank_we      = 8'b0;
-    bank_addr    = '{default: 9'd0};
-    bank_wdata   = '{default: 8'd0};
-    quu_grant_o  = 1'b0;
-    lane_grant_o = 4'b0;
 
-    // Handle QUU Channel (Preemptive)
+  // --- bank control signals (Tightly coupled) ---
+  always_comb begin
+    bank_en    = 8'b0;
+    bank_we    = 8'b0;
+    bank_addr  = '{default: 9'd0};
+    bank_wdata = '{default: 8'd0};
+
+    // QUU Channel (Preemptive)
     if (quu_req_i) begin
       bank_en[quu_bank_i]    = 1'b1;
       bank_we[quu_bank_i]    = quu_we_i;
       bank_addr[quu_bank_i]  = quu_addr_i;
       bank_wdata[quu_bank_i] = quu_wdata_i;
-      quu_grant_o            = 1'b1;
     end
 
-    // Handle Lane Read Requests (Priority: L0 > L1 > L2 > L3)
+    // Lane Read Requests (Priority: L0 > L1 > L2 > L3)
     for (int l = 0; l < 4; l++) begin
-      if (lane_req_i[l]) begin
-        if (!bank_en[lane_bank_i[l]]) begin
-          bank_en[lane_bank_i[l]]   = 1'b1;
-          bank_we[lane_bank_i[l]]   = 1'b0;
-          bank_addr[lane_bank_i[l]] = lane_addr_i[l];
-          lane_grant_o[l]           = 1'b1;
-        end
+      if (lane_req_i[l] && !bank_en[lane_bank_i[l]]) begin
+        bank_en[lane_bank_i[l]]   = 1'b1;
+        bank_we[lane_bank_i[l]]   = 1'b0;
+        bank_addr[lane_bank_i[l]] = lane_addr_i[l];
+      end
+    end
+  end
+
+  // --- grant: quu_grant_o ---
+  always_comb begin
+    quu_grant_o = quu_req_i;
+  end
+
+  // --- grant: lane_grant_o ---
+  always_comb begin
+    lane_grant_o = 4'b0;
+    for (int l = 0; l < 4; l++) begin
+      // Logic must match bank_en selection logic to be correct
+      logic [7:0] prev_bank_en;
+      prev_bank_en = 8'b0;
+      if (quu_req_i) prev_bank_en[quu_bank_i] = 1'b1;
+      for (int m = 0; m < l; m++) begin
+        if (lane_req_i[m]) prev_bank_en[lane_bank_i[m]] = 1'b1;
+      end
+
+      if (lane_req_i[l] && !prev_bank_en[lane_bank_i[l]]) begin
+        lane_grant_o[l] = 1'b1;
       end
     end
   end
 
   // =========================================================================
-  // Sub-module Instantiation: SRAM Banks
+  // SRAM Banks
   // =========================================================================
   generate
     for (genvar i = 0; i < 8; i++) begin : gen_cht_banks
       sram_sp #(
         .DATA_WIDTH(8),
-        .DEPTH(512)
+        .DEPTH     (512)
       ) u_bank (
         .clk (clk),
-        .ce_n(~bank_en[i]),  // Active low Chip Enable
-        .we_n(~bank_we[i]),  // Active low Write Enable
+        .ce_n(~bank_en[i]),
+        .we_n(~bank_we[i]),
         .addr(bank_addr[i]),
         .din (bank_wdata[i]),
         .dout(bank_rdata[i])
@@ -91,25 +110,34 @@ module cht_memory_controller
   endgenerate
 
   // =========================================================================
-  // Sequential Logic: Bank Selection Latching
+  // Sequential Logic (Latching)
   // =========================================================================
+
+  // --- lane_bank_q ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      lane_bank_q <= '0;
-      quu_bank_q  <= '0;
-    end else begin
-      lane_bank_q <= lane_bank_i;
-      quu_bank_q  <= quu_bank_i;
-    end
+    if (!rst_n) lane_bank_q <= '0;
+    else lane_bank_q <= lane_bank_i;
+  end
+
+  // --- quu_bank_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) quu_bank_q <= '0;
+    else quu_bank_q <= quu_bank_i;
   end
 
   // =========================================================================
   // Output Data Routing
   // =========================================================================
+
+  // --- lane_rdata_o ---
   always_comb begin
     for (int l = 0; l < 4; l++) begin
       lane_rdata_o[l] = bank_rdata[lane_bank_q[l]];
     end
+  end
+
+  // --- quu_rdata_o ---
+  always_comb begin
     quu_rdata_o = bank_rdata[quu_bank_q];
   end
 

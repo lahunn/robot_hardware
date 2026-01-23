@@ -38,6 +38,7 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 *   **Logic**: Use `logic` for synthesis (replaces `wire` and `reg`).
 *   **No Implicit Nets**: All signals must be declared.
 *   **Variable Placement**: All internal signals, variables, and `localparam` declarations must be placed at the **beginning of the module** (after the port list and before any logic blocks or assignments).
+    *   **Exceptions**: Loop iterators inside `for` loops (e.g., `for (int i=0; ...)`) and `genvar` variables can be declared locally.
 *   **Arrays**:
     *   Packed: `logic [7:0] data;` (Space around dimensions).
     *   Unpacked: `logic data[128];` (No space before dimension).
@@ -52,12 +53,14 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 *   Use `always_comb` (not `always @*`).
 *   Use **Blocking Assignments** (`=`).
 *   Ensure all branches/cases are covered (use `default` in case).
+*   **Logic Separation**: Unless variables are tightly coupled (i.e., they change under strictly identical conditions), each variable should be assigned in its own separate `always_comb` block.
 
 ### 3.4 Sequential Logic
 *   Use `always_ff @(posedge clk_i or negedge rst_ni)`.
 *   Use **Non-Blocking Assignments** (`<=`).
 *   **Reset**: Asynchronous, Active-Low (`rst_ni`).
 *   Avoid latches. If needed, use `always_latch`.
+*   **Logic Separation**: Similar to combinational logic, unless variables are tightly coupled, each registered signal should be updated in its own separate `always_ff` block.
 
 ### 3.5 FSM Style (Three-Part / 三段式)
 *   Use `enum` for state definitions.

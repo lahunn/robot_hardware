@@ -46,47 +46,65 @@ module mpaccel_top
   output logic irq_o
 );
 
-  // -------------------------------------------------------------------------
-  // Internal Bus Signals
-  // -------------------------------------------------------------------------
-
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   // Unified Generic Config Bus
-  logic         cfg_en;
-  logic         cfg_we;
-  logic [31:0]  cfg_addr;
-  logic [31:0]  cfg_wdata; // Broadcast Write Data
-  
+  logic                 cfg_en;
+  logic                 cfg_we;
+  logic          [31:0] cfg_addr;
+  logic          [31:0] cfg_wdata;
+
   // Read Data Return
-  logic [31:0]  cfg_rdata_csr;
-  // logic [31:0]  cfg_rdata_sas; // Removed: SRAM is write-only in current SAS impl
-  logic [31:0]  cfg_rdata_scopu [SAS_NUM_PHYSICAL_CORES]; // Array from cores
-  logic [31:0]  cfg_rdata_muxed;
+  logic          [31:0] cfg_rdata_csr;
+  logic          [31:0] cfg_rdata_scopu     [SAS_NUM_PHYSICAL_CORES];
+  logic          [31:0] cfg_rdata_muxed;
 
   // SAS <-> S-COPU Connections
-  logic                 rx_valid        [SAS_NUM_PHYSICAL_CORES];
-  joint_angles_t        rx_data         [SAS_NUM_PHYSICAL_CORES];
-  logic                 rx_ready        [SAS_NUM_PHYSICAL_CORES];
+  logic                 rx_valid            [SAS_NUM_PHYSICAL_CORES];
+  joint_angles_t        rx_data             [SAS_NUM_PHYSICAL_CORES];
+  logic                 rx_ready            [SAS_NUM_PHYSICAL_CORES];
 
   // Control / Status
   sas_ctrl_reg_t        ctrl_reg;
   logic                 sys_soft_rst;
   logic                 sys_busy;
   logic                 sys_done;
-  logic [15:0]          collision_bitmap;
-  logic [31:0]          motion_status_array;
-  
-  logic                 core_valid      [SAS_NUM_PHYSICAL_CORES];
-  logic                 core_collision  [SAS_NUM_PHYSICAL_CORES];
-  logic                 core_busy       [SAS_NUM_PHYSICAL_CORES];
+  logic          [15:0] collision_bitmap;
+  logic          [31:0] motion_status_array;
 
-  // -------------------------------------------------------------------------
-  // 1. AXI Wrapper Instance
-  // -------------------------------------------------------------------------
+  logic                 core_valid          [SAS_NUM_PHYSICAL_CORES];
+  logic                 core_collision      [SAS_NUM_PHYSICAL_CORES];
+  logic                 core_busy           [SAS_NUM_PHYSICAL_CORES];
+
+  // Helpers
+  logic                 is_csr_access;
+
+  // =========================================================================
+  // Combinational Assignments
+  // =========================================================================
+
+  always_comb begin
+    is_csr_access = (cfg_addr[15:12] == 4'h0);
+  end
+
+  always_comb begin
+    cfg_rdata_muxed = 32'd0;
+    if (is_csr_access) begin
+      cfg_rdata_muxed = cfg_rdata_csr;
+    end else begin
+      cfg_rdata_muxed = cfg_rdata_scopu[0];
+    end
+  end
+
+  // =========================================================================
+  // Sub-module Instantiations
+  // =========================================================================
+
+  // AXI Wrapper
   mpaccel_axi_wrapper u_axi_wrapper (
-    .clk  (clk),
-    .rst_n(rst_n),
-
-    // External AXI
+    .clk          (clk),
+    .rst_n        (rst_n),
     .s_axi_awaddr (s_axi_awaddr),
     .s_axi_awvalid(s_axi_awvalid),
     .s_axi_awready(s_axi_awready),
@@ -104,54 +122,22 @@ module mpaccel_top
     .s_axi_rresp  (s_axi_rresp),
     .s_axi_rvalid (s_axi_rvalid),
     .s_axi_rready (s_axi_rready),
-
-    // Internal Unified Generic Bus
-    .m_cfg_en   (cfg_en),
-    .m_cfg_we   (cfg_we),
-    .m_cfg_addr (cfg_addr),
-    .m_cfg_wdata(cfg_wdata),
-    .m_cfg_rdata(cfg_rdata_muxed)
+    .m_cfg_en     (cfg_en),
+    .m_cfg_we     (cfg_we),
+    .m_cfg_addr   (cfg_addr),
+    .m_cfg_wdata  (cfg_wdata),
+    .m_cfg_rdata  (cfg_rdata_muxed)
   );
 
-  // -------------------------------------------------------------------------
-  // Memory Map Mux for Read Data
-  // -------------------------------------------------------------------------
-  // CSR: 0x0000 - 0x0FFF
-  // SAS SRAM: 0x4000 - 0x41FF (Write Only)
-  // S-COPU: 0x1000...
-  
-  logic is_csr_access;
-  assign is_csr_access = (cfg_addr[15:12] == 4'h0);
-  
-  // Mux Read Data
-  always_comb begin
-    // Default 0 to prevent latch if no match
-    cfg_rdata_muxed = 32'd0;
-    if (is_csr_access) begin
-        cfg_rdata_muxed = cfg_rdata_csr;
-    end else begin
-        // For now only Core 0 is readable for config? or mapped?
-        // Assuming single S_COPU read interface for now or mirror
-        cfg_rdata_muxed = cfg_rdata_scopu[0]; 
-    end
-  end
-
-  // -------------------------------------------------------------------------
-  // 2. CSR Instance (Moved from SAS)
-  // -------------------------------------------------------------------------
+  // CSR Module
   mpaccel_csr u_csr (
     .clk               (clk),
     .rst_n             (rst_n),
-    
-    // Generic Bus
-    // Important: Provide correct enable signal based on address map
-    .cfg_en            (cfg_en && is_csr_access), 
+    .cfg_en            (cfg_en && is_csr_access),
     .cfg_we            (cfg_we),
     .cfg_addr          (cfg_addr[11:0]),
     .cfg_wdata         (cfg_wdata),
     .cfg_rdata         (cfg_rdata_csr),
-    
-    // Control / Status
     .ctrl_reg_o        (ctrl_reg),
     .soft_rst_o        (sys_soft_rst),
     .sys_busy_i        (sys_busy),
@@ -160,58 +146,41 @@ module mpaccel_top
     .motion_status_i   (motion_status_array),
     .irq_o             (irq_o)
   );
-  
-  // -------------------------------------------------------------------------
-  // 3. SAS Instance
-  // -------------------------------------------------------------------------
+
+  // SAS Top
   sas_top u_sas (
-    .clk  (clk),
-    .rst_n(rst_n),
-
-    // Unified Generic Bus connection
-    .cfg_en   (cfg_en),
-    .cfg_we   (cfg_we),
-    .cfg_addr (cfg_addr[15:0]), // SAS only uses lower 16 bits
-    .cfg_wdata(cfg_wdata),
-    // .cfg_rdata(cfg_rdata_sas), // Removed
-
-    // Control Links
-    .ctrl_reg_i            (ctrl_reg),
-    .sys_busy_o            (sys_busy),
-    .sys_done_o            (sys_done),
-    .collision_bitmap_o    (collision_bitmap),
-    .motion_status_array_o (motion_status_array),
-
-    // Parallel Link
-    .rx_valid_o (rx_valid),
-    .rx_data_o  (rx_data),        // sas_pkg::joint_angles_t
-    .rx_ready_i (rx_ready),
-    .collision_i(core_collision)
+    .clk                  (clk),
+    .rst_n                (rst_n),
+    .cfg_en               (cfg_en),
+    .cfg_we               (cfg_we),
+    .cfg_addr             (cfg_addr[15:0]),
+    .cfg_wdata            (cfg_wdata),
+    .ctrl_reg_i           (ctrl_reg),
+    .sys_busy_o           (sys_busy),
+    .sys_done_o           (sys_done),
+    .collision_bitmap_o   (collision_bitmap),
+    .motion_status_array_o(motion_status_array),
+    .rx_valid_o           (rx_valid),
+    .rx_data_o            (rx_data),
+    .rx_ready_i           (rx_ready),
+    .collision_i          (core_collision)
   );
 
-  // -------------------------------------------------------------------------
-  // 4. S-COPU Cluster Instances (Use Generic Bus from Adapter)
-  // -------------------------------------------------------------------------
+  // S-COPU Cluster
   genvar i;
   generate
     for (i = 0; i < SAS_NUM_PHYSICAL_CORES; i++) begin : gen_scopu_cluster
-
       s_copu_top u_core (
-        .clk  (clk),
-        .rst_n(rst_n),
-
-        .rx_valid(rx_valid[i]),
-        .rx_ready(rx_ready[i]),
-        .rx_data (rx_data[i]),
-
-        .valid_o    (core_valid[i]),
-        .collision_o(core_collision[i]),
-        .busy_o     (core_busy[i]),       // Ignored for now by SAS?
-
-        .scopu_en_i(1'b1),         // Always enabled
-        .soft_rst_i(sys_soft_rst),
-
-        // Broadcast Configuration
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .rx_valid    (rx_valid[i]),
+        .rx_ready    (rx_ready[i]),
+        .rx_data     (rx_data[i]),
+        .valid_o     (core_valid[i]),
+        .collision_o (core_collision[i]),
+        .busy_o      (core_busy[i]),
+        .scopu_en_i  (1'b1),
+        .soft_rst_i  (sys_soft_rst),
         .cfg_en      (cfg_en),
         .cfg_write_en(cfg_we),
         .cfg_addr    (cfg_addr),

@@ -10,9 +10,9 @@
 module spatial_hasher
   import scopu_pkg::*;
 (
-  input  sphere_geo_t        sphere_i,
-  output logic [2:0]         bank_id_o,
-  output logic [8:0]         row_addr_o
+  input  sphere_geo_t       sphere_i,
+  output logic        [2:0] bank_id_o,
+  output logic        [8:0] row_addr_o
 );
 
   // =========================================================================
@@ -23,14 +23,27 @@ module spatial_hasher
   // =========================================================================
   // Bit Extraction for Quantization
   // =========================================================================
-  assign idx_x = sphere_i.cx[15:12];
-  assign idx_y = sphere_i.cy[15:12];
-  assign idx_z = sphere_i.cz[15:12];
+  always_comb begin
+    idx_x = sphere_i.cx[15:12];
+  end
+
+  always_comb begin
+    idx_y = sphere_i.cy[15:12];
+  end
+
+  always_comb begin
+    idx_z = sphere_i.cz[15:12];
+  end
 
   // =========================================================================
   // 3D Interleaving Mapping (Bank Select & Row Address)
   // =========================================================================
-  assign bank_id_o = {idx_x[0], idx_y[0], idx_z[0]};
-  assign row_addr_o = {idx_x[3:1], idx_y[3:1], idx_z[3:1]};
+  always_comb begin
+    bank_id_o = {idx_x[0], idx_y[0], idx_z[0]};
+  end
+
+  always_comb begin
+    row_addr_o = {idx_x[3:1], idx_y[3:1], idx_z[3:1]};
+  end
 
 endmodule

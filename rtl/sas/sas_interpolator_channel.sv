@@ -33,9 +33,9 @@ module sas_interpolator_channel
   output joint_angles_t core_data_o
 );
 
-  // -------------------------------------------------------------------------
-  // State Machine
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // Internal Signal Definitions
+  // =========================================================================
   typedef enum logic [1:0] {
     ST_IDLE,
     ST_RUN,   // Interpolate & Stream
@@ -43,15 +43,11 @@ module sas_interpolator_channel
   } state_e;
 
   state_e state_q, state_d;
-
-  // -------------------------------------------------------------------------
-  // Context Registers
-  // -------------------------------------------------------------------------
   sas_channel_ctx_t ctx;
 
-  // -------------------------------------------------------------------------
-  // Next State Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // FSM: 1. State Register
+  // =========================================================================
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state_q <= ST_IDLE;
@@ -62,6 +58,9 @@ module sas_interpolator_channel
     end
   end
 
+  // =========================================================================
+  // FSM: 2. Next State Logic
+  // =========================================================================
   always_comb begin
     state_d = state_q;
     case (state_q)
@@ -69,26 +68,56 @@ module sas_interpolator_channel
         if (start_i) state_d = ST_RUN;
       end
       ST_RUN: begin
-        // If we finished all counts, go to DONE.
-        // Logic: Output P[0]...P[N-1]
-        // Compare current_idx (started at 0) with N-1
         if (ctx.current_idx == (ctx.target_count - 16'd1) && core_ready_i) begin
           state_d = ST_DONE;
         end
       end
-      ST_DONE: state_d = ST_IDLE;
-      default: state_d = ST_IDLE;
+      ST_DONE: begin
+        state_d = ST_IDLE;
+      end
+      default: begin
+        state_d = ST_IDLE;
+      end
     endcase
   end
 
-  // -------------------------------------------------------------------------
-  // Data Path Logic
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // FSM: 3. Output & Datapath Logic (Separate blocks for each signal)
+  // =========================================================================
+
+  // --- Output: busy_o ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      busy_o           <= 1'b0;
-      done_o           <= 1'b0;
-      // Context reset
+      busy_o <= 1'b0;
+    end else if (soft_rst_i) begin
+      busy_o <= 1'b0;
+    end else begin
+      case (state_q)
+        ST_IDLE: if (start_i) busy_o <= 1'b1;
+        ST_DONE: busy_o <= 1'b0;
+        default: ;
+      endcase
+    end
+  end
+
+  // --- Output: done_o ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      done_o <= 1'b0;
+    end else if (soft_rst_i) begin
+      done_o <= 1'b0;
+    end else begin
+      if (state_q == ST_DONE) begin
+        done_o <= 1'b1;
+      end else begin
+        done_o <= 1'b0;
+      end
+    end
+  end
+
+  // --- Context: ctx (Tightly coupled fields) ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
       ctx.active       <= 1'b0;
       ctx.logical_id   <= '0;
       ctx.current_idx  <= '0;
@@ -96,58 +125,48 @@ module sas_interpolator_channel
       ctx.current_pose <= '0;
       ctx.step_delta   <= '0;
     end else if (soft_rst_i) begin
-      busy_o           <= 1'b0;
-      done_o           <= 1'b0;
       ctx.active       <= 1'b0;
+      ctx.logical_id   <= '0;
+      ctx.current_idx  <= '0;
+      ctx.target_count <= '0;
+      ctx.current_pose <= '0;
+      ctx.step_delta   <= '0;
     end else begin
-      // Default Pulse clear
-      done_o <= 1'b0;
-
       case (state_q)
         ST_IDLE: begin
-          busy_o <= 1'b0;
           if (start_i) begin
-            // Initialize Context from Config Input
             ctx.active       <= 1'b1;
-            ctx.logical_id   <= '0;  // Not used inside channel anymore, but good for debug
             ctx.current_idx  <= 16'd0;
             ctx.target_count <= config_i.pose_count;
             ctx.current_pose <= config_i.start_pose;
             ctx.step_delta   <= config_i.step_delta;
-            ctx.logical_id   <= config_i.motion_id[SAS_MOTION_IDX_W-1:0];  // Extract ID
-            busy_o           <= 1'b1;
+            ctx.logical_id   <= config_i.motion_id[SAS_MOTION_IDX_W-1:0];
           end
         end
-
         ST_RUN: begin
           if (core_ready_i) begin
-            // Update Pose for Next Cycle
-            // Parallel Adders for 7 joints
             for (int k = 0; k < 7; k++) begin
               ctx.current_pose.angles[k] <= ctx.current_pose.angles[k] + ctx.step_delta.angles[k];
             end
             ctx.current_idx <= ctx.current_idx + 1'b1;
           end
         end
-
         ST_DONE: begin
-          done_o     <= 1'b1;
-          busy_o     <= 1'b0;
           ctx.active <= 1'b0;
         end
-        
-        default: ; 
+        default: ;
       endcase
     end
   end
 
-  // -------------------------------------------------------------------------
-  // Output Assignments
-  // -------------------------------------------------------------------------
+  // --- Output: core_valid_o ---
+  always_comb begin
+    core_valid_o = (state_q == ST_RUN);
+  end
 
-  // Stream data to core only in RUN state
-  assign core_valid_o = (state_q == ST_RUN);
-  // Output is registered in context
-  assign core_data_o  = ctx.current_pose;
+  // --- Output: core_data_o ---
+  always_comb begin
+    core_data_o = ctx.current_pose;
+  end
 
 endmodule

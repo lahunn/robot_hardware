@@ -30,16 +30,12 @@ module intersection_unit
   // Internal Signal Definitions
   // =========================================================================
 
-  // -------------------------------------------------------------------------
   // Pipeline Stage 1: Clamping & Delta Calculation
-  // -------------------------------------------------------------------------
   fp16_q214_t s1_dx, s1_dy, s1_dz;
   fp16_q214_t s1_r2;
   logic       s1_valid;
 
-  // -------------------------------------------------------------------------
   // Pipeline Stage 2: Squared Distance & Comparison
-  // -------------------------------------------------------------------------
   logic signed [33:0] dx2, dy2, dz2;
   logic signed [33:0] dist_sq;
   logic signed [33:0] r2_ext;
@@ -47,58 +43,85 @@ module intersection_unit
   // =========================================================================
   // Helper Functions
   // =========================================================================
-  function automatic fp16_q214_t clamp_dist(
-      input fp16_q214_t c, 
-      input fp16_q214_t min_v, 
-      input fp16_q214_t max_v
-  );
+  function automatic fp16_q214_t clamp_dist(input fp16_q214_t c, input fp16_q214_t min_v, input fp16_q214_t max_v);
     fp16_q214_t p;
-    if (c < min_v)      p = min_v;
+    if (c < min_v) p = min_v;
     else if (c > max_v) p = max_v;
-    else                p = c;
+    else p = c;
     return c - p;
   endfunction
 
   // =========================================================================
-  // Pipeline Stage 1: Clamping & Delta Calculation
+  // Combinational Assignments
   // =========================================================================
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-        s1_dx    <= '0;
-        s1_dy    <= '0;
-        s1_dz    <= '0;
-        s1_r2    <= '0;
-        s1_valid <= 1'b0;
-    end else begin
-        s1_dx    <= clamp_dist(sphere_cx, aabb_i.min_x, aabb_i.max_x);
-        s1_dy    <= clamp_dist(sphere_cy, aabb_i.min_y, aabb_i.max_y);
-        s1_dz    <= clamp_dist(sphere_cz, aabb_i.min_z, aabb_i.max_z);
-        s1_r2    <= sphere_r2;
-        s1_valid <= start_i;
-    end
+  always_comb begin
+    dx2 = s1_dx * s1_dx;
+  end
+
+  always_comb begin
+    dy2 = s1_dy * s1_dy;
+  end
+
+  always_comb begin
+    dz2 = s1_dz * s1_dz;
+  end
+
+  always_comb begin
+    dist_sq = dx2 + dy2 + dz2;
+  end
+
+  always_comb begin
+    r2_ext = s1_r2 <<< 14;
   end
 
   // =========================================================================
-  // Combinational Assignments for Squared Distance Computation
+  // Stage 1: Clamping & Delta Calculation
   // =========================================================================
-  assign dx2 = s1_dx * s1_dx; 
-  assign dy2 = s1_dy * s1_dy;
-  assign dz2 = s1_dz * s1_dz;
-  assign dist_sq = dx2 + dy2 + dz2;
-  assign r2_ext = s1_r2 <<< 14;
+
+  // --- s1_dx ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) s1_dx <= '0;
+    else s1_dx <= clamp_dist(sphere_cx, aabb_i.min_x, aabb_i.max_x);
+  end
+
+  // --- s1_dy ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) s1_dy <= '0;
+    else s1_dy <= clamp_dist(sphere_cy, aabb_i.min_y, aabb_i.max_y);
+  end
+
+  // --- s1_dz ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) s1_dz <= '0;
+    else s1_dz <= clamp_dist(sphere_cz, aabb_i.min_z, aabb_i.max_z);
+  end
+
+  // --- s1_r2 ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) s1_r2 <= '0;
+    else s1_r2 <= sphere_r2;
+  end
+
+  // --- s1_valid ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) s1_valid <= 1'b0;
+    else s1_valid <= start_i;
+  end
 
   // =========================================================================
-  // Pipeline Stage 2: Output Comparison & Result
+  // Stage 2: Output Comparison & Result
   // =========================================================================
+
+  // --- done_o ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      done_o      <= 1'b0;
-      intersect_o <= 1'b0;
-    end else begin
-      done_o      <= s1_valid;
-      // Intersection if Dist^2 <= Radius^2 (Conservative)
-      intersect_o <= s1_valid && (dist_sq <= r2_ext);
-    end
+    if (!rst_n) done_o <= 1'b0;
+    else done_o <= s1_valid;
+  end
+
+  // --- intersect_o ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) intersect_o <= 1'b0;
+    else intersect_o <= s1_valid && (dist_sq <= r2_ext);
   end
 
 endmodule

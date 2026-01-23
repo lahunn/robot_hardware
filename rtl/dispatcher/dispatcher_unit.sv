@@ -51,11 +51,7 @@ module dispatcher_unit
   logic                      q_noncoll_re;
   cdu_task_t                 q_noncoll_rdata;
 
-  // -------------------------------------------------------
   // Pipeline & Control Registers
-  // -------------------------------------------------------
-
-  // Stage 1 -> 2 Pipeline Register (Tracks in-flight read)
   logic                      pipe_valid_q;
   logic                      pipe_is_coll_q;
 
@@ -65,24 +61,163 @@ module dispatcher_unit
   logic                      skid_is_coll_q;
 
   // Logic Signals
-  logic                      can_issue;  // Stage 1 can issue a new read
-  logic                      issue_re;  // Stage 1 decides to read
-  logic                      issue_is_coll;  // Stage 1 decides to read from COLL queue
+  logic                      can_issue;
+  logic                      issue_re;
+  logic                      issue_is_coll;
 
-  logic                      dispatch_success;  // Stage 2 successfully sent data (or dropped bubble)
-  logic                      data_ready_mux;  // Data available for dispatch (Skid || Pipe)
-  cdu_task_t                 data_payload_mux;  // Selected data payload
-  logic                      data_is_coll_mux;  // Selected data source type
-  logic                      is_real_task;  // True if valid task, False if bubble
+  logic                      dispatch_success;
+  logic                      data_ready_mux;
+  cdu_task_t                 data_payload_mux;
+  logic                      data_is_coll_mux;
+  logic                      is_real_task;
 
   logic                      any_cdu_ready;
   logic      [CDU_IDX_W-1:0] target_cdu;
 
   // =========================================================================
-  // Sub-module Instantiation
+  // Combinational Logic
   // =========================================================================
 
-  // High Priority Queue (Collision Candidates)
+  always_comb begin
+    can_issue = (!skid_valid_q) || dispatch_success;
+  end
+
+  always_comb begin
+    issue_re      = 1'b0;
+    issue_is_coll = 1'b0;
+    if (can_issue) begin
+      if (!q_coll_empty) begin
+        issue_re      = 1'b1;
+        issue_is_coll = 1'b1;
+      end else if (!q_noncoll_empty && (q_noncoll_prog_full_o || all_preds_done_i)) begin
+        issue_re      = 1'b1;
+        issue_is_coll = 1'b0;
+      end
+    end
+  end
+
+  always_comb begin
+    q_coll_re = issue_re && issue_is_coll;
+  end
+
+  always_comb begin
+    q_noncoll_re = issue_re && !issue_is_coll;
+  end
+
+  always_comb begin
+    data_ready_mux = skid_valid_q || pipe_valid_q;
+  end
+
+  always_comb begin
+    data_payload_mux = skid_valid_q ? skid_data_q : (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
+  end
+
+  always_comb begin
+    data_is_coll_mux = skid_valid_q ? skid_is_coll_q : pipe_is_coll_q;
+  end
+
+  always_comb begin
+    is_real_task = data_is_coll_mux || data_payload_mux.valid;
+  end
+
+  always_comb begin
+    any_cdu_ready = 1'b0;
+    target_cdu    = '0;
+    for (int i = 0; i < NUM_CDUS; i++) begin
+      if (cdu_ready_i[i]) begin
+        target_cdu    = CDU_IDX_W'(i);
+        any_cdu_ready = 1'b1;
+        break;
+      end
+    end
+  end
+
+  always_comb begin
+    dispatch_success = 1'b0;
+    cdu_valid_o      = '0;
+    cdu_task_o       = {NUM_CDUS{cdu_task_t'(0)}};
+    if (data_ready_mux) begin
+      if (!is_real_task) begin
+        dispatch_success = 1'b1;
+      end else if (any_cdu_ready) begin
+        cdu_valid_o[target_cdu] = 1'b1;
+        cdu_task_o[target_cdu]  = data_payload_mux;
+        dispatch_success        = 1'b1;
+      end
+    end
+  end
+
+  always_comb begin
+    idle_o = all_preds_done_i && q_coll_empty && q_noncoll_empty && !pipe_valid_q && !skid_valid_q && predictor_idle_i;
+  end
+
+  // =========================================================================
+  // Sequential Logic (One variable per block)
+  // =========================================================================
+
+  // --- pipe_valid_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) pipe_valid_q <= 1'b0;
+    else if (!soft_rst_n_i) pipe_valid_q <= 1'b0;
+    else if (can_issue) pipe_valid_q <= issue_re;
+  end
+
+  // --- pipe_is_coll_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) pipe_is_coll_q <= 1'b0;
+    else if (!soft_rst_n_i) pipe_is_coll_q <= 1'b0;
+    else if (can_issue) pipe_is_coll_q <= issue_is_coll;
+  end
+
+  // --- skid_valid_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      skid_valid_q <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      skid_valid_q <= 1'b0;
+    end else begin
+      if (dispatch_success) begin
+        if (skid_valid_q && pipe_valid_q) skid_valid_q <= 1'b1;
+        else skid_valid_q <= 1'b0;
+      end else if (pipe_valid_q && !skid_valid_q) begin
+        skid_valid_q <= 1'b1;
+      end
+    end
+  end
+
+  // --- skid_data_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      skid_data_q <= '0;
+    end else if (!soft_rst_n_i) begin
+      skid_data_q <= '0;
+    end else begin
+      if (dispatch_success) begin
+        if (skid_valid_q && pipe_valid_q) skid_data_q <= (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
+      end else if (pipe_valid_q && !skid_valid_q) begin
+        skid_data_q <= (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
+      end
+    end
+  end
+
+  // --- skid_is_coll_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      skid_is_coll_q <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      skid_is_coll_q <= 1'b0;
+    end else begin
+      if (dispatch_success) begin
+        if (skid_valid_q && pipe_valid_q) skid_is_coll_q <= pipe_is_coll_q;
+      end else if (pipe_valid_q && !skid_valid_q) begin
+        skid_is_coll_q <= pipe_is_coll_q;
+      end
+    end
+  end
+
+  // =========================================================================
+  // Sub-module Instantiation
+  // =========================================================================
   fifo #(
     .DATA_WIDTH($bits(cdu_task_t)),
     .FIFO_DEPTH(8)
@@ -113,143 +248,7 @@ module dispatcher_unit
     .re_i       (q_noncoll_re),
     .rdata_o    (q_noncoll_rdata),
     .empty_o    (q_noncoll_empty),
-    .rvalid_o   ()                        // Validity handled by pipeline logic via task payload
+    .rvalid_o   ()
   );
-
-  // =========================================================================
-  // 1. Issue Logic (Stage 1)
-  // =========================================================================
-  // Arbitration Policy:
-  // - Strict Priority: COLL > NONCOLL
-  // - Flow Control: Only issue if Skid Buffer is not full OR if we are draining it.
-
-  assign can_issue = (!skid_valid_q) || dispatch_success;
-
-  always_comb begin
-    issue_re      = 1'b0;
-    issue_is_coll = 1'b0;
-
-    if (can_issue) begin
-      if (!q_coll_empty) begin
-        issue_re      = 1'b1;
-        issue_is_coll = 1'b1;
-      end  // Lazy scheduling for Non-Coll:
-      else if (!q_noncoll_empty && (q_noncoll_prog_full_o || all_preds_done_i)) begin
-        issue_re      = 1'b1;
-        issue_is_coll = 1'b0;
-      end
-    end
-  end
-
-  assign q_coll_re    = issue_re && issue_is_coll;
-  assign q_noncoll_re = issue_re && !issue_is_coll;
-
-  // Pipeline Register Update
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      pipe_valid_q   <= 1'b0;
-      pipe_is_coll_q <= 1'b0;
-    end else if (!soft_rst_n_i) begin
-      pipe_valid_q <= 1'b0;
-    end else if (can_issue) begin
-      // Accept new request (or bubble) only when pipeline moves
-      pipe_valid_q   <= issue_re;
-      pipe_is_coll_q <= issue_is_coll;
-    end
-  end
-
-
-  // =========================================================================
-  // 2. Dispatch Logic (Stage 2)
-  // =========================================================================
-
-  // Data Mux: Priority to Skid Buffer (Oldest Data)
-  // If Skid is valid, we MUST try to send it. Pipeline data waits (or fills skid).
-  assign data_ready_mux   = skid_valid_q || pipe_valid_q;
-  assign data_payload_mux = skid_valid_q ? skid_data_q : (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
-  assign data_is_coll_mux = skid_valid_q ? skid_is_coll_q : pipe_is_coll_q;
-
-  // Bubble Filtering:
-  // - Coll tasks are always valid.
-  // - Non-Coll tasks check the embedded 'valid' bit.
-  assign is_real_task     = data_is_coll_mux || data_payload_mux.valid;
-
-  // Find First Ready CDU (Combinational)
-  always_comb begin
-    any_cdu_ready = 1'b0;
-    target_cdu    = '0;
-    for (int i = 0; i < NUM_CDUS; i++) begin
-      if (cdu_ready_i[i]) begin
-        target_cdu    = CDU_IDX_W'(i);
-        any_cdu_ready = 1'b1;
-        break;
-      end
-    end
-  end
-
-  // Dispatch Action
-  always_comb begin
-    dispatch_success = 1'b0;
-    cdu_valid_o      = '0;
-    cdu_task_o       = {NUM_CDUS{cdu_task_t'(0)}};
-
-    if (data_ready_mux) begin
-      if (!is_real_task) begin
-        // Case A: Bubble. Drop it silently. Success.
-        dispatch_success = 1'b1;
-      end else if (any_cdu_ready) begin
-        // Case B: Real Task & CDU Ready. Send it. Success.
-        cdu_valid_o[target_cdu] = 1'b1;
-        cdu_task_o[target_cdu]  = data_payload_mux;
-        dispatch_success        = 1'b1;
-      end
-      // Case C: Real Task & CDU Busy. Stall. dispatch_success = 0.
-    end
-  end
-
-  // =========================================================================
-  // 3. Skid Buffer Management
-  // =========================================================================
-  // Robust back-pressure handling logic
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      skid_valid_q   <= 1'b0;
-      skid_data_q    <= '0;
-      skid_is_coll_q <= 1'b0;
-    end else if (!soft_rst_n_i) begin
-      skid_valid_q <= 1'b0;
-    end else begin
-      if (dispatch_success) begin
-        if (skid_valid_q && pipe_valid_q) begin
-          // Drained Skid, but Pipe fills the slot
-          skid_valid_q   <= 1'b1;
-          skid_data_q    <= (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
-          skid_is_coll_q <= pipe_is_coll_q;
-        end else begin
-          // Drained Skid (no pipe) OR Passed Pipe directly (skid was empty)
-          skid_valid_q <= 1'b0;
-        end
-      end else begin
-        // Dispatch Failed (Stall).
-        if (pipe_valid_q && !skid_valid_q) begin
-          // Incoming Pipe data hits wall -> Save to Skid
-          skid_valid_q   <= 1'b1;
-          skid_data_q    <= (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
-          skid_is_coll_q <= pipe_is_coll_q;
-        end
-        // If Skid already valid, keep holding it.
-      end
-    end
-  end
-
-  // =========================================================================
-  // Status Outputs
-  // =========================================================================
-
-  // Idle only when all queues empty AND pipeline/skid are drained
-  assign idle_o = all_preds_done_i && 
-                  q_coll_empty && q_noncoll_empty && 
-                  !pipe_valid_q && !skid_valid_q &&
-                  predictor_idle_i;
 
 endmodule

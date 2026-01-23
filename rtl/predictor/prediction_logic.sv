@@ -10,12 +10,12 @@
 module prediction_logic
   import scopu_pkg::*;
 (
-  input  logic [1:0]        cfg_shift_i,
-  input  sphere_geo_t       sphere_i,
-  input  logic [7:0]        cht_data_i,
-  
-  output logic              is_potential_coll_o,
-  output cdu_task_t         task_o
+  input logic        [1:0] cfg_shift_i,
+  input sphere_geo_t       sphere_i,
+  input logic        [7:0] cht_data_i,
+
+  output logic      is_potential_coll_o,
+  output cdu_task_t task_o
 );
 
   // =========================================================================
@@ -28,9 +28,18 @@ module prediction_logic
   // =========================================================================
   // Ratio-Based Collision Prediction Logic
   // =========================================================================
-  assign cnt_coll    = cht_data_i[7:4];
-  assign cnt_noncoll = cht_data_i[3:0];
-  assign threshold   = cnt_noncoll >> cfg_shift_i;
+
+  always_comb begin
+    cnt_coll = cht_data_i[7:4];
+  end
+
+  always_comb begin
+    cnt_noncoll = cht_data_i[3:0];
+  end
+
+  always_comb begin
+    threshold = cnt_noncoll >> cfg_shift_i;
+  end
 
   always_comb begin
     is_potential_coll_o = (cnt_coll > threshold);
@@ -40,7 +49,7 @@ module prediction_logic
   // Task Construction (CDU Task Format)
   // =========================================================================
   always_comb begin
-    task_o = '0;
+    task_o            = '0;
     task_o.cx         = sphere_i.cx;
     task_o.cy         = sphere_i.cy;
     task_o.cz         = sphere_i.cz;

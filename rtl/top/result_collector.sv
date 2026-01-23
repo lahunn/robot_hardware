@@ -39,8 +39,25 @@ module result_collector
   logic batch_active_q;
 
   // =========================================================================
-  // Sticky Collision Flag Logic
+  // Combinational Logic
   // =========================================================================
+  always_comb begin
+    irq_done_o = batch_active_q && all_tasks_sent_i && cdu_idle_i;
+  end
+
+  always_comb begin
+    is_busy_o = batch_active_q;
+  end
+
+  always_comb begin
+    final_result_o = collision_sticky;
+  end
+
+  // =========================================================================
+  // Sequential Logic (One variable per block)
+  // =========================================================================
+
+  // --- collision_sticky ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       collision_sticky <= 1'b0;
@@ -57,13 +74,7 @@ module result_collector
     end
   end
 
-  // =========================================================================
-  // Batch Completion Logic
-  // =========================================================================
-  assign irq_done_o     = batch_active_q && all_tasks_sent_i && cdu_idle_i;
-  assign is_busy_o      = batch_active_q;
-  assign final_result_o = collision_sticky;
-
+  // --- batch_active_q ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       batch_active_q <= 1'b0;
