@@ -106,18 +106,21 @@ module quu
   genvar i;
   generate
     for (i = 0; i < 4; i++) begin : gen_lane_proc
+      sphere_geo_t hasher_sphere_i;
+
+      always_comb begin
+        hasher_sphere_i            = '0;
+        hasher_sphere_i.cx         = cdu_result_i[i].cx;
+        hasher_sphere_i.cy         = cdu_result_i[i].cy;
+        hasher_sphere_i.cz         = cdu_result_i[i].cz;
+        hasher_sphere_i.radius_sq  = '0;
+        hasher_sphere_i.sphere_idx = '0;
+        hasher_sphere_i.link_id    = '0;
+        hasher_sphere_i.valid      = 1'b1;
+      end
+
       spatial_hasher u_hasher (
-        .sphere_i(
-        '{
-            cx: cdu_result_i[i].cx,
-            cy: cdu_result_i[i].cy,
-            cz: cdu_result_i[i].cz,
-            radius_sq: '0,
-            sphere_idx: '0,
-            link_id: '0,
-            valid: 1'b1
-        }
-        ),
+        .sphere_i(hasher_sphere_i),
         .bank_id_o(lane_bank_calc[i]),
         .row_addr_o(lane_addr_calc[i])
       );
