@@ -44,10 +44,12 @@ module sram_1r1w_async #(
   assign dout = mem[raddr];
 
   // =========================================================================
-  // Initialization
+  // Initialization (Simulation Only)
   // =========================================================================
+  // synopsys translate_off
   initial begin
     for (int i = 0; i < DEPTH; i++) mem[i] = '0;
   end
+  // synopsys translate_on
 
 endmodule

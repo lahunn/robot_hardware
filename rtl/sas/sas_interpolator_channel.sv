@@ -30,7 +30,8 @@ module sas_interpolator_channel
   // -------------------------------------------------------------------------
   input  logic          core_ready_i,
   output logic          core_valid_o,
-  output joint_angles_t core_data_o
+  output joint_angles_t core_data_o,
+  output sas_channel_ctx_t ctx_o
 );
 
   // =========================================================================
@@ -167,6 +168,11 @@ module sas_interpolator_channel
   // --- Output: core_data_o ---
   always_comb begin
     core_data_o = ctx.current_pose;
+  end
+
+  // --- Output: context (for scheduler feedback) ---
+  always_comb begin
+    ctx_o = ctx;
   end
 
 endmodule

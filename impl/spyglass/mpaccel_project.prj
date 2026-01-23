@@ -8,7 +8,8 @@ set_option top mpaccel_top
 set_option enableSV09 yes
 
 # Increase synthesis threshold for large arrays (fixes SYNTH_5273)
-set_option mthresh 16384
+# Raised to accommodate large behavioral SRAM arrays (e.g. 20480 bits)
+set_option mthresh 32768
 
 # Set Include Directory
 set_option m_incdir ../../rtl/include

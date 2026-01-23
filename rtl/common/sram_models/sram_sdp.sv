@@ -65,9 +65,11 @@ module sram_sdp #(
             end
             assign dout = dout_reg;
 
+            // synopsys translate_off
             initial begin
-                for (int i = 0; i < DEPTH; i++) mem[i] = '0;
+              for (int i = 0; i < DEPTH; i++) mem[i] = '0;
             end
+            // synopsys translate_on
         end
     endgenerate
 `else
@@ -100,9 +102,11 @@ module sram_sdp #(
   // =========================================================================
   // Initialization (Simulation Only)
   // =========================================================================
+  // synopsys translate_off
   initial begin
     for (int i = 0; i < DEPTH; i++) mem[i] = '0;
   end
+  // synopsys translate_on
 `endif
 
 endmodule

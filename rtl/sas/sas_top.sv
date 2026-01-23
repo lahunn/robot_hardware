@@ -122,12 +122,10 @@ module sas_top
         .done_o      (ch_done[i]),
         .core_ready_i(rx_ready_i[i]),
         .core_valid_o(rx_valid_o[i]),
-        .core_data_o (rx_data_o[i])
+        .core_data_o (rx_data_o[i]),
+        .ctx_o       (ch_ctx[i])
       );
-      // Logic for context feedback
-      always_comb begin
-        ch_ctx[i] = u_channel.ctx;
-      end
+      // context feedback now wired through port `.ctx_o (ch_ctx[i])`
     end
   endgenerate
 
