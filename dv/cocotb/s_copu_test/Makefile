@@ -8,7 +8,7 @@ EXTRA_ARGS += --trace --trace-structs --Wno-fatal
 # Use absolute paths for sources
 VERILOG_SOURCES = $(shell cat s_copu_test.f)
 
-TOPLEVEL ?= s_copu_axi_wrapper
+TOPLEVEL ?= s_copu_top
 MODULE ?= test_s_copu
 
 SIM_BUILD ?= sim_build

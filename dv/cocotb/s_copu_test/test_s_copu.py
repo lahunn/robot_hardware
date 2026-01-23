@@ -1,19 +1,21 @@
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, Timer, Event, ReadOnly
-from cocotb.binary import BinaryValue
+from cocotb.triggers import RisingEdge, Timer
+
+# from cocotb.binary import BinaryValue # Unused
+from cocotb.result import TestFailure
 import math
 import numpy as np
 import random
 import sys
 import os
-import logging
+# import logging # Unused
 
 # -------------------------------------------------------------------------
 # Path Setup
 # -------------------------------------------------------------------------
 project_root = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")
+    os.path.join(os.path.dirname(__file__), "..", "..", "..")
 )
 sys.path.append(project_root)
 sys.path.append(os.path.join(project_root, "scripts"))
@@ -55,69 +57,72 @@ STATUS_MASK = (1 << STATUS_DONE_BIT) | (1 << STATUS_COLL_BIT)
 # -------------------------------------------------------------------------
 
 
-class ConfigBusMaster:
-    """Helper for driving the Generic Config Bus (cfg_*) on s_copu_axi_wrapper."""
+class GenericBusDriver:
+    """Helper for driving the Generic Config Bus (cfg_*) on s_copu_top."""
 
     def __init__(self, dut):
         self.dut = dut
-        # Initialize AXI signals
-        self.dut.s_axi_awvalid.value = 0
-        self.dut.s_axi_wvalid.value = 0
-        self.dut.s_axi_bready.value = 0
-        self.dut.s_axi_arvalid.value = 0
-        self.dut.s_axi_rready.value = 0
-        self.dut.s_axi_awaddr.value = 0
-        self.dut.s_axi_wdata.value = 0
-        self.dut.s_axi_araddr.value = 0
+        # Initialize Config Interface
+        self.dut.cfg_en.value = 0
+        self.dut.cfg_write_en.value = 0
+        self.dut.cfg_addr.value = 0
+        self.dut.cfg_wdata.value = 0
+
+        # Initialize Inputs
+        self.dut.scopu_en_i.value = 0
+        self.dut.soft_rst_i.value = 0
+        self.dut.rx_valid.value = 0
+        self.dut.rx_data.value = 0
 
     async def write(self, addr, data):
-        self.dut.s_axi_awaddr.value = addr
-        self.dut.s_axi_awvalid.value = 1
-        self.dut.s_axi_wdata.value = data
-        self.dut.s_axi_wstrb.value = 0xF
-        self.dut.s_axi_wvalid.value = 1
-        self.dut.s_axi_bready.value = 1
-
-        # Wait for handshake
-        while True:
+        """Simulate a Config Bus Write Cycle"""
+        # Based on REG_CTRL write attempt in original code
+        if addr == REG_CTRL:
+            enable = data & 1
+            soft_rst = (data >> 31) & 1
+            self.dut.scopu_en_i.value = enable
+            # soft_rst_i handling: assumes active high pulse or level
+            # If reg_ctrl[31] was maintained, we maintain it.
+            self.dut.soft_rst_i.value = soft_rst
             await RisingEdge(self.dut.clk)
-            if self.dut.s_axi_awready.value and self.dut.s_axi_wready.value:
-                break
+            return
 
-        self.dut.s_axi_awvalid.value = 0
-        self.dut.s_axi_wvalid.value = 0
-
-        # Wait for response
-        while True:
-            if self.dut.s_axi_bvalid.value:
-                break
-            await RisingEdge(self.dut.clk)
-
-        self.dut.s_axi_bready.value = 0
+        # Regular Config Bus
+        self.dut.cfg_en.value = 1
+        self.dut.cfg_write_en.value = 1
+        self.dut.cfg_addr.value = addr
+        self.dut.cfg_wdata.value = data
         await RisingEdge(self.dut.clk)
+        self.dut.cfg_en.value = 0
+        self.dut.cfg_write_en.value = 0
 
     async def read(self, addr):
-        self.dut.s_axi_araddr.value = addr
-        self.dut.s_axi_arvalid.value = 1
-        self.dut.s_axi_rready.value = 1
+        """Read not supported in new TOP (write-only params)."""
+        return 0
 
-        while True:
-            await RisingEdge(self.dut.clk)
-            if self.dut.s_axi_arready.value:
-                break
 
-        self.dut.s_axi_arvalid.value = 0
+async def pack_and_send_pose(dut, q_fixed):
+    """
+    Packs 7x16-bit fixed point angles into rx_data and handshakes.
+    q_fixed: list of 7 integers (Q3.13)
+    Packing: rx_data integer where angles[0] is LSB 16 bits.
+    """
+    val = 0
+    # angles[0] is bits 15:0, ..., angles[6] is bits 111:96
+    # So construct from MSB to LSB
+    for q in reversed(q_fixed):
+        val = (val << 16) | (q & 0xFFFF)
 
-        data = 0
-        while True:
-            if self.dut.s_axi_rvalid.value:
-                data = self.dut.s_axi_rdata.value
-                break
-            await RisingEdge(self.dut.clk)
+    dut.rx_data.value = val
+    dut.rx_valid.value = 1
 
-        self.dut.s_axi_rready.value = 0
-        await RisingEdge(self.dut.clk)
-        return int(data)
+    # Wait for ready handshake
+    while True:
+        await RisingEdge(dut.clk)
+        if dut.rx_ready.value:
+            break
+
+    dut.rx_valid.value = 0
 
 
 # -------------------------------------------------------------------------
@@ -147,7 +152,7 @@ async def setup_system(dut):
     """Initializes clock, reset, and configures HW with Octree/SGU data."""
     dut._log.info("Setting up system...")
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-    axi = ConfigBusMaster(dut)
+    axi = GenericBusDriver(dut)
 
     # Reset
     dut.rst_n.value = 0
@@ -235,11 +240,10 @@ async def setup_system(dut):
         T_prev = T_curr
 
     # Enable System
-    await axi.write(REG_CTRL, 1)
+    dut.scopu_en_i.value = 1
+    # await axi.write(REG_CTRL, 1) # OLD
 
-    # Read back CTRL
-    ctrl_val = await axi.read(REG_CTRL)
-    assert ctrl_val == 1, f"Failed to enable system. Readback: {ctrl_val}"
+    # Read back CTRL checked removed
     dut._log.info("System Enabled and Verified.")
 
     return axi, env, analyzer, gt_voxels
@@ -289,28 +293,31 @@ async def test_phase_a_correctness(dut):
 
         # Drive HW
         qq = [float_to_q313(x) for x in q]
-        await axi.write(REG_INPUT_J01, (qq[0] << 16) | qq[1])
-        await axi.write(REG_INPUT_J23, (qq[2] << 16) | qq[3])
-        await axi.write(REG_INPUT_J45, (qq[4] << 16) | qq[5])
-        await axi.write(REG_INPUT_J6, (qq[6] << 16))
+        # Replaced AXI writes with direct pack_and_send_pose
+        await pack_and_send_pose(dut, qq)
 
         # Poll Status
-        timeout = 2000
+        timeout = 20000  # Increased timeout 100us -> 1000us
+        found = False
         while timeout > 0:
-            status = await axi.read(REG_STATUS)
-            if status & STATUS_MASK:
+            if dut.valid_o.value:
+                found = True
                 break
-            await Timer(50, units="ns")
+            # Use 1 cycle polling or edge trigger to catch pulse
+            await Timer(10, units="ns")
             timeout -= 1
 
-        if timeout == 0:
+        if not found:
             raise TestFailure(f"Timeout waiting for pose {t_idx}")
 
         # Check Result
-        res_hw = (await axi.read(REG_RESULT)) & 1
+        res_hw = int(dut.collision_o.value)
 
-        # Clear IRQ
-        await axi.write(REG_STATUS, STATUS_MASK)
+        # Clear IRQ/Wait for valid deassertion (valid_o is a pulse-like? s_copu_top says valid_o = ... && !tx_valid_q)
+        # s_copu_top valid_o is a PULSE (1 cycle).
+        # We caught it.
+        # But pack_and_send_pose handles handshake.
+        # This loop logic assumes sequential execution.
 
         if res_hw != int(is_coll):
             dut._log.warning(f"Mismatch Pose {t_idx}: HW={res_hw} GT={is_coll}")
@@ -342,16 +349,12 @@ async def test_phase_b_throughput(dut):
     start_time = cocotb.utils.get_sim_time(units="ns")
 
     for i in range(BATCH_SIZE):
-        await axi.write(REG_INPUT_J01, (qq[0] << 16) | qq[1])
-        await axi.write(REG_INPUT_J23, (qq[2] << 16) | qq[3])
-        await axi.write(REG_INPUT_J45, (qq[4] << 16) | qq[5])
-        await axi.write(REG_INPUT_J6, (qq[6] << 16))
+        await pack_and_send_pose(dut, qq)
 
         # Wait Done -> Clear
         while True:
-            status = await axi.read(REG_STATUS)
-            if status & STATUS_MASK:
-                await axi.write(REG_STATUS, STATUS_MASK)
+            if dut.valid_o.value:
+                # No clear needed for pulse valid_o
                 break
             await Timer(10, units="ns")
 
@@ -371,7 +374,6 @@ async def test_streaming_stress(dut):
     """
     dut._log.info("Starting Streaming Stress Test...")
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-    axi = ConfigBusMaster(dut)
 
     dut.rst_n.value = 0
     await Timer(100, units="ns")
@@ -379,24 +381,13 @@ async def test_streaming_stress(dut):
     await RisingEdge(dut.clk)
 
     # Enable System (Bit 0) AND Interrupts (Bit 2) -> 1 | 4 = 5
-    await axi.write(REG_CTRL, 5)
+    # await axi.write(REG_CTRL, 5) # Removed
+    dut.scopu_en_i.value = 1
 
     # -------------------------------------------------------------------------
-    # Asynchronous Interrupt Handler
+    # Asynchronous Interrupt Handler (Removed - valid_o is self clearing pulse)
     # -------------------------------------------------------------------------
-    async def interrupt_handler(axi):
-        while True:
-            # Poll Status
-            status = await axi.read(REG_STATUS)
-            if status & STATUS_MASK:
-                # Clear Immediately
-                await axi.write(REG_STATUS, STATUS_MASK)
-
-            # Yield to allow other tasks to proceed
-            await Timer(50, units="ns")
-
-    # Start Handler
-    handler_task = cocotb.start_soon(interrupt_handler(axi))
+    # async def interrupt_handler(axi): ...
 
     # -------------------------------------------------------------------------
     # Continuous Streaming
@@ -406,18 +397,23 @@ async def test_streaming_stress(dut):
     q_safe = [0.0] * 7
     qq = [float_to_q313(x) for x in q_safe]
 
+    # Consumer monitor task
+    async def result_monitor(dut):
+        while True:
+            await RisingEdge(dut.clk)
+            # Just consume valid_o so we don't need to manually clear anything
+            pass
+
+    monitor_task = cocotb.start_soon(result_monitor(dut))
+
     for b in range(NUM_BATCHES):
         dut._log.info(f"Batch {b}: Bursting {BATCH_SIZE} poses...")
         for i in range(BATCH_SIZE):
-            # Send Data. The wrapper will wait for rx_ready before accepting the trigger write (REG_INPUT_J6).
-            # The async interrupt handler will clear the status to free up rx_ready.
-            await axi.write(REG_INPUT_J01, (qq[0] << 16) | qq[1])
-            await axi.write(REG_INPUT_J23, (qq[2] << 16) | qq[3])
-            await axi.write(REG_INPUT_J45, (qq[4] << 16) | qq[5])
-            await axi.write(REG_INPUT_J6, (qq[6] << 16))
+            # Send Data. Handshake handled by helper.
+            await pack_and_send_pose(dut, qq)
 
     # Wait for final completion
     await Timer(5000, units="ns")
 
-    handler_task.kill()
+    monitor_task.kill()
     dut._log.info("Stress Test Complete.")

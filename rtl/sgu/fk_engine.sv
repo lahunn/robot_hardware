@@ -159,7 +159,7 @@ module fk_engine
   logic       sram_ce_n;
 
   // Read when idle (prefetch 0) OR when pipeline advances (trig_accept)
-  assign sram_re_n           = !((!ser_busy) || trig_accept);
+  assign sram_re_n = !((!ser_busy) || trig_accept);
 
   // Address Mux: Write has priority (though they are mutually exclusive in practice)
   assign sram_addr = (!sram_we_n) ? sram_wr_addr : link_cnt;
@@ -219,11 +219,6 @@ module fk_engine
           sram_wr_addr <= 4'((cfg_addr_i - 12'h100) >> 5);
           sram_wdata   <= {cfg_wdata_i, asm_buf[191:0]};  // Combine current word with buffer
           sram_we_n    <= 1'b0;  // Pulse write
-
-          // synthesis translate_off
-          $display("[FK_CFG] WR Link=%0d Data=%h (Last=%b Active=%b)", 4'((cfg_addr_i - 12'h100) >> 5), {
-                   cfg_wdata_i, asm_buf[191:0]}, cfg_wdata_i[30], cfg_wdata_i[31]);
-          // synthesis translate_on
         end
       end
     end

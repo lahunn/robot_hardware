@@ -119,7 +119,7 @@ module s_copu_top
   // Combinational Control Logic
   // =========================================================================
   assign pipeline_rst_n  = !(soft_rst_i);
-  assign rx_ready        = sgu_angles_ready && !batch_running;
+  assign rx_ready        = sgu_angles_ready;
   assign busy_o          = batch_running || cluster_busy || !sgu_idle || !predictor_idle || !dispatcher_idle;
   
   // AXI Write Detection for CHT (Region 0x3000)

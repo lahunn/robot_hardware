@@ -66,7 +66,7 @@ module sas_top
   sas_motion_config_t                              ch_config_bc;  // Broadcast config
   logic               [SAS_NUM_PHYSICAL_CORES-1:0] ch_busy;
   logic               [SAS_NUM_PHYSICAL_CORES-1:0] ch_done;
-  sas_channel_ctx_t                                ch_ctx                            [SAS_NUM_PHYSICAL_CORES];
+  sas_channel_ctx_t   [SAS_NUM_PHYSICAL_CORES-1:0] ch_ctx;
 
   logic               [SAS_NUM_PHYSICAL_CORES-1:0] core_collision_vec;
 

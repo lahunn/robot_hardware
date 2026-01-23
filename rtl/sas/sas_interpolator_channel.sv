@@ -70,7 +70,9 @@ module sas_interpolator_channel
       end
       ST_RUN: begin
         // If we finished all counts, go to DONE.
-        if (ctx.current_idx >= ctx.target_count && core_ready_i) begin
+        // Logic: Output P[0]...P[N-1]
+        // Compare current_idx (started at 0) with N-1
+        if (ctx.current_idx == (ctx.target_count - 16'd1) && core_ready_i) begin
           state_d = ST_DONE;
         end
       end
