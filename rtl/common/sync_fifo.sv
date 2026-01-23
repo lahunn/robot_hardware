@@ -54,7 +54,7 @@ module sync_fifo #(
   end
 
   always_comb begin
-    almost_empty = (fifo_count <= 1'b1);
+    almost_empty = (fifo_count <= 1);
   end
 
   always_comb begin

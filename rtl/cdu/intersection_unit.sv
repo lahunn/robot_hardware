@@ -71,7 +71,7 @@ module intersection_unit
   end
 
   always_comb begin
-    r2_ext = s1_r2 <<< 14;
+    r2_ext = 34'($signed(s1_r2)) <<< 14;
   end
 
   // =========================================================================

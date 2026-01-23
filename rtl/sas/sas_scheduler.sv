@@ -69,6 +69,7 @@ module sas_scheduler
   motion_state_e        motion_state_d     [16];
   logic          [15:0] collision_bitmap_q;
   logic          [15:0] collision_bitmap_d;
+  logic                 sys_done_q;
 
   // Scan Pointers
   logic          [ 3:0] curr_scan_idx;
@@ -160,7 +161,7 @@ module sas_scheduler
       for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
         if (channel_done_i[c]) begin
           finished_id = channel_ctx_i[c].logical_id;
-          if (finished_id < 16) begin
+          if (32'(finished_id) < 16) begin
             motion_state_d[finished_id] = M_DONE;
           end
         end
@@ -194,11 +195,22 @@ module sas_scheduler
       for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
         if (core_collision_i[c]) begin
           coll_id = channel_ctx_i[c].logical_id;
-          if (coll_id < 16 && motion_state_q[coll_id] == M_ACTIVE) begin
+          if (32'(coll_id) < 16 && motion_state_q[coll_id] == M_ACTIVE) begin
             collision_bitmap_d[coll_id] = 1'b1;
           end
         end
       end
+    end
+  end
+
+  // --- Done Flag: sys_done_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      sys_done_q <= 1'b0;
+    end else if (ctrl_reg_i.start || ctrl_reg_i.soft_rst) begin
+      sys_done_q <= 1'b0;
+    end else if (state_q == ST_SCAN && state_d == ST_IDLE) begin
+      sys_done_q <= 1'b1;
     end
   end
 
@@ -213,7 +225,7 @@ module sas_scheduler
 
   // --- Output: sys_done_o ---
   always_comb begin
-    sys_done_o = (state_q == ST_IDLE) && (state_q != ST_ISSUE);
+    sys_done_o = sys_done_q;
   end
 
   // --- Output: collision_bitmap_o ---

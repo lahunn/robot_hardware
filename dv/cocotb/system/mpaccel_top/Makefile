@@ -5,13 +5,14 @@ SIM ?= verilator
 TOPLEVEL_LANG ?= verilog
 
 # Source Files
-VERILOG_SOURCES = $(shell cat mpaccel_top.f)
+F ?= mpaccel_top.f
+VERILOG_SOURCES = $(shell grep -v '^\s*//' $(F) | grep -v '^\s*$$')
 
 # Top Module
 TOPLEVEL = mpaccel_top
 
 # Test Module
-MODULE = test_mpaccel_top
+MODULE ?= test_mpaccel_system
 
 # Enable Waveform Generation (VCD)
 EXTRA_ARGS += --trace --trace-structs
