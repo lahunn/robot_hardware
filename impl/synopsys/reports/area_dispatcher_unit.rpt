@@ -1,0 +1,31 @@
+ 
+****************************************
+Report : area
+Design : dispatcher_unit
+Version: T-2022.03-SP2
+Date   : Sat Jan 17 17:59:33 2026
+****************************************
+
+Information: Updating design information... (UID-85)
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /home/icvm/project/s_copu_project/lib/freepdk-45nm/stdcells.db)
+
+Number of ports:                         1764
+Number of nets:                         10017
+Number of cells:                         8849
+Number of combinational cells:           4092
+Number of sequential cells:              4720
+Number of macros/black boxes:               0
+Number of buf/inv:                        299
+Number of references:                      14
+
+Combinational area:               5121.032142
+Buf/Inv area:                      212.799999
+Noncombinational area:           21344.903237
+Macro/Black Box area:                0.000000
+Net Interconnect area:      undefined  (Wire load has zero net area)
+
+Total cell area:                 26465.935379
+Total area:                 undefined
+1

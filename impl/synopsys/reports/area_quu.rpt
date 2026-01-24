@@ -1,0 +1,31 @@
+ 
+****************************************
+Report : area
+Design : quu
+Version: T-2022.03-SP2
+Date   : Sat Jan 17 17:59:34 2026
+****************************************
+
+Information: Updating design information... (UID-85)
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /home/icvm/project/s_copu_project/lib/freepdk-45nm/stdcells.db)
+
+Number of ports:                          995
+Number of nets:                          1301
+Number of cells:                          784
+Number of combinational cells:            437
+Number of sequential cells:               299
+Number of macros/black boxes:               0
+Number of buf/inv:                         55
+Number of references:                      34
+
+Combinational area:                462.042004
+Buf/Inv area:                       30.856000
+Noncombinational area:            1390.115977
+Macro/Black Box area:                0.000000
+Net Interconnect area:      undefined  (Wire load has zero net area)
+
+Total cell area:                  1852.157982
+Total area:                 undefined
+1
