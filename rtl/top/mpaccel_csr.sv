@@ -12,7 +12,7 @@
 `timescale 1ns / 1ps
 
 module mpaccel_csr
-  import sas_pkg::*;
+  import sas_pkg::*, scopu_pkg::*;
 (
   input logic clk,
   input logic rst_n,
@@ -54,11 +54,11 @@ module mpaccel_csr
   always_comb begin
     cfg_rdata = 32'd0;
     case (cfg_addr[11:0])
-      12'h000: cfg_rdata = reg_ctrl;
-      12'h004: cfg_rdata = reg_status;
-      12'h008: cfg_rdata = {16'b0, collision_bitmap_i};
-      12'h00C: cfg_rdata = motion_status_i;
-      default: cfg_rdata = 32'd0;
+      CSR_OFFSET_CTRL:          cfg_rdata = reg_ctrl;
+      CSR_OFFSET_STATUS:        cfg_rdata = reg_status;
+      CSR_OFFSET_COLL_BITMAP:   cfg_rdata = {16'b0, collision_bitmap_i};
+      CSR_OFFSET_MOTION_STATUS: cfg_rdata = motion_status_i;
+      default:                  cfg_rdata = 32'd0;
     endcase
   end
 
@@ -80,7 +80,7 @@ module mpaccel_csr
       end
 
       if (cfg_en && cfg_we) begin
-        if (cfg_addr[11:0] == 12'h000) begin
+        if (cfg_addr[11:0] == CSR_OFFSET_CTRL) begin
           reg_ctrl <= cfg_wdata;
         end
       end

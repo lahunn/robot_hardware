@@ -9,7 +9,10 @@
 
 module local_geom_sram
   import scopu_pkg::*, fixed_point_pkg::*;
-(
+#(
+  parameter int DATA_WIDTH = 256,
+  parameter int DEPTH      = 16
+) (
   input logic clk,
   input logic rst_n,
 
@@ -23,23 +26,25 @@ module local_geom_sram
   input logic [3:0] link_id_i,   // Current Link
   input logic [5:0] row_idx_i,   // Relative row index for this link (0, 1, 2...)
 
-  output logic [255:0] rdata_o,  // 4 Spheres (64-bit each)
+  output logic [DATA_WIDTH-1:0] rdata_o,  // 4 Spheres (64-bit each)
   output logic [  5:0] count_o   // Total sphere count for this link (from LLUT)
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
+  localparam int ADDR_WIDTH = $clog2(DEPTH);
+
   // Link Look-Up Table (LLUT)
   llut_entry_t [ 15:0] llut;
 
   // Assembly Buffer and Write Control
-  logic        [255:0] asm_buf;
-  logic        [  3:0] sram_wr_addr;
+  logic        [DATA_WIDTH-1:0] asm_buf;
+  logic        [ADDR_WIDTH-1:0] sram_wr_addr;
   logic                sram_we;
 
   // Read Path Helpers
-  logic        [  3:0] abs_row_addr;
+  logic        [ADDR_WIDTH-1:0] abs_row_addr;
 
   // Configuration helpers
   logic        [  2:0] word_idx;
@@ -52,7 +57,7 @@ module local_geom_sram
   end
 
   always_comb begin
-    abs_row_addr = llut[link_id_i].start_row + row_idx_i[3:0];
+    abs_row_addr = llut[link_id_i].start_row + row_idx_i[ADDR_WIDTH-1:0];
   end
 
   always_comb begin
@@ -69,7 +74,7 @@ module local_geom_sram
       sram_we <= 1'b0;
     end else begin
       sram_we <= 1'b0;
-      if (cfg_we_i && cfg_addr_i >= 12'h500 && word_idx == 3'd7) begin
+      if (cfg_we_i && cfg_addr_i >= SGU_REG_OFFSET_GEOM && word_idx == 3'd7) begin
         sram_we <= 1'b1;
       end
     end
@@ -79,8 +84,8 @@ module local_geom_sram
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       sram_wr_addr <= '0;
-    end else if (cfg_we_i && cfg_addr_i >= 12'h500 && word_idx == 3'd7) begin
-      sram_wr_addr <= 4'((cfg_addr_i - 12'h500) >> 5);
+    end else if (cfg_we_i && cfg_addr_i >= SGU_REG_OFFSET_GEOM && word_idx == 3'd7) begin
+      sram_wr_addr <= ADDR_WIDTH'((cfg_addr_i - SGU_REG_OFFSET_GEOM) >> 5);
     end
   end
 
@@ -88,7 +93,7 @@ module local_geom_sram
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       asm_buf <= '0;
-    end else if (cfg_we_i && cfg_addr_i >= 12'h500) begin
+    end else if (cfg_we_i && cfg_addr_i >= SGU_REG_OFFSET_GEOM) begin
       asm_buf[32*word_idx+:32] <= cfg_wdata_i;
     end
   end
@@ -97,7 +102,7 @@ module local_geom_sram
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       for (int i = 0; i < 16; i++) llut[i] <= '0;
-    end else if (cfg_we_i && cfg_addr_i < 12'h100) begin
+    end else if (cfg_we_i && cfg_addr_i >= SGU_REG_OFFSET_LLUT && cfg_addr_i < SGU_REG_OFFSET_GEOM) begin
       llut[cfg_addr_i[5:2]] <= llut_entry_t'(cfg_wdata_i[9:0]);
     end
   end
@@ -106,8 +111,8 @@ module local_geom_sram
   // SRAM Instantiation
   // =========================================================================
   sram_sp #(
-    .DATA_WIDTH(256),
-    .DEPTH     (16)
+    .DATA_WIDTH(DATA_WIDTH),
+    .DEPTH     (DEPTH)
   ) u_geom_mem (
     .clk (clk),
     .ce_n(1'b0),

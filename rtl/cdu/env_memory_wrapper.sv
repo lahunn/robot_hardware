@@ -12,12 +12,15 @@
 
 module env_memory_wrapper
   import scopu_pkg::*;
-(
+#(
+  parameter int DATA_WIDTH = 24,
+  parameter int DEPTH      = 256
+) (
   input logic        clk,
   // Write Port (from Config/Broadcaster)
   input logic        we_i,
-  input logic [ 7:0] addr_i,
-  input logic [23:0] wdata_i,
+  input logic [$clog2(DEPTH)-1:0] addr_i,
+  input logic [DATA_WIDTH-1:0] wdata_i,
 
   // Read Port (from CDU Core)
   input  logic         re_i,
@@ -27,7 +30,7 @@ module env_memory_wrapper
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [23:0] sram_dout;
+  logic [DATA_WIDTH-1:0] sram_dout;
   logic        sram_ce_n;
   logic        sram_we_n;
 
@@ -51,8 +54,8 @@ module env_memory_wrapper
   // SRAM Instantiation
   // =========================================================================
   sram_sp #(
-    .DATA_WIDTH(24),
-    .DEPTH     (256)
+    .DATA_WIDTH(DATA_WIDTH),
+    .DEPTH     (DEPTH)
   ) u_sram (
     .clk (clk),
     .ce_n(sram_ce_n),

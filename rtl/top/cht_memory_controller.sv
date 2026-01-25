@@ -12,20 +12,21 @@ module cht_memory_controller
   import scopu_pkg::*;
 #(
   parameter int NUM_BANKS = 8,
-  parameter int N_LANES   = 4
+  parameter int N_LANES   = 4,
+  parameter int CHT_DEPTH = 512
 ) (
   input  logic            clk,
   input  logic            rst_n,
   input  logic            quu_req_i,
   input  logic            quu_we_i,
   input  logic      [2:0] quu_bank_i,
-  input  logic      [8:0] quu_addr_i,
+  input  logic      [$clog2(CHT_DEPTH)-1:0] quu_addr_i,
   input  logic      [7:0] quu_wdata_i,
   output logic            quu_grant_o,
   output logic      [7:0] quu_rdata_o,
   input  logic      [N_LANES-1:0]      lane_req_i,
   input  logic [N_LANES-1:0][2:0] lane_bank_i,
-  input  logic [N_LANES-1:0][8:0] lane_addr_i,
+  input  logic [N_LANES-1:0][$clog2(CHT_DEPTH)-1:0] lane_addr_i,
   output logic      [N_LANES-1:0]      lane_grant_o,
   output logic [N_LANES-1:0][7:0] lane_rdata_o
 );
@@ -35,7 +36,7 @@ module cht_memory_controller
   // =========================================================================
   logic [NUM_BANKS-1:0]      bank_en;
   logic [NUM_BANKS-1:0]      bank_we;
-  logic [NUM_BANKS-1:0][8:0] bank_addr;
+  logic [NUM_BANKS-1:0][$clog2(CHT_DEPTH)-1:0] bank_addr;
   logic [NUM_BANKS-1:0][7:0] bank_wdata;
   logic [NUM_BANKS-1:0][7:0] bank_rdata;
   logic [N_LANES-1:0][2:0] lane_bank_q;
@@ -49,7 +50,7 @@ module cht_memory_controller
   always_comb begin
     bank_en    = '0;
     bank_we    = '0;
-    bank_addr  = '{default: 9'd0};
+    bank_addr  = '{default: '0};
     bank_wdata = '{default: 8'd0};
 
     // QUU Channel (Preemptive)
@@ -100,7 +101,7 @@ module cht_memory_controller
     for (genvar i = 0; i < NUM_BANKS; i++) begin : gen_cht_banks
       sram_sp #(
         .DATA_WIDTH(8),
-        .DEPTH     (512)
+        .DEPTH     (CHT_DEPTH)
       ) u_bank (
         .clk (clk),
         .ce_n(~bank_en[i]),
