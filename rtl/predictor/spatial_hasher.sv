@@ -18,21 +18,24 @@ module spatial_hasher
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [3:0] idx_x, idx_y, idx_z;
+  localparam int GRID_MSB = 15;
+  localparam int GRID_LSB = 12;
+
+  logic [GRID_MSB-GRID_LSB:0] idx_x, idx_y, idx_z;
 
   // =========================================================================
   // Bit Extraction for Quantization
   // =========================================================================
   always_comb begin
-    idx_x = sphere_i.cx[15:12];
+    idx_x = sphere_i.cx[GRID_MSB:GRID_LSB];
   end
 
   always_comb begin
-    idx_y = sphere_i.cy[15:12];
+    idx_y = sphere_i.cy[GRID_MSB:GRID_LSB];
   end
 
   always_comb begin
-    idx_z = sphere_i.cz[15:12];
+    idx_z = sphere_i.cz[GRID_MSB:GRID_LSB];
   end
 
   // =========================================================================

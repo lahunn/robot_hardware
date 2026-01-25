@@ -21,20 +21,22 @@ module prediction_logic
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [3:0] cnt_coll;
-  logic [3:0] cnt_noncoll;
-  logic [3:0] threshold;
+  localparam int CNT_WIDTH = 4;
+
+  logic [CNT_WIDTH-1:0] cnt_coll;
+  logic [CNT_WIDTH-1:0] cnt_noncoll;
+  logic [CNT_WIDTH-1:0] threshold;
 
   // =========================================================================
   // Ratio-Based Collision Prediction Logic
   // =========================================================================
 
   always_comb begin
-    cnt_coll = cht_data_i[7:4];
+    cnt_coll = cht_data_i[2*CNT_WIDTH-1:CNT_WIDTH];
   end
 
   always_comb begin
-    cnt_noncoll = cht_data_i[3:0];
+    cnt_noncoll = cht_data_i[CNT_WIDTH-1:0];
   end
 
   always_comb begin

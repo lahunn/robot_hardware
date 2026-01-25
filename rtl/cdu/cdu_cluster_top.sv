@@ -11,20 +11,22 @@
 
 module cdu_cluster_top
   import scopu_pkg::*;
-(
+#(
+  parameter int N_CORES = NUM_CDUS
+) (
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
 
   // Dispatcher Interface (4-Lane Dispatch)
-  input  logic      [3:0] cdu_valid_i,
-  input  cdu_task_t [3:0] cdu_task_i,
-  output logic      [3:0] cdu_ready_o,
+  input  logic      [N_CORES-1:0] cdu_valid_i,
+  input  cdu_task_t [N_CORES-1:0] cdu_task_i,
+  output logic      [N_CORES-1:0] cdu_ready_o,
 
   // Result Interface (Exposed to Top-Level Collector)
-  output logic        [3:0] result_valid_o,
-  output cdu_result_t [3:0] result_data_o,
-  input  logic        [3:0] result_ready_i,
+  output logic        [N_CORES-1:0] result_valid_o,
+  output cdu_result_t [N_CORES-1:0] result_data_o,
+  input  logic        [N_CORES-1:0] result_ready_i,
   output logic              idle_o,
 
   // Environment Config Interface (Broadcasting to all DEMs)
@@ -36,14 +38,14 @@ module cdu_cluster_top
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic         [3:0] core_result_valid;
-  cdu_result_t  [3:0] core_result_data;
-  logic         [3:0] core_result_ready;
+  logic         [N_CORES-1:0] core_result_valid;
+  cdu_result_t  [N_CORES-1:0] core_result_data;
+  logic         [N_CORES-1:0] core_result_ready;
 
   // DEM Interface for each core
-  logic         [7:0] dem_addr          [4];
-  logic         [3:0] dem_re;
-  octree_node_t       dem_rdata         [4];
+  logic         [7:0] dem_addr          [N_CORES];
+  logic         [N_CORES-1:0] dem_re;
+  octree_node_t       dem_rdata         [N_CORES];
 
   // =========================================================================
   // Combinational Assignments
@@ -70,7 +72,7 @@ module cdu_cluster_top
   // =========================================================================
   genvar i;
   generate
-    for (i = 0; i < 4; i = i + 1) begin : gen_cdu_cores
+    for (i = 0; i < N_CORES; i = i + 1) begin : gen_cdu_cores
       cdu_core i_core (
         .clk             (clk),
         .rst_n           (rst_n),

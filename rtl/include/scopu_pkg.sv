@@ -34,6 +34,25 @@ package scopu_pkg;
   localparam int OCTREE_ADDR_WIDTH = 10;
 
   // -------------------------------------------------------------------------
+  // Address Map Constants
+  // -------------------------------------------------------------------------
+  localparam logic [3:0] ADDR_BASE_CSR = 4'h0;
+  localparam logic [3:0] ADDR_BASE_SGU = 4'h1;
+  localparam logic [3:0] ADDR_BASE_CDU = 4'h2;
+  localparam logic [3:0] ADDR_BASE_CHT = 4'h3;
+  localparam logic [3:0] ADDR_BASE_SAS = 4'h4;
+
+  // SGU Offsets
+  localparam logic [11:0] SGU_REG_OFFSET_LLUT = 12'h100;
+  localparam logic [11:0] SGU_REG_OFFSET_GEOM = 12'h500;
+
+  // CSR Offsets
+  localparam logic [11:0] CSR_OFFSET_CTRL          = 12'h000;
+  localparam logic [11:0] CSR_OFFSET_STATUS        = 12'h004;
+  localparam logic [11:0] CSR_OFFSET_COLL_BITMAP   = 12'h008;
+  localparam logic [11:0] CSR_OFFSET_MOTION_STATUS = 12'h00C;
+
+  // -------------------------------------------------------------------------
   // CDU & Octree Parameters
   // -------------------------------------------------------------------------
   localparam int CDU_STACK_DEPTH = 8;
@@ -44,6 +63,11 @@ package scopu_pkg;
   localparam fp16_q214_t OCTREE_STEP_LUT[0:6] = '{16'sd8192, 16'sd4096, 16'sd2048, 16'sd1024, 16'sd512, 16'sd256, 16'sd128};
 
   localparam int VERSION_ID = 32'h0100_0000;
+
+  // Configuration Address Map
+  localparam int ADDR_BASE_SGU = 4'h1;
+  localparam int ADDR_BASE_CDU = 4'h2;
+  localparam int ADDR_BASE_CHT = 4'h3;
 
   // -------------------------------------------------------------------------
   // 3. Shared Enums & Helper Types

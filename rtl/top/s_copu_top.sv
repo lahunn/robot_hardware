@@ -131,7 +131,7 @@ module s_copu_top
   end
 
   always_comb begin
-    axi_cht_sel = cfg_en && cfg_write_en && (cfg_addr[15:12] == 4'h3);
+    axi_cht_sel = cfg_en && cfg_write_en && (cfg_addr[15:12] == ADDR_BASE_CHT);
   end
 
   always_comb begin
@@ -200,7 +200,7 @@ module s_copu_top
     .clk           (clk),
     .rst_n         (rst_n),
     .soft_rst_n_i  (pipeline_rst_n),
-    .cfg_we_i      (cfg_en && cfg_write_en && (cfg_addr[15:12] == 4'h1)),
+    .cfg_we_i      (cfg_en && cfg_write_en && (cfg_addr[15:12] == ADDR_BASE_SGU)),
     .cfg_addr_i    (cfg_addr[11:0]),
     .cfg_wdata_i   (cfg_wdata),
     .angles_valid_i(rx_valid && scopu_en_i),
@@ -281,7 +281,7 @@ module s_copu_top
     .result_data_o (cdu_res_data),
     .result_ready_i(quu_lane_ready),
     .idle_o        (cdu_cluster_idle),
-    .cfg_we_i      (cfg_en && cfg_write_en && (cfg_addr[15:12] == 4'h2)),
+    .cfg_we_i      (cfg_en && cfg_write_en && (cfg_addr[15:12] == ADDR_BASE_CDU)),
     .cfg_addr_i    (cfg_addr[9:2]),
     .cfg_data_i    (cfg_wdata[23:0])
   );

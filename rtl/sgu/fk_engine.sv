@@ -10,7 +10,9 @@
 
 module fk_engine
   import scopu_pkg::*, fixed_point_pkg::*;
-(
+#(
+  parameter int INPUT_FIFO_DEPTH = 8
+) (
   input  logic                 clk,
   input  logic                 rst_n,
   input  logic                 soft_rst_n_i,
@@ -255,7 +257,7 @@ module fk_engine
 
   sync_fifo #(
     .WIDTH(112),
-    .DEPTH(8)
+    .DEPTH(INPUT_FIFO_DEPTH)
   ) u_input_fifo (
     .clk         (clk),
     .rst_n       (rst_n),
