@@ -99,7 +99,7 @@ module sphere_gen_top
   end
 
   always_comb begin
-    mask_rem = 7'(sram_count) - 7'(current_row * PARALLELISM);
+    mask_rem = 7'(sram_count) - 7'(current_row << $clog2(PARALLELISM));
   end
 
   // =========================================================================
@@ -116,7 +116,7 @@ module sphere_gen_top
       if (ack_pending) begin
         current_row <= '0;
       end else if (sram_read_req) begin
-        if (32'(current_row) != ((32'(sram_count) - 32'(1)) / PARALLELISM)) begin
+        if (current_row != ((sram_count - 6'd1) >> $clog2(PARALLELISM))) begin
           current_row <= current_row + 6'd1;
         end
       end else if (fk_pose_valid && fk_pose_ready) begin
@@ -134,7 +134,7 @@ module sphere_gen_top
     end else if (ptrans_ready) begin
       if (ack_pending) begin
         ack_pending <= 1'b0;
-      end else if (sram_read_req && (32'(current_row) == ((32'(sram_count) - 32'(1)) / PARALLELISM))) begin
+      end else if (sram_read_req && (current_row == ((sram_count - 6'd1) >> $clog2(PARALLELISM)))) begin
         ack_pending <= 1'b1;
       end
     end
