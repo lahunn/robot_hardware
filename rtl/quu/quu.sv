@@ -5,16 +5,13 @@
 
 module quu
   import scopu_pkg::*;
-#(
-  parameter int N_LANES = PARALLELISM,
-  parameter int UPDATE_Q_DEPTH = 4
-) (
+(
   input logic clk,
   input logic rst_n,
 
   // From CDU Cluster (N Lanes)
-  input logic        [N_LANES-1:0] lane_valid_i,
-  input cdu_result_t [N_LANES-1:0] cdu_result_i,
+  input logic        [PARALLELISM-1:0] lane_valid_i,
+  input cdu_result_t [PARALLELISM-1:0] cdu_result_i,
 
   // Configuration
   input logic [15:0] cfg_prob_thresh_i,
@@ -30,7 +27,7 @@ module quu
   input  logic       cht_grant_i,
 
   // Status
-  output logic [N_LANES-1:0] lane_ready_o
+  output logic [PARALLELISM-1:0] lane_ready_o
 );
 
   // =========================================================================
@@ -47,20 +44,20 @@ module quu
 
   // LFSR & Lane processing
   logic            [15:0]      lfsr;
-  logic            [N_LANES-1:0][2:0] lane_bank_calc;
-  logic            [N_LANES-1:0][8:0] lane_addr_calc;
-  logic            [N_LANES-1:0]      lane_write_en;
+  logic            [PARALLELISM-1:0][2:0] lane_bank_calc;
+  logic            [PARALLELISM-1:0][8:0] lane_addr_calc;
+  logic            [PARALLELISM-1:0]      lane_write_en;
 
   // Per-Lane FIFOs
-  quu_update_req_t [N_LANES-1:0]      fifo_wdata;
-  quu_update_req_t [N_LANES-1:0]      fifo_rdata;
-  logic            [N_LANES-1:0]      fifo_we;
-  logic            [N_LANES-1:0]      fifo_re;
-  logic            [N_LANES-1:0]      fifo_full;
-  logic            [N_LANES-1:0]      fifo_empty;
+  quu_update_req_t [PARALLELISM-1:0]      fifo_wdata;
+  quu_update_req_t [PARALLELISM-1:0]      fifo_rdata;
+  logic            [PARALLELISM-1:0]      fifo_we;
+  logic            [PARALLELISM-1:0]      fifo_re;
+  logic            [PARALLELISM-1:0]      fifo_full;
+  logic            [PARALLELISM-1:0]      fifo_empty;
 
   // Arbiter
-  localparam int RR_WIDTH = $clog2(N_LANES);
+  localparam int RR_WIDTH = $clog2(PARALLELISM);
   logic            [RR_WIDTH-1:0] rr_ptr;
   logic            [RR_WIDTH-1:0] grant_idx;
   logic                           grant_valid;
@@ -109,7 +106,7 @@ module quu
 
   genvar i;
   generate
-    for (i = 0; i < N_LANES; i++) begin : gen_lane_proc
+    for (i = 0; i < PARALLELISM; i++) begin : gen_lane_proc
       sphere_geo_t hasher_sphere_i;
 
       always_comb begin
@@ -140,7 +137,7 @@ module quu
   // =========================================================================
 
   generate
-    for (i = 0; i < N_LANES; i++) begin : gen_lane_fifo
+    for (i = 0; i < PARALLELISM; i++) begin : gen_lane_fifo
       always_comb begin
         fifo_wdata[i] = '{collision: cdu_result_i[i].collision, bank: lane_bank_calc[i], addr: lane_addr_calc[i]};
       end
@@ -152,7 +149,7 @@ module quu
       end
       sync_fifo #(
         .WIDTH($bits(quu_update_req_t)),
-        .DEPTH(UPDATE_Q_DEPTH)
+        .DEPTH(QUU_UPDATE_Q_DEPTH)
       ) u_lane_buffer (
         .clk         (clk),
         .rst_n       (rst_n),
@@ -176,7 +173,7 @@ module quu
   always_comb begin
     grant_valid = 1'b0;
     grant_idx   = '0;
-    for (int k = 0; k < N_LANES; k++) begin
+    for (int k = 0; k < PARALLELISM; k++) begin
       logic [RR_WIDTH-1:0] check_idx;
       check_idx = rr_ptr + RR_WIDTH'(k);
       if (!fifo_empty[check_idx] && !grant_valid) begin

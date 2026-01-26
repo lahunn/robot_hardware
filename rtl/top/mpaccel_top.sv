@@ -73,9 +73,7 @@ module mpaccel_top
   logic          [15:0] collision_bitmap;
   logic          [31:0] motion_status_array;
 
-  logic                 core_valid          [SAS_NUM_PHYSICAL_CORES];
   logic                 core_collision      [SAS_NUM_PHYSICAL_CORES];
-  logic                 core_busy           [SAS_NUM_PHYSICAL_CORES];
 
   // Helpers
   logic                 is_csr_access;
@@ -170,15 +168,16 @@ module mpaccel_top
   genvar i;
   generate
     for (i = 0; i < SAS_NUM_PHYSICAL_CORES; i++) begin : gen_scopu_cluster
+      /* verilator lint_off PINCONNECTEMPTY */
       s_copu_top u_core (
         .clk         (clk),
         .rst_n       (rst_n),
         .rx_valid    (rx_valid[i]),
         .rx_ready    (rx_ready[i]),
         .rx_data     (rx_data[i]),
-        .valid_o     (core_valid[i]),
+        .valid_o     (),
         .collision_o (core_collision[i]),
-        .busy_o      (core_busy[i]),
+        .busy_o      (),
         .scopu_en_i  (1'b1),
         .soft_rst_i  (sys_soft_rst),
         .cfg_en      (cfg_en),
@@ -187,6 +186,7 @@ module mpaccel_top
         .cfg_wdata   (cfg_wdata),
         .cfg_rdata   (cfg_rdata_scopu[i])
       );
+      /* verilator lint_on PINCONNECTEMPTY */
     end
   endgenerate
 

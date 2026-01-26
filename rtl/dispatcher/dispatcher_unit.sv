@@ -11,10 +11,7 @@
 
 module dispatcher_unit
   import scopu_pkg::*;
-#(
-  parameter int COLL_Q_DEPTH    = 8,
-  parameter int NONCOLL_Q_DEPTH = 32
-) (
+(
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
@@ -223,7 +220,7 @@ module dispatcher_unit
   // =========================================================================
   fifo #(
     .DATA_WIDTH($bits(cdu_task_t)),
-    .FIFO_DEPTH(COLL_Q_DEPTH)
+    .FIFO_DEPTH(DISP_COLL_Q_DEPTH)
   ) u_q_coll (
     .clk  (clk),
     .rst_n(rst_n),
@@ -239,7 +236,7 @@ module dispatcher_unit
   sram_asymmetric_fifo #(
     .INPUT_WIDTH(PARALLELISM),
     .DATA_WIDTH ($bits(cdu_task_t)),
-    .DEPTH      (NONCOLL_Q_DEPTH)
+    .DEPTH      (DISP_NONCOLL_Q_DEPTH)
   ) u_q_noncoll (
     .clk        (clk),
     .rst_n      (rst_n),

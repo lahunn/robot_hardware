@@ -33,23 +33,25 @@ module sphere_gen_top
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
+  localparam int SRAM_DATA_W = PARALLELISM * 64;
+
   // FK Engine Interface
   logic                           fk_pose_valid;
   logic                           fk_pose_ready;
   pose_t                          fk_pose_data;
   pose_t                          pose_q;
-  logic        [             3:0] fk_link_id;
+  logic        [  LINK_IDX_W-1:0] fk_link_id;
   logic                           fk_last_link;
   logic                           fk_is_idle;
 
   // Local Geometry SRAM Interface
   logic                           sram_read_req;
-  logic        [             3:0] sram_link_id;
+  logic        [  LINK_IDX_W-1:0] sram_link_id;
   logic        [             5:0] sram_row_idx;
-  logic        [           255:0] sram_rdata;
+  logic        [ SRAM_DATA_W-1:0] sram_rdata;
   logic        [             5:0] sram_count;
   logic                           sram_req_q;
-  logic        [             3:0] mask_q;
+  logic        [ PARALLELISM-1:0] mask_q;
   logic        [SPHERE_IDX_W-1:0] base_idx_q;
 
   // Flow Control
@@ -97,7 +99,7 @@ module sphere_gen_top
   end
 
   always_comb begin
-    mask_rem = 7'(sram_count) - 7'(current_row << 2);
+    mask_rem = 7'(sram_count) - 7'(current_row * PARALLELISM);
   end
 
   // =========================================================================
@@ -114,7 +116,7 @@ module sphere_gen_top
       if (ack_pending) begin
         current_row <= '0;
       end else if (sram_read_req) begin
-        if (current_row != ((sram_count - 6'd1) >> 2)) begin
+        if (32'(current_row) != ((32'(sram_count) - 32'(1)) / PARALLELISM)) begin
           current_row <= current_row + 6'd1;
         end
       end else if (fk_pose_valid && fk_pose_ready) begin
@@ -132,7 +134,7 @@ module sphere_gen_top
     end else if (ptrans_ready) begin
       if (ack_pending) begin
         ack_pending <= 1'b0;
-      end else if (sram_read_req && (current_row == ((sram_count - 6'd1) >> 2))) begin
+      end else if (sram_read_req && (32'(current_row) == ((32'(sram_count) - 32'(1)) / PARALLELISM))) begin
         ack_pending <= 1'b1;
       end
     end
@@ -163,10 +165,10 @@ module sphere_gen_top
     end else if (ptrans_ready) begin
       if ((sram_read_req && fk_link_id == 4'd0 && current_row == '0) ||
           (fk_pose_valid && fk_pose_ready && fk_link_id == 4'd0 && sram_count == 0)) begin
-        if (sram_read_req) global_sphere_cnt <= SPHERE_IDX_W'(4);
+        if (sram_read_req) global_sphere_cnt <= SPHERE_IDX_W'(PARALLELISM);
         else global_sphere_cnt <= '0;
       end else if (sram_read_req) begin
-        global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(4);
+        global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(PARALLELISM);
       end
     end
   end
@@ -192,11 +194,9 @@ module sphere_gen_top
     end else if (!soft_rst_n_i) begin
       mask_q <= '0;
     end else if (ptrans_ready && sram_read_req) begin
-      if (mask_rem >= 7'd4) mask_q <= 4'b1111;
-      else if (mask_rem == 7'd3) mask_q <= 4'b0111;
-      else if (mask_rem == 7'd2) mask_q <= 4'b0011;
-      else if (mask_rem == 7'd1) mask_q <= 4'b0001;
-      else mask_q <= 4'b0000;
+      for (int i = 0; i < PARALLELISM; i++) begin
+        mask_q[i] <= (i < mask_rem);
+      end
     end
   end
 

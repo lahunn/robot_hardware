@@ -21,7 +21,7 @@ module parallel_transform_engine
   output logic                     ready_o,           // Upstream backpressure
   input  pose_t                    pose_i,
   input  logic  [           255:0] local_spheres_i,   // 4x 64-bit {r2, cz, cy, cx}
-  input  logic  [             3:0] valid_mask_i,
+  input  logic  [ PARALLELISM-1:0] valid_mask_i,
   input  logic  [SPHERE_IDX_W-1:0] base_sphere_idx_i,
 
   // Output Interface
@@ -32,28 +32,30 @@ module parallel_transform_engine
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  sgu_local_sphere_t [             3:0] local_spheres;
+  sgu_local_sphere_t [ PARALLELISM-1:0] local_spheres;
 
   // Pipeline Stage 1
-  logic signed       [            31:0] mul_x         [3:0] [2:0];
-  logic signed       [            31:0] mul_y         [3:0] [2:0];
-  logic signed       [            31:0] mul_z         [3:0] [2:0];
-  logic              [             3:0] v_s1;
+  logic signed       [            31:0] mul_x         [PARALLELISM-1:0] [2:0];
+  logic signed       [            31:0] mul_y         [PARALLELISM-1:0] [2:0];
+  logic signed       [            31:0] mul_z         [PARALLELISM-1:0] [2:0];
+  logic              [ PARALLELISM-1:0] v_s1;
   logic              [SPHERE_IDX_W-1:0] base_idx_s1;
   pose_min_t                            pose_s1;
-  fp16_q214_t        [             3:0] r2_s1;
+  fp16_q214_t        [ PARALLELISM-1:0] r2_s1;
 
   // Pipeline Stage 2
-  logic signed       [            31:0] rot_x_s2      [3:0];
-  logic signed       [            31:0] rot_y_s2      [3:0];
-  logic signed       [            31:0] rot_z_s2      [3:0];
-  logic              [             3:0] v_s2;
+  logic signed       [            31:0] rot_x_s2      [PARALLELISM-1:0];
+  logic signed       [            31:0] rot_y_s2      [PARALLELISM-1:0];
+  logic signed       [            31:0] rot_z_s2      [PARALLELISM-1:0];
+  logic              [ PARALLELISM-1:0] v_s2;
   logic              [SPHERE_IDX_W-1:0] base_idx_s2;
   pose_min_t                            pose_s2;
-  fp16_q214_t        [             3:0] r2_s2;
+  fp16_q214_t        [ PARALLELISM-1:0] r2_s2;
 
   // Intermediate for Stage 3
-  logic signed [15:0] res_x, res_y, res_z;
+  logic signed       [            15:0] res_x         [PARALLELISM-1:0];
+  logic signed       [            15:0] res_y         [PARALLELISM-1:0];
+  logic signed       [            15:0] res_z         [PARALLELISM-1:0];
 
   // =========================================================================
   // Combinational Assignments
@@ -66,6 +68,25 @@ module parallel_transform_engine
     local_spheres = local_spheres_i;
   end
 
+  // --- Intermediate Component Calculation ---
+  always_comb begin
+    for (int i = 0; i < PARALLELISM; i++) begin
+      res_x[i] = 16'((rot_x_s2[i] >>> 14)) + pose_s2.tx;
+    end
+  end
+
+  always_comb begin
+    for (int i = 0; i < PARALLELISM; i++) begin
+      res_y[i] = 16'((rot_y_s2[i] >>> 14)) + pose_s2.ty;
+    end
+  end
+
+  always_comb begin
+    for (int i = 0; i < PARALLELISM; i++) begin
+      res_z[i] = 16'((rot_z_s2[i] >>> 14)) + pose_s2.tz;
+    end
+  end
+
   // =========================================================================
   // Stage 1: Multiplication
   // =========================================================================
@@ -74,7 +95,7 @@ module parallel_transform_engine
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) v_s1 <= '0;
     else if (!soft_rst_n_i) v_s1 <= '0;
-    else if (ready_i) v_s1 <= valid_mask_i & {4{valid_i}};
+    else if (ready_i) v_s1 <= valid_mask_i & {PARALLELISM{valid_i}};
   end
 
   // --- base_idx_s1 ---
@@ -95,7 +116,7 @@ module parallel_transform_engine
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       r2_s1 <= '{default: '0};
-      for (int i = 0; i < 4; i++)
+      for (int i = 0; i < PARALLELISM; i++)
       for (int j = 0; j < 3; j++) begin
         mul_x[i][j] <= '0;
         mul_y[i][j] <= '0;
@@ -103,14 +124,14 @@ module parallel_transform_engine
       end
     end else if (!soft_rst_n_i) begin
       r2_s1 <= '{default: '0};
-      for (int i = 0; i < 4; i++)
+      for (int i = 0; i < PARALLELISM; i++)
       for (int j = 0; j < 3; j++) begin
         mul_x[i][j] <= '0;
         mul_y[i][j] <= '0;
         mul_z[i][j] <= '0;
       end
     end else if (ready_i) begin
-      for (int i = 0; i < 4; i++) begin
+      for (int i = 0; i < PARALLELISM; i++) begin
         r2_s1[i]    <= local_spheres[i].r2;
         mul_x[i][0] <= pose_i.r00 * local_spheres[i].cx;
         mul_x[i][1] <= pose_i.r01 * local_spheres[i].cy;
@@ -160,19 +181,19 @@ module parallel_transform_engine
   // --- rot_x_s2, rot_y_s2, rot_z_s2 ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (int i = 0; i < 4; i++) begin
+      for (int i = 0; i < PARALLELISM; i++) begin
         rot_x_s2[i] <= '0;
         rot_y_s2[i] <= '0;
         rot_z_s2[i] <= '0;
       end
     end else if (!soft_rst_n_i) begin
-      for (int i = 0; i < 4; i++) begin
+      for (int i = 0; i < PARALLELISM; i++) begin
         rot_x_s2[i] <= '0;
         rot_y_s2[i] <= '0;
         rot_z_s2[i] <= '0;
       end
     end else if (ready_i) begin
-      for (int i = 0; i < 4; i++) begin
+      for (int i = 0; i < PARALLELISM; i++) begin
         rot_x_s2[i] <= mul_x[i][0] + mul_x[i][1] + mul_x[i][2];
         rot_y_s2[i] <= mul_y[i][0] + mul_y[i][1] + mul_y[i][2];
         rot_z_s2[i] <= mul_z[i][0] + mul_z[i][1] + mul_z[i][2];
@@ -198,14 +219,11 @@ module parallel_transform_engine
     end else if (!soft_rst_n_i) begin
       spheres_o <= '{default: '0};
     end else if (ready_i) begin
-      for (int i = 0; i < 4; i++) begin
+      for (int i = 0; i < PARALLELISM; i++) begin
         if (v_s2[i]) begin
-          res_x = 16'((rot_x_s2[i] >>> 14)) + pose_s2.tx;
-          res_y = 16'((rot_y_s2[i] >>> 14)) + pose_s2.ty;
-          res_z = 16'((rot_z_s2[i] >>> 14)) + pose_s2.tz;
-          spheres_o[i].cx         <= res_x;
-          spheres_o[i].cy         <= res_y;
-          spheres_o[i].cz         <= res_z;
+          spheres_o[i].cx         <= res_x[i];
+          spheres_o[i].cy         <= res_y[i];
+          spheres_o[i].cz         <= res_z[i];
           spheres_o[i].radius_sq  <= r2_s2[i];
           spheres_o[i].sphere_idx <= base_idx_s2 + 6'(i);
           spheres_o[i].link_id    <= pose_s2.link_id;

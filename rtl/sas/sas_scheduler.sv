@@ -18,7 +18,9 @@ module sas_scheduler
   // -------------------------------------------------------------------------
   // CSR Interface
   // -------------------------------------------------------------------------
+  /* verilator lint_off UNUSEDSIGNAL */
   input  sas_ctrl_reg_t        ctrl_reg_i,
+  /* verilator lint_on UNUSEDSIGNAL */
   output logic                 sys_busy_o,
   output logic                 sys_done_o,
   output logic          [15:0] collision_bitmap_o,

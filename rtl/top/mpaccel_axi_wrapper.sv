@@ -23,7 +23,9 @@ module mpaccel_axi_wrapper
   output logic        s_axi_awready,
 
   input  logic [31:0] s_axi_wdata,
+  /* verilator lint_off UNUSEDSIGNAL */
   input  logic [ 3:0] s_axi_wstrb,
+  /* verilator lint_on UNUSEDSIGNAL */
   input  logic        s_axi_wvalid,
   output logic        s_axi_wready,
 
@@ -80,7 +82,7 @@ module mpaccel_axi_wrapper
   // --- FSM: 1. State Register ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) w_state <= W_IDLE;
-    else w_state <= w_next;
+    else        w_state <= w_next;
   end
 
   // --- FSM: 2. Next State Logic ---
@@ -89,7 +91,7 @@ module mpaccel_axi_wrapper
     case (w_state)
       W_IDLE:   if (s_axi_awvalid && s_axi_wvalid) w_next = W_ACCESS;
       W_ACCESS: w_next = W_RESP;
-      W_RESP:   if (s_axi_bready) w_next = W_IDLE;
+      W_RESP:   if (s_axi_bready)                  w_next = W_IDLE;
       default:  w_next = W_IDLE;
     endcase
   end
@@ -126,7 +128,7 @@ module mpaccel_axi_wrapper
   // --- FSM: 1. State Register ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) r_state <= R_IDLE;
-    else r_state <= r_next;
+    else        r_state <= r_next;
   end
 
   // --- FSM: 2. Next State Logic ---
@@ -135,7 +137,7 @@ module mpaccel_axi_wrapper
     case (r_state)
       R_IDLE:   if (s_axi_arvalid) r_next = R_ACCESS;
       R_ACCESS: r_next = R_RESP;
-      R_RESP:   if (s_axi_rready) r_next = R_IDLE;
+      R_RESP:   if (s_axi_rready)  r_next = R_IDLE;
       default:  r_next = R_IDLE;
     endcase
   end
@@ -187,7 +189,7 @@ module mpaccel_axi_wrapper
   // --- m_cfg_addr ---
   always_comb begin
     m_cfg_addr = 32'd0;
-    if (w_state == W_ACCESS) m_cfg_addr = {16'b0, awaddr_reg};
+    if (w_state == W_ACCESS)      m_cfg_addr = {16'b0, awaddr_reg};
     else if (r_state == R_ACCESS) m_cfg_addr = {16'b0, araddr_reg};
   end
 

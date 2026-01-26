@@ -13,9 +13,7 @@
 
 module cdu_core
   import scopu_pkg::*;
-#(
-  parameter int OCTREE_DEGREE = 8
-) (
+(
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
@@ -131,15 +129,15 @@ module cdu_core
       S_INIT_ROOT: next_state = S_FETCH_DEM;
       S_FETCH_DEM: next_state = S_WAIT_DEM;
       S_WAIT_DEM:  next_state = S_ITER_CHILDREN;
-
       S_ITER_CHILDREN: begin
-        if (active_child_idx >= 4'(OCTREE_DEGREE)) begin
-          next_state = (sp == 4'd0) ? S_REPORT : S_BACKTRACK;
-        end else begin
-          if (active_status == 2'b00) next_state = S_CHECK_RESULT;
-          else next_state = S_WAIT_ALU;
-        end
-      end
+              // Use implicit width or ensure enough width for comparison
+              if (32'(active_child_idx) >= OCTREE_DEGREE) begin
+                next_state = (sp == 4'd0) ? S_REPORT : S_BACKTRACK;
+              end else begin
+                if (active_status == 2'b00) next_state = S_CHECK_RESULT;
+                else                        next_state = S_WAIT_ALU;
+              end
+            end
 
       S_WAIT_ALU: if (alu_done) next_state = S_CHECK_RESULT;
 
@@ -295,7 +293,7 @@ module cdu_core
   always_comb begin
     alu_start = 1'b0;
     if (state == S_ITER_CHILDREN || state == S_WAIT_ALU) begin
-      alu_start = (active_child_idx < 4'(OCTREE_DEGREE)) && (active_status != 2'b00);
+      alu_start = (32'(active_child_idx) < OCTREE_DEGREE) && (active_status != 2'b00);
     end
   end
 

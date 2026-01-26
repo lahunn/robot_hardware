@@ -12,9 +12,7 @@
 
 module result_collector
   import scopu_pkg::*;
-#(
-  parameter int N_CORES = NUM_CDUS
-) (
+(
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
@@ -25,8 +23,8 @@ module result_collector
   input logic cdu_idle_i,
 
   // From CDU Cores
-  input logic        [N_CORES-1:0] cdu_valid_i,
-  input cdu_result_t [N_CORES-1:0] cdu_result_i,
+  input logic        [NUM_CDUS-1:0] cdu_valid_i,
+  input cdu_result_t [NUM_CDUS-1:0] cdu_result_i,
 
   // Status/Interrupt
   output logic irq_done_o,
@@ -68,7 +66,7 @@ module result_collector
     end else if (batch_start_i) begin
       collision_sticky <= 1'b0;
     end else begin
-      for (int i = 0; i < N_CORES; i++) begin
+      for (int i = 0; i < NUM_CDUS; i++) begin
         if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
           collision_sticky <= 1'b1;
         end

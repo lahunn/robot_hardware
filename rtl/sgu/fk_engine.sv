@@ -10,91 +10,88 @@
 
 module fk_engine
   import scopu_pkg::*, fixed_point_pkg::*;
-#(
-  parameter int INPUT_FIFO_DEPTH = 8
-) (
-  input  logic                 clk,
-  input  logic                 rst_n,
-  input  logic                 soft_rst_n_i,
-  input  logic                 valid_i,
-  output logic                 ready_o,
-  input  joint_angles_t        angles_i,
-  input  logic                 cfg_we_i,
-  input  logic          [11:0] cfg_addr_i,
-  input  logic          [31:0] cfg_wdata_i,
-  output logic                 pose_valid_o,
-  input  logic                 pose_ready_i,
-  output pose_t                pose_data_o,
-  output logic          [ 3:0] link_id_o,
-  output logic                 last_link_o,
-  output logic                 is_idle_o
+(
+  input  logic                           clk,
+  input  logic                           rst_n,
+  input  logic                           soft_rst_n_i,
+  input  logic                           valid_i,
+  output logic                           ready_o,
+  input  joint_angles_t                  angles_i,
+  input  logic                           cfg_we_i,
+  input  logic          [          11:0] cfg_addr_i,
+  input  logic          [          31:0] cfg_wdata_i,
+  output logic                           pose_valid_o,
+  input  logic                           pose_ready_i,
+  output pose_t                          pose_data_o,
+  output logic          [LINK_IDX_W-1:0] link_id_o,
+  output logic                           last_link_o,
+  output logic                           is_idle_o
 );
 
   // =========================================================================
   // Internal Type & Parameter Definitions
   // =========================================================================
-  localparam int MAX_LINKS_URDF = 16;
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
 
   // Config Assembly Buffer (224-bit)
-  logic          [223:0]      asm_buf;
-  logic          [  3:0]      sram_wr_addr;
-  logic                       sram_we_n;  // Active low
-  logic          [223:0]      sram_wdata;
-  logic          [  2:0]      word_idx;
+  logic          [         223:0]                 asm_buf;
+  logic          [LINK_IDX_W-1:0]                 sram_wr_addr;
+  logic                                           sram_we_n;  // Active low
+  logic          [         223:0]                 sram_wdata;
+  logic          [           2:0]                 word_idx;
 
   // SRAM Interface
-  logic                       sram_re_n;  // Active low
-  logic          [223:0]      sram_rdata;
-  logic          [  3:0]      sram_addr;
-  logic                       sram_ce_n;
+  logic                                           sram_re_n;  // Active low
+  logic          [         223:0]                 sram_rdata;
+  logic          [LINK_IDX_W-1:0]                 sram_addr;
+  logic                                           sram_ce_n;
 
   // Input FIFO Signals
-  logic                       in_fifo_full;
-  logic                       in_fifo_empty;
-  logic                       in_fifo_re;
-  logic          [111:0]      in_fifo_rdata;
-  logic                       in_fifo_almost_empty;
-  joint_angles_t              current_pose_angles;
+  logic                                           in_fifo_full;
+  logic                                           in_fifo_empty;
+  logic                                           in_fifo_re;
+  logic          [         111:0]                 in_fifo_rdata;
+  logic                                           in_fifo_almost_empty;
+  joint_angles_t                                  current_pose_angles;
 
   // Serializer Signals
-  logic          [  3:0]      link_cnt;
-  logic          [  3:0]      fetched_link_idx;
-  logic                       ser_busy;
-  logic                       pipe_stall;
-  link_param_t                fetched_param;  // Latched output from Sync Read
-  logic          [ 15:0]      trig_theta_in;
-  logic                       trig_accept;
+  logic          [LINK_IDX_W-1:0]                 link_cnt;
+  logic          [LINK_IDX_W-1:0]                 fetched_link_idx;
+  logic                                           ser_busy;
+  logic                                           pipe_stall;
+  link_param_t                                    fetched_param;  // Latched output from Sync Read
+  logic          [          15:0]                 trig_theta_in;
+  logic                                           trig_accept;
 
   // Pipeline Delay Signals
-  logic          [  4:0][3:0] pipe_link_idx;
-  logic          [  4:0]      pipe_valid;
-  link_param_t   [  4:0]      pipe_param;  // Pipeline parameters
+  logic          [           4:0][LINK_IDX_W-1:0] pipe_link_idx;
+  logic          [           4:0]                 pipe_valid;
+  link_param_t   [           4:0]                 pipe_param;  // Pipeline parameters
 
   // Trig Unit Signals
   logic signed [15:0] trig_s_out, trig_c_out;
-  logic              trig_ready_out;
-  logic              trig_valid_out;
+  logic                         trig_ready_out;
+  logic                         trig_valid_out;
 
   // Consumer/Matrix Signals
-  link_param_t       cons_param;
-  logic              cons_valid;
-  logic        [3:0] cons_link_idx;
-  pose_t             T_acc;
-  logic              acc_valid;
+  link_param_t                  cons_param;
+  logic                         cons_valid;
+  logic        [LINK_IDX_W-1:0] cons_link_idx;
+  pose_t                        T_acc;
+  logic                         acc_valid;
 
   // Matrix Math Signals
   fp16_q214_t s_comb, c_comb;
-  fp16_q214_t [2:0][2:0] R_loc;
-  pose_t                 T_operand_left;
-  pose_t                 T_next;
+  fp16_q214_t [           2:0][2:0] R_loc;
+  pose_t                            T_operand_left;
+  pose_t                            T_next;
 
   // Output Register Signals
-  logic       [3:0]      out_link_id_reg;
-  logic                  out_last_link_reg;
+  logic       [LINK_IDX_W-1:0]      out_link_id_reg;
+  logic                             out_last_link_reg;
 
   // =========================================================================
   // Helper Functions
@@ -139,7 +136,7 @@ module fk_engine
   end
 
   always_comb begin
-    in_fifo_re = trig_accept && (fetched_param.is_last || link_cnt == 4'(MAX_LINKS_URDF - 1));
+    in_fifo_re = trig_accept && (fetched_param.is_last || link_cnt == LINK_IDX_W'(MAX_LINKS - 1));
   end
 
   always_comb begin
@@ -218,7 +215,7 @@ module fk_engine
     if (!rst_n) begin
       sram_wr_addr <= '0;
     end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      if (word_idx == 3'd6) sram_wr_addr <= 4'((cfg_addr_i - 12'h100) >> 5);
+      if (word_idx == 3'd6) sram_wr_addr <= LINK_IDX_W'((cfg_addr_i - 12'h100) >> 5);
     end
   end
 
@@ -245,7 +242,7 @@ module fk_engine
   // =========================================================================
   sram_sp #(
     .DATA_WIDTH(224),
-    .DEPTH     (16)
+    .DEPTH     (MAX_LINKS)
   ) u_urdf_mem (
     .clk (clk),
     .ce_n(sram_ce_n),
@@ -257,7 +254,7 @@ module fk_engine
 
   sync_fifo #(
     .WIDTH(112),
-    .DEPTH(INPUT_FIFO_DEPTH)
+    .DEPTH(FK_INPUT_FIFO_DEPTH)
   ) u_input_fifo (
     .clk         (clk),
     .rst_n       (rst_n),
@@ -311,17 +308,17 @@ module fk_engine
   // --- link_cnt ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      link_cnt <= 0;
+      link_cnt <= '0;
     end else if (!soft_rst_n_i) begin
-      link_cnt <= 0;
+      link_cnt <= '0;
     end else if (!pipe_stall) begin
       if (!ser_busy) begin
-        if (!in_fifo_empty) link_cnt <= 1;
-        else link_cnt <= 0;
+        if (!in_fifo_empty) link_cnt <= LINK_IDX_W'(1);
+        else link_cnt <= '0;
       end else begin
         if (trig_accept) begin
-          if (fetched_param.is_last) link_cnt <= 0;
-          else link_cnt <= link_cnt + 1;
+          if (fetched_param.is_last) link_cnt <= '0;
+          else link_cnt <= link_cnt + 1'b1;
         end
       end
     end
@@ -358,7 +355,8 @@ module fk_engine
   end
 
   always_comb begin
-    if (cons_link_idx == 0) T_operand_left = '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
+    if (cons_link_idx == LINK_IDX_W'(0))
+      T_operand_left = '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
     else T_operand_left = T_acc;
   end
 
@@ -461,9 +459,9 @@ module fk_engine
   // --- out_link_id_reg ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      out_link_id_reg <= 4'd0;
+      out_link_id_reg <= '0;
     end else if (!soft_rst_n_i) begin
-      out_link_id_reg <= 4'd0;
+      out_link_id_reg <= '0;
     end else if (cons_valid && !pipe_stall) begin
       out_link_id_reg <= cons_link_idx;
     end
@@ -476,7 +474,7 @@ module fk_engine
     end else if (!soft_rst_n_i) begin
       out_last_link_reg <= 1'b0;
     end else if (cons_valid && !pipe_stall) begin
-      out_last_link_reg <= cons_param.is_last || (cons_link_idx == 4'(MAX_LINKS_URDF - 1));
+      out_last_link_reg <= cons_param.is_last || (cons_link_idx == LINK_IDX_W'(MAX_LINKS - 1));
     end
   end
 

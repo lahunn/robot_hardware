@@ -9,10 +9,7 @@
 
 module local_geom_sram
   import scopu_pkg::*, fixed_point_pkg::*;
-#(
-  parameter int DATA_WIDTH = 256,
-  parameter int DEPTH      = 16
-) (
+(
   input logic clk,
   input logic rst_n,
 
@@ -22,32 +19,34 @@ module local_geom_sram
   input logic [31:0] cfg_wdata_i,
 
   // Read Port (Wide for SGU)
-  input logic       read_req_i,
-  input logic [3:0] link_id_i,   // Current Link
-  input logic [5:0] row_idx_i,   // Relative row index for this link (0, 1, 2...)
+  input logic                  read_req_i,
+  input logic [LINK_IDX_W-1:0] link_id_i,   // Current Link
+  input logic [           5:0] row_idx_i,   // Relative row index for this link (0, 1, 2...)
 
-  output logic [DATA_WIDTH-1:0] rdata_o,  // 4 Spheres (64-bit each)
-  output logic [  5:0] count_o   // Total sphere count for this link (from LLUT)
+  output logic [PARALLELISM*64-1:0] rdata_o,  // 4 Spheres (64-bit each)
+  output logic [               5:0] count_o   // Total sphere count for this link (from LLUT)
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
+  localparam int DATA_WIDTH = PARALLELISM * 64;
+  localparam int DEPTH = MAX_LINKS;
   localparam int ADDR_WIDTH = $clog2(DEPTH);
 
   // Link Look-Up Table (LLUT)
-  llut_entry_t [ 15:0] llut;
+  llut_entry_t [     DEPTH-1:0] llut;
 
   // Assembly Buffer and Write Control
   logic        [DATA_WIDTH-1:0] asm_buf;
   logic        [ADDR_WIDTH-1:0] sram_wr_addr;
-  logic                sram_we;
+  logic                         sram_we;
 
   // Read Path Helpers
   logic        [ADDR_WIDTH-1:0] abs_row_addr;
 
   // Configuration helpers
-  logic        [  2:0] word_idx;
+  logic        [           2:0] word_idx;
 
   // =========================================================================
   // Combinational Assignments
@@ -101,8 +100,8 @@ module local_geom_sram
   // --- llut ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (int i = 0; i < 16; i++) llut[i] <= '0;
-    end else if (cfg_we_i && cfg_addr_i >= SGU_REG_OFFSET_LLUT && cfg_addr_i < SGU_REG_OFFSET_GEOM) begin
+      for (int i = 0; i < DEPTH; i++) llut[i] <= '0;
+    end else if (cfg_we_i && cfg_addr_i < SGU_REG_OFFSET_URDF) begin
       llut[cfg_addr_i[5:2]] <= llut_entry_t'(cfg_wdata_i[9:0]);
     end
   end

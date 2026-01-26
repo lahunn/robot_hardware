@@ -95,7 +95,7 @@ async def configure_sgu_iiwa(dut, env, analyzer):
         
         # LLUT Entry
         dut.cfg_addr_i.value = 0x000 + (i * 4)
-        dut.cfg_wdata_i.value = ((current_sram_row & 0xF) << 6) | (count & 0x3F)
+        dut.cfg_wdata_i.value = ((count & 0x3F) << 4) | (current_sram_row & 0xF)
         await RisingEdge(dut.clk)
         
         # Geometry Data
@@ -203,24 +203,33 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
             collected_spheres = []
             
             golden = await golden_queue.get()
-            
-            while len(collected_spheres) < total_expected:
-                await ReadOnly()
-                
-                if dut.sphere_valid_o.value == 1:
-                    data = int(dut.sphere_data_o.value)
-                    for lane in range(4):
-                        lane_val = (data >> (lane * 75)) & ((1 << 75) - 1)
-                        is_valid = lane_val & 1
-                        
-                        if is_valid:
-                            # Matches scopu_pkg pack order
-                            cx = q2_14_to_float((lane_val >> 59) & 0xFFFF)
-                            cy = q2_14_to_float((lane_val >> 43) & 0xFFFF)
-                            cz = q2_14_to_float((lane_val >> 27) & 0xFFFF)
-                            collected_spheres.append(np.array([cx, cy, cz]))
+            dut._log.info("Consumer Start. 01")
+            last_collected = 0
+            max_cycles = 10000
+            cycles = 0
+            while len(collected_spheres) < total_expected and cycles < max_cycles:
+              await ReadOnly()
+              if len(collected_spheres) != last_collected:
+                last_collected = len(collected_spheres)
+                dut._log.info(f"Collected {len(collected_spheres)}/{total_expected} spheres.")
+              if dut.sphere_valid_o.value == 1:
+                data = int(dut.sphere_data_o.value)
+                for lane in range(4):
+                  lane_val = (data >> (lane * 75)) & ((1 << 75) - 1)
+                  is_valid = lane_val & 1
 
-                await RisingEdge(dut.clk)
+                  if is_valid:
+                    # Matches scopu_pkg pack order
+                    cx = q2_14_to_float((lane_val >> 59) & 0xFFFF)
+                    cy = q2_14_to_float((lane_val >> 43) & 0xFFFF)
+                    cz = q2_14_to_float((lane_val >> 27) & 0xFFFF)
+                    collected_spheres.append(np.array([cx, cy, cz]))
+
+              await RisingEdge(dut.clk)
+              cycles += 1
+            if cycles >= max_cycles:
+              dut._log.error(f"Timeout: Did not collect all spheres after {max_cycles} cycles.")
+              raise Exception("Sphere collection timeout")
             
             # Verify Frame
             hw_points = np.array(collected_spheres)

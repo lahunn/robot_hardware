@@ -20,8 +20,8 @@ module sas_interpolator_channel
   input  logic               core_ready_i,
   output joint_angles_t      core_data_o,
   
-  // Extra (unused in sas_top instantiation above but good for completeness if RTL changes)
-  // input logic collision_i, 
+  // Context feedback
+  output sas_channel_ctx_t   ctx_o,
   
   // Soft Reset
   input logic                soft_rst_i
@@ -67,5 +67,7 @@ module sas_interpolator_channel
     assign ctx.target_count = '0;
     assign ctx.current_pose = '0;
     assign ctx.step_delta = '0;
+    
+    assign ctx_o = ctx;
 
 endmodule

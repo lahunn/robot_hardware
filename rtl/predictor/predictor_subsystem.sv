@@ -10,9 +10,7 @@
 
 module predictor_subsystem
   import scopu_pkg::*;
-#(
-  parameter int N_LANES = PARALLELISM
-) (
+(
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
@@ -21,16 +19,16 @@ module predictor_subsystem
   input logic [1:0] cfg_shift_i,  // Ratio parameter S
 
   // 2. CHT Memory Interface (To Top-Level Controller)
-  output logic      [N_LANES-1:0] lane_req_o,
-  output logic [N_LANES-1:0][2:0] lane_bank_o,
-  output logic [N_LANES-1:0][8:0] lane_addr_o,
-  input  logic      [N_LANES-1:0] lane_grant_i,
-  input  logic [N_LANES-1:0][7:0] cht_rdata_i,
+  output logic      [PARALLELISM-1:0] lane_req_o,
+  output logic [PARALLELISM-1:0][2:0] lane_bank_o,
+  output logic [PARALLELISM-1:0][8:0] lane_addr_o,
+  input  logic      [PARALLELISM-1:0] lane_grant_i,
+  input  logic [PARALLELISM-1:0][7:0] cht_rdata_i,
 
   // 3. Input Stream (From SGU)
   input  logic                          sgu_valid_i,
   output logic                          sgu_ready_o,
-  input  sphere_geo_t [N_LANES-1:0]     sgu_data_i,
+  input  sphere_geo_t [PARALLELISM-1:0]     sgu_data_i,
 
   // 4. Output: High-Priority Collision Queue (Narrow)
   output logic      q_coll_we_o,
@@ -39,7 +37,7 @@ module predictor_subsystem
 
   // 5. Output: Low-Priority Safe Queue (Wide)
   output logic            q_noncoll_we_o,
-  output cdu_task_t [N_LANES-1:0] q_noncoll_wdata_o,
+  output cdu_task_t [PARALLELISM-1:0] q_noncoll_wdata_o,
   input  logic            q_noncoll_full_i,
 
   // 6. Status
@@ -58,33 +56,33 @@ module predictor_subsystem
   logic                   all_lanes_done;
 
   // Stage 1 Signals
-  sphere_geo_t [N_LANES-1:0]      s1_sphere_reg;
-  logic        [N_LANES-1:0]      s1_lane_req;
-  logic        [N_LANES-1:0][2:0] s1_lane_bank;
-  logic        [N_LANES-1:0][8:0] s1_lane_addr;
-  logic        [N_LANES-1:0]      lane_done_mask;
+  sphere_geo_t [PARALLELISM-1:0]      s1_sphere_reg;
+  logic        [PARALLELISM-1:0]      s1_lane_req;
+  logic        [PARALLELISM-1:0][2:0] s1_lane_bank;
+  logic        [PARALLELISM-1:0][8:0] s1_lane_addr;
+  logic        [PARALLELISM-1:0]      lane_done_mask;
 
   // Stage 2 Signals
-  sphere_geo_t [N_LANES-1:0]      s2_sphere;
-  logic        [N_LANES-1:0]      s2_valid;
-  logic        [N_LANES-1:0][7:0] s2_cht_data_reg;
+  sphere_geo_t [PARALLELISM-1:0]      s2_sphere;
+  logic        [PARALLELISM-1:0]      s2_valid;
+  logic        [PARALLELISM-1:0][7:0] s2_cht_data_reg;
   logic                           s2_fired;
-  logic        [N_LANES-1:0]      lane_grant_q;
+  logic        [PARALLELISM-1:0]      lane_grant_q;
 
   // Stage 3 Signals
-  cdu_task_t   [N_LANES-1:0]      s3_task;
-  logic        [N_LANES-1:0]      s3_is_coll;
+  cdu_task_t   [PARALLELISM-1:0]      s3_task;
+  logic        [PARALLELISM-1:0]      s3_is_coll;
 
   // Serializer FSM
   state_t state, next_state;
-  logic [N_LANES-1:0] remaining_coll_mask, next_remaining_coll_mask;
+  logic [PARALLELISM-1:0] remaining_coll_mask, next_remaining_coll_mask;
 
   // Routing Helpers
-  logic [N_LANES-1:0] coll_mask_wire;
-  logic [N_LANES-1:0] safe_mask_wire;
-  logic [$clog2(N_LANES)-1:0] sel_idx;
+  logic [PARALLELISM-1:0] coll_mask_wire;
+  logic [PARALLELISM-1:0] safe_mask_wire;
+  logic [$clog2(PARALLELISM)-1:0] sel_idx;
   logic       any_coll;
-  logic [N_LANES-1:0] current_serializer_mask;
+  logic [PARALLELISM-1:0] current_serializer_mask;
 
   // =========================================================================
   // Combinational Logic
@@ -123,9 +121,9 @@ module predictor_subsystem
   always_comb begin
     current_serializer_mask = (state == PASS) ? coll_mask_wire : remaining_coll_mask;
     sel_idx = '0;
-    for (int k = 0; k < N_LANES; k++) begin
+    for (int k = 0; k < PARALLELISM; k++) begin
       if (current_serializer_mask[k]) begin
-        sel_idx = k[$clog2(N_LANES)-1:0];
+        sel_idx = k[$clog2(PARALLELISM)-1:0];
         break;
       end
     end
@@ -145,11 +143,11 @@ module predictor_subsystem
   // --- lane_done_mask ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      lane_done_mask <= {N_LANES{1'b1}};
+      lane_done_mask <= {PARALLELISM{1'b1}};
     end else if (!soft_rst_n_i) begin
-      lane_done_mask <= {N_LANES{1'b1}};
+      lane_done_mask <= {PARALLELISM{1'b1}};
     end else if (accept_new_batch) begin
-      for (int k = 0; k < N_LANES; k++) lane_done_mask[k] <= !sgu_data_i[k].valid;
+      for (int k = 0; k < PARALLELISM; k++) lane_done_mask[k] <= !sgu_data_i[k].valid;
     end else begin
       lane_done_mask <= lane_done_mask | lane_grant_i;
     end
@@ -157,7 +155,7 @@ module predictor_subsystem
 
   genvar i;
   generate
-    for (i = 0; i < N_LANES; i++) begin : gen_hashers
+    for (i = 0; i < PARALLELISM; i++) begin : gen_hashers
       spatial_hasher u_hasher (
         .sphere_i  (s1_sphere_reg[i]),
         .bank_id_o (s1_lane_bank[i]),
@@ -187,7 +185,7 @@ module predictor_subsystem
     end else if (!soft_rst_n_i) begin
       s2_cht_data_reg <= '0;
     end else begin
-      for (int k = 0; k < N_LANES; k++) begin
+      for (int k = 0; k < PARALLELISM; k++) begin
         if (lane_grant_q[k]) s2_cht_data_reg[k] <= cht_rdata_i[k];
       end
     end
@@ -213,7 +211,7 @@ module predictor_subsystem
     end else if (accept_new_batch) begin
       s2_valid <= '0;
     end else if (all_lanes_done && !s2_fired && !q_coll_full_i && !q_noncoll_full_i) begin
-      for (int k = 0; k < N_LANES; k++) s2_valid[k] <= s1_sphere_reg[k].valid;
+      for (int k = 0; k < PARALLELISM; k++) s2_valid[k] <= s1_sphere_reg[k].valid;
     end else begin
       s2_valid <= '0;
     end
@@ -233,7 +231,7 @@ module predictor_subsystem
   end
 
   generate
-    for (i = 0; i < N_LANES; i++) begin : gen_pred_logic
+    for (i = 0; i < PARALLELISM; i++) begin : gen_pred_logic
       prediction_logic u_pred (
         .cfg_shift_i        (cfg_shift_i),
         .sphere_i           (s2_sphere[i]),
@@ -286,11 +284,11 @@ module predictor_subsystem
     if (!q_coll_full_i) begin
       case (state)
         PASS: begin
-          if ($countones(coll_mask_wire) > 1) next_remaining_coll_mask = coll_mask_wire & ~(N_LANES'(1) << sel_idx);
+          if ($countones(coll_mask_wire) > 1) next_remaining_coll_mask = coll_mask_wire & ~(PARALLELISM'(1) << sel_idx);
           else next_remaining_coll_mask = '0;
         end
         REPLAY: begin
-          next_remaining_coll_mask = remaining_coll_mask & ~(N_LANES'(1) << sel_idx);
+          next_remaining_coll_mask = remaining_coll_mask & ~(PARALLELISM'(1) << sel_idx);
         end
       endcase
     end
@@ -309,7 +307,7 @@ module predictor_subsystem
   // --- q_noncoll ---
   always_comb begin
     q_noncoll_we_o = |safe_mask_wire && !q_noncoll_full_i && (state == PASS);
-    for (int j = 0; j < N_LANES; j++) begin
+    for (int j = 0; j < PARALLELISM; j++) begin
       q_noncoll_wdata_o[j]       = s3_task[j];
       q_noncoll_wdata_o[j].valid = safe_mask_wire[j] && (state == PASS);
     end

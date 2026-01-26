@@ -161,34 +161,55 @@ $timescale 1ps $end
   $var wire 4 <! core_collision_i [3:0] $end
  $upscope $end
  $scope module scopu_pkg $end
-  $var wire 32 8# PARALLELISM [31:0] $end
-  $var wire 32 8# NUM_CDUS [31:0] $end
-  $var wire 32 ;# MAX_SPHERES [31:0] $end
-  $var wire 32 9# MAX_LINKS [31:0] $end
-  $var wire 32 <# JOINT_DOF [31:0] $end
-  $var wire 32 =# SPHERE_IDX_W [31:0] $end
-  $var wire 32 8# LINK_IDX_W [31:0] $end
-  $var wire 32 ># CHT_DEPTH [31:0] $end
-  $var wire 32 ?# CHT_ADDR_W [31:0] $end
-  $var wire 32 @# SRAM_WIDTH [31:0] $end
-  $var wire 32 A# OCTREE_ADDR_WIDTH [31:0] $end
-  $var wire 32 B# CDU_STACK_DEPTH [31:0] $end
-  $var wire 32 =# MAX_OCTREE_LEVELS [31:0] $end
-  $var wire 16 C# WORLD_SIZE [15:0] $end
-  $var wire 16 1# OCTREE_STEP_LUT[0] [15:0] $end
-  $var wire 16 2# OCTREE_STEP_LUT[1] [15:0] $end
-  $var wire 16 3# OCTREE_STEP_LUT[2] [15:0] $end
-  $var wire 16 4# OCTREE_STEP_LUT[3] [15:0] $end
-  $var wire 16 5# OCTREE_STEP_LUT[4] [15:0] $end
-  $var wire 16 6# OCTREE_STEP_LUT[5] [15:0] $end
-  $var wire 16 7# OCTREE_STEP_LUT[6] [15:0] $end
-  $var wire 32 D# VERSION_ID [31:0] $end
+  $var wire 32 9# PARALLELISM [31:0] $end
+  $var wire 32 9# NUM_CDUS [31:0] $end
+  $var wire 32 <# MAX_SPHERES [31:0] $end
+  $var wire 32 :# MAX_LINKS [31:0] $end
+  $var wire 32 :# MAX_LINKS_URDF [31:0] $end
+  $var wire 32 =# JOINT_DOF [31:0] $end
+  $var wire 32 ># SPHERE_IDX_W [31:0] $end
+  $var wire 32 9# LINK_IDX_W [31:0] $end
+  $var wire 32 ?# CHT_DEPTH [31:0] $end
+  $var wire 32 @# CHT_ADDR_W [31:0] $end
+  $var wire 32 A# SRAM_WIDTH [31:0] $end
+  $var wire 32 B# OCTREE_ADDR_WIDTH [31:0] $end
+  $var wire 4 C# ADDR_BASE_CSR [3:0] $end
+  $var wire 4 D# ADDR_BASE_SGU [3:0] $end
+  $var wire 4 E# ADDR_BASE_CDU [3:0] $end
+  $var wire 4 F# ADDR_BASE_CHT [3:0] $end
+  $var wire 4 G# ADDR_BASE_SAS [3:0] $end
+  $var wire 12 H# SGU_REG_OFFSET_LLUT [11:0] $end
+  $var wire 12 I# SGU_REG_OFFSET_URDF [11:0] $end
+  $var wire 12 J# SGU_REG_OFFSET_GEOM [11:0] $end
+  $var wire 12 H# CSR_OFFSET_CTRL [11:0] $end
+  $var wire 12 K# CSR_OFFSET_STATUS [11:0] $end
+  $var wire 12 L# CSR_OFFSET_COLL_BITMAP [11:0] $end
+  $var wire 12 M# CSR_OFFSET_MOTION_STATUS [11:0] $end
+  $var wire 32 9# QUU_UPDATE_Q_DEPTH [31:0] $end
+  $var wire 32 N# CHT_NUM_BANKS [31:0] $end
+  $var wire 32 O# CHT_BANK_DEPTH [31:0] $end
+  $var wire 32 A# DEM_DEPTH_PER_CORE [31:0] $end
+  $var wire 32 N# OCTREE_DEGREE [31:0] $end
+  $var wire 32 N# FK_INPUT_FIFO_DEPTH [31:0] $end
+  $var wire 32 N# DISP_COLL_Q_DEPTH [31:0] $end
+  $var wire 32 P# DISP_NONCOLL_Q_DEPTH [31:0] $end
+  $var wire 32 N# CDU_STACK_DEPTH [31:0] $end
+  $var wire 32 ># MAX_OCTREE_LEVELS [31:0] $end
+  $var wire 16 Q# WORLD_SIZE [15:0] $end
+  $var wire 16 2# OCTREE_STEP_LUT[0] [15:0] $end
+  $var wire 16 3# OCTREE_STEP_LUT[1] [15:0] $end
+  $var wire 16 4# OCTREE_STEP_LUT[2] [15:0] $end
+  $var wire 16 5# OCTREE_STEP_LUT[3] [15:0] $end
+  $var wire 16 6# OCTREE_STEP_LUT[4] [15:0] $end
+  $var wire 16 7# OCTREE_STEP_LUT[5] [15:0] $end
+  $var wire 16 8# OCTREE_STEP_LUT[6] [15:0] $end
+  $var wire 32 R# VERSION_ID [31:0] $end
  $upscope $end
  $scope module sas_pkg $end
-  $var wire 32 8# SAS_NUM_PHYSICAL_CORES [31:0] $end
-  $var wire 32 9# SAS_NUM_LOGICAL_MOTIONS [31:0] $end
-  $var wire 32 :# SAS_CORE_IDX_W [31:0] $end
-  $var wire 32 8# SAS_MOTION_IDX_W [31:0] $end
+  $var wire 32 9# SAS_NUM_PHYSICAL_CORES [31:0] $end
+  $var wire 32 :# SAS_NUM_LOGICAL_MOTIONS [31:0] $end
+  $var wire 32 ;# SAS_CORE_IDX_W [31:0] $end
+  $var wire 32 9# SAS_MOTION_IDX_W [31:0] $end
  $upscope $end
  $scope module sas_scheduler $end
   $var wire 1 =! clk $end
@@ -385,47 +406,48 @@ $timescale 1ps $end
   $var wire 2 x" motion_state_d[15] [1:0] $end
   $var wire 16 y" collision_bitmap_q [15:0] $end
   $var wire 16 z" collision_bitmap_d [15:0] $end
-  $var wire 4 {" curr_scan_idx [3:0] $end
-  $var wire 4 |" target_scan_idx [3:0] $end
-  $var wire 2 }" target_core_idx [1:0] $end
-  $var wire 1 ~" found_pending $end
-  $var wire 1 !# found_core $end
-  $var wire 1 "# any_active $end
-  $var wire 1 ## any_pending $end
-  $var wire 4 $# finished_id [3:0] $end
-  $var wire 4 %# coll_id [3:0] $end
+  $var wire 1 {" sys_done_q $end
+  $var wire 4 |" curr_scan_idx [3:0] $end
+  $var wire 4 }" target_scan_idx [3:0] $end
+  $var wire 2 ~" target_core_idx [1:0] $end
+  $var wire 1 !# found_pending $end
+  $var wire 1 "# found_core $end
+  $var wire 1 ## any_active $end
+  $var wire 1 $# any_pending $end
+  $var wire 4 %# finished_id [3:0] $end
+  $var wire 4 &# coll_id [3:0] $end
   $scope module unnamedblk1 $end
-   $var wire 32 &# i [31:0] $end
-  $upscope $end
-  $scope module unnamedblk10 $end
    $var wire 32 '# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk11 $end
+  $scope module unnamedblk10 $end
    $var wire 32 (# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk2 $end
+  $scope module unnamedblk11 $end
    $var wire 32 )# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk3 $end
+  $scope module unnamedblk2 $end
    $var wire 32 *# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk4 $end
+  $scope module unnamedblk3 $end
    $var wire 32 +# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk5 $end
+  $scope module unnamedblk4 $end
    $var wire 32 ,# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk6 $end
-   $var wire 32 -# c [31:0] $end
+  $scope module unnamedblk5 $end
+   $var wire 32 -# i [31:0] $end
   $upscope $end
-  $scope module unnamedblk7 $end
+  $scope module unnamedblk6 $end
    $var wire 32 .# c [31:0] $end
   $upscope $end
+  $scope module unnamedblk7 $end
+   $var wire 32 /# c [31:0] $end
+  $upscope $end
   $scope module unnamedblk8 $end
-   $var wire 32 /# i [31:0] $end
+   $var wire 32 0# i [31:0] $end
   $upscope $end
   $scope module unnamedblk9 $end
-   $var wire 32 0# c [31:0] $end
+   $var wire 32 1# c [31:0] $end
   $upscope $end
  $upscope $end
 $enddefinitions $end
@@ -440,7 +462,7 @@ b00000 '
 b00 (
 0)
 0*
-1+
+0+
 b0000000000000000 ,
 b00000000000000000000000000000000 -
 b0000 .
@@ -560,7 +582,7 @@ b00000 A!
 b00 B!
 0C!
 0D!
-1E!
+0E!
 b0000000000000000 F!
 b00000000000000000000000000000000 G!
 b0000 H!
@@ -708,44 +730,58 @@ b00 w"
 b00 x"
 b0000000000000000 y"
 b0000000000000000 z"
-b0000 {"
+0{"
 b0000 |"
-b00 }"
-0~"
-1!#
-0"#
+b0000 }"
+b00 ~"
+0!#
+1"#
 0##
-b0000 $#
+0$#
 b0000 %#
-b00000000000000000000000000000000 &#
-b00000000000000000000000000010000 '#
+b0000 &#
+b00000000000000000000000000000000 '#
 b00000000000000000000000000010000 (#
-b00000000000000000000000000000000 )#
+b00000000000000000000000000010000 )#
 b00000000000000000000000000000000 *#
-b00000000000000000000000000010000 +#
-b00000000000000000000000000000000 ,#
-b00000000000000000000000000000100 -#
+b00000000000000000000000000000000 +#
+b00000000000000000000000000010000 ,#
+b00000000000000000000000000000000 -#
 b00000000000000000000000000000100 .#
-b00000000000000000000000000010000 /#
-b00000000000000000000000000000100 0#
-b0010000000000000 1#
-b0001000000000000 2#
-b0000100000000000 3#
-b0000010000000000 4#
-b0000001000000000 5#
-b0000000100000000 6#
-b0000000010000000 7#
-b00000000000000000000000000000100 8#
-b00000000000000000000000000010000 9#
-b00000000000000000000000000000010 :#
-b00000000000000000000000001000000 ;#
-b00000000000000000000000000000111 <#
-b00000000000000000000000000000110 =#
-b00000000000000000001000000000000 >#
-b00000000000000000000000000001100 ?#
-b00000000000000000000000100000000 @#
-b00000000000000000000000000001010 A#
-b00000000000000000000000000001000 B#
-b0111111111111111 C#
-b00000001000000000000000000000000 D#
+b00000000000000000000000000000100 /#
+b00000000000000000000000000010000 0#
+b00000000000000000000000000000100 1#
+b0010000000000000 2#
+b0001000000000000 3#
+b0000100000000000 4#
+b0000010000000000 5#
+b0000001000000000 6#
+b0000000100000000 7#
+b0000000010000000 8#
+b00000000000000000000000000000100 9#
+b00000000000000000000000000010000 :#
+b00000000000000000000000000000010 ;#
+b00000000000000000000000001000000 <#
+b00000000000000000000000000000111 =#
+b00000000000000000000000000000110 >#
+b00000000000000000001000000000000 ?#
+b00000000000000000000000000001100 @#
+b00000000000000000000000100000000 A#
+b00000000000000000000000000001010 B#
+b0000 C#
+b0001 D#
+b0010 E#
+b0011 F#
+b0100 G#
+b000000000000 H#
+b000100000000 I#
+b010100000000 J#
+b000000000100 K#
+b000000001000 L#
+b000000001100 M#
+b00000000000000000000000000001000 N#
+b00000000000000000000001000000000 O#
+b00000000000000000000000000100000 P#
+b0111111111111111 Q#
+b00000001000000000000000000000000 R#
 #3

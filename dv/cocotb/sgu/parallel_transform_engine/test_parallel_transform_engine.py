@@ -19,6 +19,7 @@ class PTEngineTester:
         self.dut.local_spheres_i.value = 0
         self.dut.valid_mask_i.value = 0
         self.dut.base_sphere_idx_i.value = 0
+        self.dut.soft_rst_n_i.value = 1
 
     async def reset(self):
         self.dut.rst_n.value = 0

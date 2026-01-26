@@ -136,7 +136,7 @@ async def config_scopu_geometry(axi, env, analyzer):
         cnt = len(spheres)
         await axi.write(
             ADDR_SGU_CONFIG + i * 4,
-            (((sram_row & 0xF) << 6) | (cnt & 0x3F)).to_bytes(4, "little"),
+            (((cnt & 0x3F) << 4) | (sram_row & 0xF)).to_bytes(4, "little"),
         )
 
         # Write Spheres (Geom Base 0x1500)

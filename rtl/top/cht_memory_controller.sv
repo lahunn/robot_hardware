@@ -10,36 +10,32 @@
 
 module cht_memory_controller
   import scopu_pkg::*;
-#(
-  parameter int NUM_BANKS = 8,
-  parameter int N_LANES   = 4,
-  parameter int CHT_DEPTH = 512
-) (
+(
   input  logic            clk,
   input  logic            rst_n,
   input  logic            quu_req_i,
   input  logic            quu_we_i,
   input  logic      [2:0] quu_bank_i,
-  input  logic      [$clog2(CHT_DEPTH)-1:0] quu_addr_i,
+  input  logic      [$clog2(CHT_BANK_DEPTH)-1:0] quu_addr_i,
   input  logic      [7:0] quu_wdata_i,
   output logic            quu_grant_o,
   output logic      [7:0] quu_rdata_o,
-  input  logic      [N_LANES-1:0]      lane_req_i,
-  input  logic [N_LANES-1:0][2:0] lane_bank_i,
-  input  logic [N_LANES-1:0][$clog2(CHT_DEPTH)-1:0] lane_addr_i,
-  output logic      [N_LANES-1:0]      lane_grant_o,
-  output logic [N_LANES-1:0][7:0] lane_rdata_o
+  input  logic      [PARALLELISM-1:0]      lane_req_i,
+  input  logic [PARALLELISM-1:0][2:0] lane_bank_i,
+  input  logic [PARALLELISM-1:0][$clog2(CHT_BANK_DEPTH)-1:0] lane_addr_i,
+  output logic      [PARALLELISM-1:0]      lane_grant_o,
+  output logic [PARALLELISM-1:0][7:0] lane_rdata_o
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [NUM_BANKS-1:0]      bank_en;
-  logic [NUM_BANKS-1:0]      bank_we;
-  logic [NUM_BANKS-1:0][$clog2(CHT_DEPTH)-1:0] bank_addr;
-  logic [NUM_BANKS-1:0][7:0] bank_wdata;
-  logic [NUM_BANKS-1:0][7:0] bank_rdata;
-  logic [N_LANES-1:0][2:0] lane_bank_q;
+  logic [CHT_NUM_BANKS-1:0]      bank_en;
+  logic [CHT_NUM_BANKS-1:0]      bank_we;
+  logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_addr;
+  logic [CHT_NUM_BANKS-1:0][7:0] bank_wdata;
+  logic [CHT_NUM_BANKS-1:0][7:0] bank_rdata;
+  logic [PARALLELISM-1:0][2:0] lane_bank_q;
   logic [2:0]              quu_bank_q;
 
   // =========================================================================
@@ -62,7 +58,7 @@ module cht_memory_controller
     end
 
     // Lane Read Requests (Priority: L0 > L1 > ... > L(N-1))
-    for (int l = 0; l < N_LANES; l++) begin
+    for (int l = 0; l < PARALLELISM; l++) begin
       if (lane_req_i[l] && !bank_en[lane_bank_i[l]]) begin
         bank_en[lane_bank_i[l]]   = 1'b1;
         bank_we[lane_bank_i[l]]   = 1'b0;
@@ -79,9 +75,9 @@ module cht_memory_controller
   // --- grant: lane_grant_o ---
   always_comb begin
     lane_grant_o = '0;
-    for (int l = 0; l < N_LANES; l++) begin
+    for (int l = 0; l < PARALLELISM; l++) begin
       // Logic must match bank_en selection logic to be correct
-      logic [NUM_BANKS-1:0] prev_bank_en;
+      logic [CHT_NUM_BANKS-1:0] prev_bank_en;
       prev_bank_en = '0;
       if (quu_req_i) prev_bank_en[quu_bank_i] = 1'b1;
       for (int m = 0; m < l; m++) begin
@@ -98,10 +94,10 @@ module cht_memory_controller
   // SRAM Banks
   // =========================================================================
   generate
-    for (genvar i = 0; i < NUM_BANKS; i++) begin : gen_cht_banks
+    for (genvar i = 0; i < CHT_NUM_BANKS; i++) begin : gen_cht_banks
       sram_sp #(
         .DATA_WIDTH(8),
-        .DEPTH     (CHT_DEPTH)
+        .DEPTH     (CHT_BANK_DEPTH)
       ) u_bank (
         .clk (clk),
         .ce_n(~bank_en[i]),
@@ -135,7 +131,7 @@ module cht_memory_controller
 
   // --- lane_rdata_o ---
   always_comb begin
-    for (int l = 0; l < N_LANES; l++) begin
+    for (int l = 0; l < PARALLELISM; l++) begin
       lane_rdata_o[l] = bank_rdata[lane_bank_q[l]];
     end
   end

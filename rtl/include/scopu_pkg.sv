@@ -22,28 +22,36 @@ package scopu_pkg;
   localparam int NUM_CDUS = 4;     // Number of CDU cores per S-COPU instance
   localparam int MAX_SPHERES = 64;
   localparam int MAX_LINKS = 16;
+  localparam int MAX_LINKS_URDF = 16;
   localparam int JOINT_DOF = 7;
 
   localparam int SPHERE_IDX_W = $clog2(MAX_SPHERES);
   localparam int LINK_IDX_W = $clog2(MAX_LINKS);
 
+  /* verilator lint_off UNUSEDPARAM */
   localparam int CHT_DEPTH = 4096;
   localparam int CHT_ADDR_W = $clog2(CHT_DEPTH);
 
   localparam int SRAM_WIDTH = 256;
   localparam int OCTREE_ADDR_WIDTH = 10;
+  /* verilator lint_on UNUSEDPARAM */
 
   // -------------------------------------------------------------------------
   // Address Map Constants
   // -------------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [3:0] ADDR_BASE_CSR = 4'h0;
+  /* verilator lint_on UNUSEDPARAM */
   localparam logic [3:0] ADDR_BASE_SGU = 4'h1;
   localparam logic [3:0] ADDR_BASE_CDU = 4'h2;
   localparam logic [3:0] ADDR_BASE_CHT = 4'h3;
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [3:0] ADDR_BASE_SAS = 4'h4;
+  /* verilator lint_on UNUSEDPARAM */
 
   // SGU Offsets
-  localparam logic [11:0] SGU_REG_OFFSET_LLUT = 12'h100;
+  localparam logic [11:0] SGU_REG_OFFSET_LLUT = 12'h000;
+  localparam logic [11:0] SGU_REG_OFFSET_URDF = 12'h100;
   localparam logic [11:0] SGU_REG_OFFSET_GEOM = 12'h500;
 
   // CSR Offsets
@@ -51,6 +59,19 @@ package scopu_pkg;
   localparam logic [11:0] CSR_OFFSET_STATUS        = 12'h004;
   localparam logic [11:0] CSR_OFFSET_COLL_BITMAP   = 12'h008;
   localparam logic [11:0] CSR_OFFSET_MOTION_STATUS = 12'h00C;
+
+  // -------------------------------------------------------------------------
+  // Micro-architectural Parameters
+  // -------------------------------------------------------------------------
+  // To be moved from module parameters to global constants for centralization.
+  localparam int QUU_UPDATE_Q_DEPTH = 4;
+  localparam int CHT_NUM_BANKS = 8;
+  localparam int CHT_BANK_DEPTH = 512;
+  localparam int DEM_DEPTH_PER_CORE = 256;
+  localparam int OCTREE_DEGREE = 8;
+  localparam int FK_INPUT_FIFO_DEPTH = 8;
+  localparam int DISP_COLL_Q_DEPTH = 8;
+  localparam int DISP_NONCOLL_Q_DEPTH = 32;
 
   // -------------------------------------------------------------------------
   // CDU & Octree Parameters
@@ -63,11 +84,6 @@ package scopu_pkg;
   localparam fp16_q214_t OCTREE_STEP_LUT[0:6] = '{16'sd8192, 16'sd4096, 16'sd2048, 16'sd1024, 16'sd512, 16'sd256, 16'sd128};
 
   localparam int VERSION_ID = 32'h0100_0000;
-
-  // Configuration Address Map
-  localparam int ADDR_BASE_SGU = 4'h1;
-  localparam int ADDR_BASE_CDU = 4'h2;
-  localparam int ADDR_BASE_CHT = 4'h3;
 
   // -------------------------------------------------------------------------
   // 3. Shared Enums & Helper Types
@@ -107,8 +123,8 @@ package scopu_pkg;
   } link_param_t;
 
   typedef struct packed {
-    logic [3:0] start_row;
     logic [5:0] count;
+    logic [3:0] start_row;
   } llut_entry_t;
 
   typedef struct packed {

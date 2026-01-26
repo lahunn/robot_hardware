@@ -29,12 +29,11 @@ TEST_DIRS=(
     "dispatcher/dispatcher_unit"
     "dispatcher/sram_asymmetric_fifo"
     "metadata_sram"
-    "mpaccel_top"
+    "mpaccel_basic"
     "predictor/cht_memory_controller"
     "predictor/predictor_subsystem"
     "predictor/spatial_hasher"
     "quu"
-    "s_copu_test"
     "sas_interpolator"
     "sas_scheduler"
     "sgu/fk_engine"
@@ -42,6 +41,9 @@ TEST_DIRS=(
     "sgu/parallel_transform_engine"
     "sgu/sgu_top"
     "sgu/sin_cos_poly"
+    "system/mpaccel_top"
+    "system/s_copu_top"
+    "system/sas_top"
 )
 
 # Colors for output

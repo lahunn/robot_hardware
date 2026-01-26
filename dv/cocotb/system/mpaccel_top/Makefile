@@ -18,3 +18,5 @@ MODULE ?= test_mpaccel_system
 EXTRA_ARGS += --trace --trace-structs
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
+#   - sgu_top
+#   - s_copu_top
