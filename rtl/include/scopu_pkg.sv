@@ -19,7 +19,7 @@ package scopu_pkg;
   // 2. Global Parameters
   // -------------------------------------------------------------------------
   localparam int PARALLELISM = 4;  // P lanes
-  localparam int NUM_CDUS = 4;     // Number of CDU cores per S-COPU instance
+  localparam int NUM_CDUS = 4;  // Number of CDU cores per S-COPU instance
   localparam int MAX_SPHERES = 64;
   localparam int MAX_LINKS = 16;
   localparam int MAX_LINKS_URDF = 16;
@@ -55,9 +55,9 @@ package scopu_pkg;
   localparam logic [11:0] SGU_REG_OFFSET_GEOM = 12'h500;
 
   // CSR Offsets
-  localparam logic [11:0] CSR_OFFSET_CTRL          = 12'h000;
-  localparam logic [11:0] CSR_OFFSET_STATUS        = 12'h004;
-  localparam logic [11:0] CSR_OFFSET_COLL_BITMAP   = 12'h008;
+  localparam logic [11:0] CSR_OFFSET_CTRL = 12'h000;
+  localparam logic [11:0] CSR_OFFSET_STATUS = 12'h004;
+  localparam logic [11:0] CSR_OFFSET_COLL_BITMAP = 12'h008;
   localparam logic [11:0] CSR_OFFSET_MOTION_STATUS = 12'h00C;
 
   // -------------------------------------------------------------------------
@@ -67,7 +67,7 @@ package scopu_pkg;
   localparam int QUU_UPDATE_Q_DEPTH = 4;
   localparam int CHT_NUM_BANKS = 8;
   localparam int CHT_BANK_DEPTH = 512;
-  localparam int DEM_DEPTH_PER_CORE = 1024;
+  localparam int DEM_DEPTH_PER_CORE = 256;
   localparam int DEM_ADDR_W = $clog2(DEM_DEPTH_PER_CORE);
   localparam int OCTREE_DEGREE = 8;
   localparam int FK_INPUT_FIFO_DEPTH = 8;
@@ -82,7 +82,15 @@ package scopu_pkg;
   localparam fp16_q214_t WORLD_SIZE = 16'sd32767;
 
   // Explicitly using unpacked array assignment pattern
-  localparam fp16_q214_t OCTREE_STEP_LUT[0:6] = '{16'sd8192, 16'sd4096, 16'sd2048, 16'sd1024, 16'sd512, 16'sd256, 16'sd128};
+  localparam fp16_q214_t OCTREE_STEP_LUT[0:6] = '{
+      16'sd8192,
+      16'sd4096,
+      16'sd2048,
+      16'sd1024,
+      16'sd512,
+      16'sd256,
+      16'sd128
+  };
 
   localparam int VERSION_ID = 32'h0100_0000;
 
@@ -103,20 +111,18 @@ package scopu_pkg;
   // 4. Data Types & Structs
   // -------------------------------------------------------------------------
 
-  typedef struct packed {
-    fp16_q313_t [JOINT_DOF-1:0] angles;
-  } joint_angles_t;
+  typedef struct packed {fp16_q313_t [JOINT_DOF-1:0] angles;} joint_angles_t;
 
   typedef struct packed {
-    logic [15:0]      motion_id;
-    logic [15:0]      pose_count;
-    joint_angles_t    step_delta;
-    joint_angles_t    start_pose;
+    logic [15:0]   motion_id;
+    logic [15:0]   pose_count;
+    joint_angles_t step_delta;
+    joint_angles_t start_pose;
   } motion_metadata_t;
 
   typedef struct packed {
     logic [4:0]            rot_id;
-    fp16_q214_t            tx,  ty,  tz;
+    fp16_q214_t            tx,          ty, tz;
     logic                  active;
     logic                  is_last;
     axis_t                 axis_type;
@@ -130,19 +136,17 @@ package scopu_pkg;
   } llut_entry_t;
 
   typedef struct packed {
-    fp16_q214_t            tx, ty, tz;
+    fp16_q214_t            tx,      ty, tz;
     logic [LINK_IDX_W-1:0] link_id;
   } pose_min_t;
 
-  typedef struct packed {
-    fp16_q214_t r2, cz, cy, cx;
-  } sgu_local_sphere_t;
+  typedef struct packed {fp16_q214_t r2, cz, cy, cx;} sgu_local_sphere_t;
 
   typedef struct packed {
-    fp16_q214_t            r00, r01, r02;
-    fp16_q214_t            r10, r11, r12;
-    fp16_q214_t            r20, r21, r22;
-    fp16_q214_t            tx,  ty,  tz;
+    fp16_q214_t            r00,      r01, r02;
+    fp16_q214_t            r10,      r11, r12;
+    fp16_q214_t            r20,      r21, r22;
+    fp16_q214_t            tx,       ty,  tz;
     logic [LINK_IDX_W-1:0] link_id;
     logic [3:0]            _padding;
   } pose_t;
@@ -182,7 +186,7 @@ package scopu_pkg;
 
   typedef struct packed {
     logic [DEM_ADDR_W-1:0] node_addr;
-    fp16_q214_t            cx, cy, cz;
+    fp16_q214_t            cx,              cy, cz;
     logic [2:0]            level;
     logic [3:0]            next_child_idx;
     logic [3:0]            popcount_offset;
