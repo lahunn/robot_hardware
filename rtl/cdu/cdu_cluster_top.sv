@@ -28,9 +28,9 @@ module cdu_cluster_top
   output logic              idle_o,
 
   // Environment Config Interface (Broadcasting to all DEMs)
-  input logic                  cfg_we_i,
-  input logic [DEM_ADDR_W-1:0] cfg_addr_i,
-  input logic [23:0]           cfg_data_i
+  input logic                          cfg_we_i,
+  input logic [DEM_ADDR_W-1:0]         cfg_addr_i,
+  input logic [OCT_CFG_DATA_WIDTH-1:0] cfg_data_i
 );
 
   // =========================================================================

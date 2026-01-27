@@ -178,6 +178,8 @@ package scopu_pkg;
     logic [DEM_ADDR_W-1:0] child_base_idx;
   } octree_node_t;
 
+  localparam int OCT_CFG_DATA_WIDTH = $bits(octree_node_t);
+
   typedef struct packed {
     logic [DEM_ADDR_W-1:0] node_addr;
     fp16_q214_t            cx, cy, cz;

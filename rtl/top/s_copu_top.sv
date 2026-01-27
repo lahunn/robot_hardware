@@ -70,7 +70,7 @@ module s_copu_top
   cdu_task_t                          q_coll_wdata;
   logic                               q_coll_full;
   logic                               q_noncoll_we;
-  cdu_task_t   [  PARALLELISM-1:0]    q_noncoll_wdata;
+  cdu_task_t   [PARALLELISM-1:0]      q_noncoll_wdata;
   logic                               q_noncoll_full;
   logic                               predictor_idle;
   logic                               dispatcher_idle;
@@ -86,11 +86,11 @@ module s_copu_top
   logic                               cdu_cluster_idle;
 
   // Predictor -> CHT Memory (Read Ports)
-  logic        [  PARALLELISM-1:0]      pred_lane_req;
-  logic        [  PARALLELISM-1:0][2:0] pred_lane_bank;
-  logic        [  PARALLELISM-1:0][8:0] pred_lane_addr;
-  logic        [  PARALLELISM-1:0]      pred_lane_grant;
-  logic        [  PARALLELISM-1:0][7:0] pred_lane_rdata;
+  logic        [PARALLELISM-1:0]      pred_lane_req;
+  logic        [PARALLELISM-1:0][2:0] pred_lane_bank;
+  logic        [PARALLELISM-1:0][8:0] pred_lane_addr;
+  logic        [PARALLELISM-1:0]      pred_lane_grant;
+  logic        [PARALLELISM-1:0][7:0] pred_lane_rdata;
 
   // QUU -> CHT Memory (RMW Port)
   logic                               quu_req;
@@ -111,7 +111,7 @@ module s_copu_top
   logic                               mux_cht_grant;
 
   // QUU <-> CDU Flow Control
-  logic        [  PARALLELISM-1:0]      quu_lane_ready;
+  logic        [PARALLELISM-1:0]      quu_lane_ready;
 
   // Pulse logic
   logic                               tx_valid_q;
@@ -264,7 +264,7 @@ module s_copu_top
     .q_noncoll_we_i       (q_noncoll_we),
     .q_noncoll_wdata_i    (q_noncoll_wdata),
     .q_noncoll_full_o     (q_noncoll_full),
-    .q_noncoll_prog_full_o(/* unused */),
+    .q_noncoll_prog_full_o(  /* unused */),
     .cdu_ready_i          (cdu_core_ready),
     .cdu_task_o           (cdu_task_data),
     .cdu_valid_o          (cdu_task_valid),
@@ -283,8 +283,8 @@ module s_copu_top
     .result_ready_i(quu_lane_ready),
     .idle_o        (cdu_cluster_idle),
     .cfg_we_i      (cfg_en && cfg_write_en && (cfg_addr[15:12] == ADDR_BASE_CDU)),
-    .cfg_addr_i    (cfg_addr[11:2]),
-    .cfg_data_i    (cfg_wdata[23:0])
+    .cfg_addr_i    (cfg_addr[DEM_ADDR_W+1:2]),
+    .cfg_data_i    (cfg_wdata[OCT_CFG_DATA_WIDTH-1:0])
   );
 
   quu u_quu (

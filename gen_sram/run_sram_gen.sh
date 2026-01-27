@@ -32,7 +32,7 @@ mkdir -p generated_sram/sram_1024x112
 # echo "=========================================="
 # echo "Generating DEM SRAM (256x24)..."
 # echo "=========================================="
-# python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_dem.py
+python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_dem.py
 
 # 5. Run Generator for SGU (16x256)
 # echo ""
@@ -58,11 +58,11 @@ mkdir -p generated_sram/sram_1024x112
 # python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_fk.py
 
 # 8. Run Generator for SAS (1024x112)
-echo ""
-echo "=========================================="
-echo "Generating SAS SRAM (1024x112)..."
-echo "=========================================="
-python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_sas.py
+# echo ""
+# echo "=========================================="
+# echo "Generating SAS SRAM (1024x112)..."
+# echo "=========================================="
+# python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_sas.py
 
 echo ""
 echo "=========================================="

@@ -1,9 +1,9 @@
 # SRAM Configuration for DEM (Distributed Environment Memory)
-# Size: 1024 words x 24 bits
+# Size: 1024 words x 32 bits
 # Technology: FreePDK45
 
 # --- SRAM Specs ---
-word_size = 24
+word_size = 32
 num_words = 1024
 
 # --- Technology ---
@@ -15,8 +15,8 @@ num_r_ports = 0
 num_w_ports = 0
 
 # --- Output ---
-output_path = "generated_sram/sram_1024x24"
-output_name = "sram_1024x24"
+output_path = "generated_sram/sram_1024x32"
+output_name = "sram_1024x32"
 
 # --- Verification & Optimization ---
 # Disable DRC/LVS for speed/compatibility in this environment
