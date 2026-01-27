@@ -90,8 +90,6 @@ module fk_engine
 
   // Matrix Math Signals
   fp16_q214_t s_comb, c_comb;
-  fp16_q214_t [           2:0][2:0] R_axis; // Rotation matrix for the joint axis
-  fp16_q214_t [           2:0][2:0] R_loc;  // Final Local Rotation (R_fixed * R_axis)
   pose_t                            T_operand_left;
   pose_t                            T_next;
 
@@ -388,59 +386,92 @@ module fk_engine
     else T_operand_left = T_acc;
   end
 
-  // 1. Generate R_axis
-  always_comb begin
-    case (cons_param.axis_type)
-      AXIS_X: begin
-        R_axis[0][0] = ONE;  R_axis[0][1] = ZERO;   R_axis[0][2] = ZERO;
-        R_axis[1][0] = ZERO; R_axis[1][1] = c_comb; R_axis[1][2] = -s_comb;
-        R_axis[2][0] = ZERO; R_axis[2][1] = s_comb; R_axis[2][2] = c_comb;
-      end
-      AXIS_Y: begin
-        R_axis[0][0] = c_comb;  R_axis[0][1] = ZERO; R_axis[0][2] = s_comb;
-        R_axis[1][0] = ZERO;    R_axis[1][1] = ONE;  R_axis[1][2] = ZERO;
-        R_axis[2][0] = -s_comb; R_axis[2][1] = ZERO; R_axis[2][2] = c_comb;
-      end
-      AXIS_Z: begin
-        R_axis[0][0] = c_comb; R_axis[0][1] = -s_comb; R_axis[0][2] = ZERO;
-        R_axis[1][0] = s_comb; R_axis[1][1] = c_comb;  R_axis[1][2] = ZERO;
-        R_axis[2][0] = ZERO;   R_axis[2][1] = ZERO;    R_axis[2][2] = ONE;
-      end
-      default: begin
-        R_axis[0][0] = ONE;  R_axis[0][1] = ZERO; R_axis[0][2] = ZERO;
-        R_axis[1][0] = ZERO; R_axis[1][1] = ONE;  R_axis[1][2] = ZERO;
-        R_axis[2][0] = ZERO; R_axis[2][1] = ZERO; R_axis[2][2] = ONE;
-      end
-    endcase
-  end
+  // 1. Decode Inverse Permutation and intermediate T' columns
+  // R_loc = R_fixed * R_axis
+  // T_next.R = T_left.R * R_loc = (T_left.R * R_fixed) * R_axis = T' * R_axis
+  logic [1:0] idx0, idx1, idx2;
+  logic       s0, s1, s2;
+  fp16_q214_t [2:0] Tp0, Tp1, Tp2; // T' columns
+  fp16_q214_t tp_x, tp_y, tp_z;    // R_fixed^-1 * t_local
 
-  // 2. Generate R_loc (R_fixed * R_axis) via Permutation Muxes
   always_comb begin
     perm_info = decode_perm(cons_param.rot_id);
-    for(int r=0; r<3; r++) begin
-      for(int c=0; c<3; c++) begin
-        R_loc[r][c] = (perm_info[r].sign) ? -R_axis[perm_info[r].idx][c] : R_axis[perm_info[r].idx][c];
-      end
+    idx0 = 2'd0; idx1 = 2'd1; idx2 = 2'd2; s0 = 1'b0; s1 = 1'b0; s2 = 1'b0;
+    for(int i=0; i<3; i++) begin
+      if (perm_info[i].idx == 2'd0) begin idx0 = 2'(i); s0 = perm_info[i].sign; end
+      if (perm_info[i].idx == 2'd1) begin idx1 = 2'(i); s1 = perm_info[i].sign; end
+      if (perm_info[i].idx == 2'd2) begin idx2 = 2'(i); s2 = perm_info[i].sign; end
     end
   end
 
-  // 3. Robust Accumulation
   always_comb begin
-    // Translation: T_next.t = T_left.t + T_left.R * t_local
-    T_next.tx = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tx[15]}}, T_operand_left.tx}) + ((fp32_q1616_t'(T_operand_left.r00) * cons_param.tx + fp32_q1616_t'(T_operand_left.r01) * cons_param.ty + fp32_q1616_t'(T_operand_left.r02) * cons_param.tz) >>> 14));
-    T_next.ty = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.ty[15]}}, T_operand_left.ty}) + ((fp32_q1616_t'(T_operand_left.r10) * cons_param.tx + fp32_q1616_t'(T_operand_left.r11) * cons_param.ty + fp32_q1616_t'(T_operand_left.r12) * cons_param.tz) >>> 14));
-    T_next.tz = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tz[15]}}, T_operand_left.tz}) + ((fp32_q1616_t'(T_operand_left.r20) * cons_param.tx + fp32_q1616_t'(T_operand_left.r21) * cons_param.ty + fp32_q1616_t'(T_operand_left.r22) * cons_param.tz) >>> 14));
+    // Tp_col_m = sign_{idx_m} * T_left.col_{idx_m}
+    case(idx0)
+      2'd0: begin Tp0[0] = (s0) ? -T_operand_left.r00 : T_operand_left.r00; Tp0[1] = (s0) ? -T_operand_left.r10 : T_operand_left.r10; Tp0[2] = (s0) ? -T_operand_left.r20 : T_operand_left.r20; end
+      2'd1: begin Tp0[0] = (s0) ? -T_operand_left.r01 : T_operand_left.r01; Tp0[1] = (s0) ? -T_operand_left.r11 : T_operand_left.r11; Tp0[2] = (s0) ? -T_operand_left.r21 : T_operand_left.r21; end
+      default: begin Tp0[0] = (s0) ? -T_operand_left.r02 : T_operand_left.r02; Tp0[1] = (s0) ? -T_operand_left.r12 : T_operand_left.r12; Tp0[2] = (s0) ? -T_operand_left.r22 : T_operand_left.r22; end
+    endcase
+    case(idx1)
+      2'd0: begin Tp1[0] = (s1) ? -T_operand_left.r00 : T_operand_left.r00; Tp1[1] = (s1) ? -T_operand_left.r10 : T_operand_left.r10; Tp1[2] = (s1) ? -T_operand_left.r20 : T_operand_left.r20; end
+      2'd1: begin Tp1[0] = (s1) ? -T_operand_left.r01 : T_operand_left.r01; Tp1[1] = (s1) ? -T_operand_left.r11 : T_operand_left.r11; Tp1[2] = (s1) ? -T_operand_left.r21 : T_operand_left.r21; end
+      default: begin Tp1[0] = (s1) ? -T_operand_left.r02 : T_operand_left.r02; Tp1[1] = (s1) ? -T_operand_left.r12 : T_operand_left.r12; Tp1[2] = (s1) ? -T_operand_left.r22 : T_operand_left.r22; end
+    endcase
+    case(idx2)
+      2'd0: begin Tp2[0] = (s2) ? -T_operand_left.r00 : T_operand_left.r00; Tp2[1] = (s2) ? -T_operand_left.r10 : T_operand_left.r10; Tp2[2] = (s2) ? -T_operand_left.r20 : T_operand_left.r20; end
+      2'd1: begin Tp2[0] = (s2) ? -T_operand_left.r01 : T_operand_left.r01; Tp2[1] = (s2) ? -T_operand_left.r11 : T_operand_left.r11; Tp2[2] = (s2) ? -T_operand_left.r21 : T_operand_left.r21; end
+      default: begin Tp2[0] = (s2) ? -T_operand_left.r02 : T_operand_left.r02; Tp2[1] = (s2) ? -T_operand_left.r12 : T_operand_left.r12; Tp2[2] = (s2) ? -T_operand_left.r22 : T_operand_left.r22; end
+    endcase
 
-    // Rotation: T_next.R = T_left.R * R_loc
-    T_next.r00 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][0] + fp32_q1616_t'(T_operand_left.r01) * R_loc[1][0] + fp32_q1616_t'(T_operand_left.r02) * R_loc[2][0]) >>> 14);
-    T_next.r01 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][1] + fp32_q1616_t'(T_operand_left.r01) * R_loc[1][1] + fp32_q1616_t'(T_operand_left.r02) * R_loc[2][1]) >>> 14);
-    T_next.r02 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][2] + fp32_q1616_t'(T_operand_left.r01) * R_loc[1][2] + fp32_q1616_t'(T_operand_left.r02) * R_loc[2][2]) >>> 14);
-    T_next.r10 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][0] + fp32_q1616_t'(T_operand_left.r11) * R_loc[1][0] + fp32_q1616_t'(T_operand_left.r12) * R_loc[2][0]) >>> 14);
-    T_next.r11 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][1] + fp32_q1616_t'(T_operand_left.r11) * R_loc[1][1] + fp32_q1616_t'(T_operand_left.r12) * R_loc[2][1]) >>> 14);
-    T_next.r12 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][2] + fp32_q1616_t'(T_operand_left.r11) * R_loc[1][2] + fp32_q1616_t'(T_operand_left.r12) * R_loc[2][2]) >>> 14);
-    T_next.r20 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][0] + fp32_q1616_t'(T_operand_left.r21) * R_loc[1][0] + fp32_q1616_t'(T_operand_left.r22) * R_loc[2][0]) >>> 14);
-    T_next.r21 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][1] + fp32_q1616_t'(T_operand_left.r21) * R_loc[1][1] + fp32_q1616_t'(T_operand_left.r22) * R_loc[2][1]) >>> 14);
-    T_next.r22 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][2] + fp32_q1616_t'(T_operand_left.r21) * R_loc[1][2] + fp32_q1616_t'(T_operand_left.r22) * R_loc[2][2]) >>> 14);
+    // tp_m = sign_{idx_m} * t_local_{idx_m}
+    tp_x = (idx0 == 2'd0) ? cons_param.tx : (idx0 == 2'd1) ? cons_param.ty : cons_param.tz; if (s0) tp_x = -tp_x;
+    tp_y = (idx1 == 2'd0) ? cons_param.tx : (idx1 == 2'd1) ? cons_param.ty : cons_param.tz; if (s1) tp_y = -tp_y;
+    tp_z = (idx2 == 2'd0) ? cons_param.tx : (idx2 == 2'd1) ? cons_param.ty : cons_param.tz; if (s2) tp_z = -tp_z;
+  end
+
+  // 2. Sparse Accumulation based on axis_type
+  always_comb begin
+    // Translation: T_next.t = T_left.t + T_left.R * t_local = T_left.t + T' * tp
+    T_next.tx = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tx[15]}}, T_operand_left.tx}) + ((fp32_q1616_t'(Tp0[0]) * tp_x + fp32_q1616_t'(Tp1[0]) * tp_y + fp32_q1616_t'(Tp2[0]) * tp_z) >>> 14));
+    T_next.ty = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.ty[15]}}, T_operand_left.ty}) + ((fp32_q1616_t'(Tp0[1]) * tp_x + fp32_q1616_t'(Tp1[1]) * tp_y + fp32_q1616_t'(Tp2[1]) * tp_z) >>> 14));
+    T_next.tz = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tz[15]}}, T_operand_left.tz}) + ((fp32_q1616_t'(Tp0[2]) * tp_x + fp32_q1616_t'(Tp1[2]) * tp_y + fp32_q1616_t'(Tp2[2]) * tp_z) >>> 14));
+
+    case (cons_param.axis_type)
+      AXIS_X: begin
+        // R_axis = [1 0 0; 0 c -s; 0 s c]
+        T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
+        T_next.r01 = fp16_q214_t'((fp32_q1616_t'(Tp1[0]) * c_comb + fp32_q1616_t'(Tp2[0]) * s_comb) >>> 14);
+        T_next.r11 = fp16_q214_t'((fp32_q1616_t'(Tp1[1]) * c_comb + fp32_q1616_t'(Tp2[1]) * s_comb) >>> 14);
+        T_next.r21 = fp16_q214_t'((fp32_q1616_t'(Tp1[2]) * c_comb + fp32_q1616_t'(Tp2[2]) * s_comb) >>> 14);
+        T_next.r02 = fp16_q214_t'((fp32_q1616_t'(Tp1[0]) * (-fp32_q1616_t'(s_comb)) + fp32_q1616_t'(Tp2[0]) * c_comb) >>> 14);
+        T_next.r12 = fp16_q214_t'((fp32_q1616_t'(Tp1[1]) * (-fp32_q1616_t'(s_comb)) + fp32_q1616_t'(Tp2[1]) * c_comb) >>> 14);
+        T_next.r22 = fp16_q214_t'((fp32_q1616_t'(Tp1[2]) * (-fp32_q1616_t'(s_comb)) + fp32_q1616_t'(Tp2[2]) * c_comb) >>> 14);
+      end
+      AXIS_Y: begin
+        // R_axis = [c 0 s; 0 1 0; -s 0 c]
+        T_next.r00 = fp16_q214_t'((fp32_q1616_t'(Tp0[0]) * c_comb + fp32_q1616_t'(Tp2[0]) * (-fp32_q1616_t'(s_comb))) >>> 14);
+        T_next.r10 = fp16_q214_t'((fp32_q1616_t'(Tp0[1]) * c_comb + fp32_q1616_t'(Tp2[1]) * (-fp32_q1616_t'(s_comb))) >>> 14);
+        T_next.r20 = fp16_q214_t'((fp32_q1616_t'(Tp0[2]) * c_comb + fp32_q1616_t'(Tp2[2]) * (-fp32_q1616_t'(s_comb))) >>> 14);
+        T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
+        T_next.r02 = fp16_q214_t'((fp32_q1616_t'(Tp0[0]) * s_comb + fp32_q1616_t'(Tp2[0]) * c_comb) >>> 14);
+        T_next.r12 = fp16_q214_t'((fp32_q1616_t'(Tp0[1]) * s_comb + fp32_q1616_t'(Tp2[1]) * c_comb) >>> 14);
+        T_next.r22 = fp16_q214_t'((fp32_q1616_t'(Tp0[2]) * s_comb + fp32_q1616_t'(Tp2[2]) * c_comb) >>> 14);
+      end
+      AXIS_Z: begin
+        // R_axis = [c -s 0; s c 0; 0 0 1]
+        T_next.r00 = fp16_q214_t'((fp32_q1616_t'(Tp0[0]) * c_comb + fp32_q1616_t'(Tp1[0]) * s_comb) >>> 14);
+        T_next.r10 = fp16_q214_t'((fp32_q1616_t'(Tp0[1]) * c_comb + fp32_q1616_t'(Tp1[1]) * s_comb) >>> 14);
+        T_next.r20 = fp16_q214_t'((fp32_q1616_t'(Tp0[2]) * c_comb + fp32_q1616_t'(Tp1[2]) * s_comb) >>> 14);
+        T_next.r01 = fp16_q214_t'((fp32_q1616_t'(Tp0[0]) * (-fp32_q1616_t'(s_comb)) + fp32_q1616_t'(Tp1[0]) * c_comb) >>> 14);
+        T_next.r11 = fp16_q214_t'((fp32_q1616_t'(Tp0[1]) * (-fp32_q1616_t'(s_comb)) + fp32_q1616_t'(Tp1[1]) * c_comb) >>> 14);
+        T_next.r21 = fp16_q214_t'((fp32_q1616_t'(Tp0[2]) * (-fp32_q1616_t'(s_comb)) + fp32_q1616_t'(Tp1[2]) * c_comb) >>> 14);
+        T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
+      end
+      default: begin
+        T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
+        T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
+        T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
+      end
+    endcase
 
     T_next.link_id = cons_link_idx;
     T_next._padding = 4'd0;
@@ -452,9 +483,9 @@ module fk_engine
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      T_acc <= '{r00: ONE, r11: ONE, r22: ONE, default: ZERO};
+      T_acc <= '{r00: ONE, r11: ONE, r22: ONE, link_id: '0, _padding: '0, default: ZERO};
     end else if (!soft_rst_n_i) begin
-      T_acc <= '{r00: ONE, r11: ONE, r22: ONE, default: ZERO};
+      T_acc <= '{r00: ONE, r11: ONE, r22: ONE, link_id: '0, _padding: '0, default: ZERO};
     end else if (cons_valid && !pipe_stall) begin
       T_acc <= T_next;
     end
