@@ -15,7 +15,7 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 | :--- | :--- | :--- |
 | **Modules / Instances** | `lower_snake_case` | `my_fifo`, `u_controller` |
 | **Signals / Variables** | `lower_snake_case` | `data_valid`, `packet_count` |
-| **Ports** | `lower_snake_case` + Suffix | `clk_i`, `data_o` |
+| **Ports** | `lower_snake_case` + Suffix | `clk`, `rst_n`, `data_o` |
 | **Parameters** (Tunable) | `UpperCamelCase` | `FifoDepth`, `DataWidth` |
 | **Constants** (Local/Global) | `ALL_CAPS` | `OP_READ`, `MAX_DELAY` |
 | **Macros** | `ALL_CAPS` | `ASSERT_KNOWN(...)` |
@@ -24,7 +24,7 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 | **Enum Values** | `ALL_CAPS` or `UpperCamelCase` | `ST_IDLE`, `StIdle` |
 
 ### 2.1 Standard Suffixes
-*   `_i` : Input
+*   `_i` : Input (Exception: Clock and Reset signals like `clk`, `rst_n`)
 *   `_o` : Output
 *   `_io`: Inout
 *   `_ni` : Active-low Reset Input (e.g., `rst_ni`)
@@ -46,7 +46,7 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 ### 3.2 Modules & Instantiation
 *   **Ports**: Use ANSI style (combined direction and type).
 *   **Instantiation**: **Named mapping only** (`.port(sig)`). No positional mapping.
-    *   Allowed: `.clk_i` (implicit connection if names match).
+    *   Allowed: `.clk` (implicit connection if names match).
     *   *Prohibited*: `.*` (wildcard connection).
 
 ### 3.3 Combinational Logic
@@ -56,9 +56,9 @@ Based on the [lowRISC Verilog Coding Style Guide](https://github.com/lowRISC/sty
 *   **Logic Separation**: Unless variables are tightly coupled (i.e., they change under strictly identical conditions), each variable should be assigned in its own separate `always_comb` block.
 
 ### 3.4 Sequential Logic
-*   Use `always_ff @(posedge clk_i or negedge rst_ni)`.
+*   Use `always_ff @(posedge clk or negedge rst_n)`.
 *   Use **Non-Blocking Assignments** (`<=`).
-*   **Reset**: Asynchronous, Active-Low (`rst_ni`).
+*   **Reset**: Asynchronous, Active-Low (`rst_n`).
 *   Avoid latches. If needed, use `always_latch`.
 *   **Logic Separation**: Similar to combinational logic, unless variables are tightly coupled, each registered signal should be updated in its own separate `always_ff` block.
 
@@ -76,8 +76,8 @@ typedef enum logic [1:0] { StIdle, StActive } state_e;
 state_e state_q, state_d;
 
 // 1. State Register (Sequential)
-always_ff @(posedge clk_i or negedge rst_ni) begin
-  if (!rst_ni) state_q <= StIdle;
+always_ff @(posedge clk or negedge rst_n) begin
+  if (!rst_n) state_q <= StIdle;
   else         state_q <= state_d;
 end
 
