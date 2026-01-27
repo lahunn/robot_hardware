@@ -95,6 +95,9 @@ package scopu_pkg;
     AXIS_FIXED = 2'b11
   } axis_t;
 
+  // Rotation IDs (0-23 cover all 24 right-handed orthogonal orientations)
+  // Software/Testbench will map matrices to these IDs.
+
   // -------------------------------------------------------------------------
   // 4. Data Types & Structs
   // -------------------------------------------------------------------------
@@ -111,9 +114,7 @@ package scopu_pkg;
   } motion_metadata_t;
 
   typedef struct packed {
-    fp16_q214_t            r00, r01, r02;
-    fp16_q214_t            r10, r11, r12;
-    fp16_q214_t            r20, r21, r22;
+    logic [4:0]            rot_id;
     fp16_q214_t            tx,  ty,  tz;
     logic                  active;
     logic                  is_last;

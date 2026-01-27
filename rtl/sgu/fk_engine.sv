@@ -1,9 +1,11 @@
-// Implementation Stage: High-Performance Fully Streaming FK Engine
+// Implementation Stage: Stability Phase A (Compact Storage + Robust Calculation)
 // =============================================================================
 // File: fk_engine.sv
 // Description: Decoupled Streaming FK Architecture with Internal Input FIFO.
 //              - Integrates Pose FIFO (16 depth) to absorb burst inputs.
 //              - Serializes wide input into Trig stream.
+//              - Uses 64-bit compressed URDF storage.
+//              - Uses robust 3x3 matrix multiplication for accumulation.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -31,21 +33,24 @@ module fk_engine
   // =========================================================================
   // Internal Type & Parameter Definitions
   // =========================================================================
+  localparam fp16_q214_t ZERO    = 16'sd0;
+  localparam fp16_q214_t ONE     = 16'sh4000; // Q2.14 1.0
+  localparam fp16_q214_t NEG_ONE = -16'sh4000; // Q2.14 -1.0
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
 
-  // Config Assembly Buffer (224-bit)
-  logic          [         223:0]                 asm_buf;
+  // Config Assembly Buffer (64-bit for compressed struct)
+  logic          [          63:0]                 asm_buf;
   logic          [LINK_IDX_W-1:0]                 sram_wr_addr;
   logic                                           sram_we_n;  // Active low
-  logic          [         223:0]                 sram_wdata;
-  logic          [           2:0]                 word_idx;
+  logic          [          63:0]                 sram_wdata;
+  logic                                           word_sel;   // 0 or 1
 
   // SRAM Interface
   logic                                           sram_re_n;  // Active low
-  logic          [         223:0]                 sram_rdata;
+  logic          [          63:0]                 sram_rdata;
   logic          [LINK_IDX_W-1:0]                 sram_addr;
   logic                                           sram_ce_n;
 
@@ -85,9 +90,17 @@ module fk_engine
 
   // Matrix Math Signals
   fp16_q214_t s_comb, c_comb;
-  fp16_q214_t [           2:0][2:0] R_loc;
+  fp16_q214_t [           2:0][2:0] R_axis; // Rotation matrix for the joint axis
+  fp16_q214_t [           2:0][2:0] R_loc;  // Final Local Rotation (R_fixed * R_axis)
   pose_t                            T_operand_left;
   pose_t                            T_next;
+
+  // Permutation Helpers
+  typedef struct packed {
+    logic [1:0] idx;  // 0, 1, 2
+    logic       sign; // 0=pos, 1=neg
+  } perm_row_t;
+  perm_row_t [2:0] perm_info;
 
   // Output Register Signals
   logic       [LINK_IDX_W-1:0]      out_link_id_reg;
@@ -96,28 +109,51 @@ module fk_engine
   // =========================================================================
   // Helper Functions
   // =========================================================================
-  function automatic link_param_t unpack_link_config(input logic [223:0] raw_packed);
-    logic        [31:0] raw[0:6];
-    link_param_t        p;
-    for (int k = 0; k < 7; k++) raw[k] = raw_packed[k*32+:32];
-    p.r00         = raw[0][31:16];
-    p.r01         = raw[0][15:0];
-    p.r02         = raw[1][31:16];
-    p.r10         = raw[1][15:0];
-    p.r11         = raw[2][31:16];
-    p.r12         = raw[2][15:0];
-    p.r20         = raw[3][31:16];
-    p.r21         = raw[3][15:0];
-    p.r22         = raw[4][31:16];
-    p.tx          = raw[4][15:0];
-    p.ty          = raw[5][31:16];
-    p.tz          = raw[5][15:0];
-    p.active      = raw[6][31];
-    p.is_last     = raw[6][30];
-    p.axis_type   = axis_t'(raw[6][29:28]);
-    p.joint_idx   = raw[6][27:24];
-    p.invert_axis = raw[6][23];
+  function automatic link_param_t unpack_link_config(input logic [63:0] raw);
+    link_param_t p;
+    p.rot_id      = raw[62:58]; // 5 bits
+    p.tx          = raw[57:42]; // 16 bits
+    p.ty          = raw[41:26]; // 16 bits
+    p.tz          = raw[25:10]; // 16 bits
+    p.active      = raw[9];     // 1 bit
+    p.is_last     = raw[8];     // 1 bit
+    p.axis_type   = axis_t'(raw[7:6]); // 2 bits
+    p.joint_idx   = raw[5:2];   // 4 bits
+    p.invert_axis = raw[1];     // 1 bit
     return p;
+  endfunction
+
+  // Helper to decode Rotation ID into Permutation
+  function automatic perm_row_t[2:0] decode_perm(input logic [4:0] rid);
+    perm_row_t[2:0] pi;
+    case (rid)
+      5'd0:  begin pi[0]='{2'd0,0}; pi[1]='{2'd1,0}; pi[2]='{2'd2,0}; end
+      5'd1:  begin pi[0]='{2'd0,0}; pi[1]='{2'd2,1}; pi[2]='{2'd1,0}; end 
+      5'd2:  begin pi[0]='{2'd0,0}; pi[1]='{2'd1,1}; pi[2]='{2'd2,1}; end 
+      5'd3:  begin pi[0]='{2'd0,0}; pi[1]='{2'd2,0}; pi[2]='{2'd1,1}; end 
+      5'd4:  begin pi[0]='{2'd2,0}; pi[1]='{2'd1,0}; pi[2]='{2'd0,1}; end 
+      5'd5:  begin pi[0]='{2'd0,1}; pi[1]='{2'd1,0}; pi[2]='{2'd2,1}; end 
+      5'd6:  begin pi[0]='{2'd2,1}; pi[1]='{2'd1,0}; pi[2]='{2'd0,0}; end 
+      5'd7:  begin pi[0]='{2'd1,1}; pi[1]='{2'd0,0}; pi[2]='{2'd2,0}; end 
+      5'd8:  begin pi[0]='{2'd0,1}; pi[1]='{2'd1,1}; pi[2]='{2'd2,0}; end 
+      5'd9:  begin pi[0]='{2'd1,0}; pi[1]='{2'd0,1}; pi[2]='{2'd2,0}; end 
+      5'd10: begin pi[0]='{2'd1,0}; pi[1]='{2'd0,0}; pi[2]='{2'd2,1}; end 
+      5'd11: begin pi[0]='{2'd2,0}; pi[1]='{2'd1,1}; pi[2]='{2'd0,0}; end 
+      5'd12: begin pi[0]='{2'd0,1}; pi[1]='{2'd2,0}; pi[2]='{2'd1,0}; end 
+      5'd13: begin pi[0]='{2'd1,1}; pi[1]='{2'd0,1}; pi[2]='{2'd2,1}; end 
+      5'd14: begin pi[0]='{2'd2,1}; pi[1]='{2'd1,1}; pi[2]='{2'd0,1}; end 
+      5'd15: begin pi[0]='{2'd0,1}; pi[1]='{2'd2,1}; pi[2]='{2'd1,1}; end 
+      5'd16: begin pi[0]='{2'd1,0}; pi[1]='{2'd2,0}; pi[2]='{2'd0,0}; end 
+      5'd17: begin pi[0]='{2'd2,0}; pi[1]='{2'd0,0}; pi[2]='{2'd1,0}; end 
+      5'd18: begin pi[0]='{2'd1,1}; pi[1]='{2'd2,0}; pi[2]='{2'd0,1}; end 
+      5'd19: begin pi[0]='{2'd2,1}; pi[1]='{2'd0,1}; pi[2]='{2'd1,0}; end
+      5'd20: begin pi[0]='{2'd1,0}; pi[1]='{2'd2,1}; pi[2]='{2'd0,1}; end
+      5'd21: begin pi[0]='{2'd2,0}; pi[1]='{2'd0,1}; pi[2]='{2'd1,1}; end
+      5'd22: begin pi[0]='{2'd1,1}; pi[1]='{2'd2,1}; pi[2]='{2'd0,0}; end
+      5'd23: begin pi[0]='{2'd2,1}; pi[1]='{2'd0,0}; pi[2]='{2'd1,1}; end
+      default: begin pi[0]='{2'd0,0}; pi[1]='{2'd1,0}; pi[2]='{2'd2,0}; end
+    endcase
+    return pi;
   endfunction
 
   // =========================================================================
@@ -191,57 +227,53 @@ module fk_engine
   end
 
   always_comb begin
-    word_idx = cfg_addr_i[4:2];
+    word_sel = cfg_addr_i[2]; 
   end
 
   // =========================================================================
   // Sequential Logic: Config Memory Write
   // =========================================================================
 
-  // --- sram_we_n ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       sram_we_n <= 1'b1;
     end else begin
       sram_we_n <= 1'b1;
       if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-        if (word_idx == 3'd6) sram_we_n <= 1'b0;
+        if (word_sel == 1'b1) sram_we_n <= 1'b0;
       end
     end
   end
 
-  // --- sram_wr_addr ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       sram_wr_addr <= '0;
     end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      if (word_idx == 3'd6) sram_wr_addr <= LINK_IDX_W'((cfg_addr_i - 12'h100) >> 5);
+      if (word_sel == 1'b1) sram_wr_addr <= LINK_IDX_W'((cfg_addr_i - 12'h100) >> 3);
     end
   end
 
-  // --- sram_wdata ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       sram_wdata <= '0;
     end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      if (word_idx == 3'd6) sram_wdata <= {cfg_wdata_i, asm_buf[191:0]};
+      if (word_sel == 1'b1) sram_wdata <= {cfg_wdata_i, asm_buf[31:0]};
     end
   end
 
-  // --- asm_buf ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       asm_buf <= '0;
     end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      asm_buf[word_idx*32+:32] <= cfg_wdata_i;
+      if (word_sel == 1'b0) asm_buf[31:0] <= cfg_wdata_i;
     end
   end
 
   // =========================================================================
-  // SRAM & Sub-modules
+  // Sub-modules
   // =========================================================================
   sram_sp #(
-    .DATA_WIDTH(224),
+    .DATA_WIDTH(64),
     .DEPTH     (MAX_LINKS)
   ) u_urdf_mem (
     .clk (clk),
@@ -285,12 +317,10 @@ module fk_engine
   // Serializer & Pipeline Logic
   // =========================================================================
 
-  // --- fetched_link_idx ---
   always_ff @(posedge clk) begin
     if (!ser_busy || trig_accept) fetched_link_idx <= link_cnt;
   end
 
-  // --- ser_busy ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ser_busy <= 1'b0;
@@ -305,7 +335,6 @@ module fk_engine
     end
   end
 
-  // --- link_cnt ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       link_cnt <= '0;
@@ -324,7 +353,6 @@ module fk_engine
     end
   end
 
-  // --- Pipeline registers ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       pipe_valid    <= 5'd0;
@@ -343,7 +371,7 @@ module fk_engine
   end
 
   // =========================================================================
-  // Trig & Matrix Logic
+  // Trig & Matrix Logic (Robust Generic Accumulation)
   // =========================================================================
 
   always_comb begin
@@ -356,72 +384,64 @@ module fk_engine
 
   always_comb begin
     if (cons_link_idx == LINK_IDX_W'(0))
-      T_operand_left = '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
+      T_operand_left = '{r00: ONE, r11: ONE, r22: ONE, default: ZERO};
     else T_operand_left = T_acc;
   end
 
+  // 1. Generate R_axis
   always_comb begin
     case (cons_param.axis_type)
       AXIS_X: begin
-        R_loc[0][0] = cons_param.r00;
-        R_loc[1][0] = cons_param.r10;
-        R_loc[2][0] = cons_param.r20;
-        R_loc[0][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r01) * c_comb + fp32_q1616_t'(cons_param.r02) * s_comb) >>> 14);
-        R_loc[1][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r11) * c_comb + fp32_q1616_t'(cons_param.r12) * s_comb) >>> 14);
-        R_loc[2][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r21) * c_comb + fp32_q1616_t'(cons_param.r22) * s_comb) >>> 14);
-        R_loc[0][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r02) * c_comb - fp32_q1616_t'(cons_param.r01) * s_comb) >>> 14);
-        R_loc[1][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r12) * c_comb - fp32_q1616_t'(cons_param.r11) * s_comb) >>> 14);
-        R_loc[2][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r22) * c_comb - fp32_q1616_t'(cons_param.r21) * s_comb) >>> 14);
+        R_axis[0][0] = ONE;  R_axis[0][1] = ZERO;   R_axis[0][2] = ZERO;
+        R_axis[1][0] = ZERO; R_axis[1][1] = c_comb; R_axis[1][2] = -s_comb;
+        R_axis[2][0] = ZERO; R_axis[2][1] = s_comb; R_axis[2][2] = c_comb;
       end
       AXIS_Y: begin
-        R_loc[0][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r00) * c_comb - fp32_q1616_t'(cons_param.r02) * s_comb) >>> 14);
-        R_loc[1][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r10) * c_comb - fp32_q1616_t'(cons_param.r12) * s_comb) >>> 14);
-        R_loc[2][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r20) * c_comb - fp32_q1616_t'(cons_param.r22) * s_comb) >>> 14);
-        R_loc[0][1] = cons_param.r01;
-        R_loc[1][1] = cons_param.r11;
-        R_loc[2][1] = cons_param.r21;
-        R_loc[0][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r00) * s_comb + fp32_q1616_t'(cons_param.r02) * c_comb) >>> 14);
-        R_loc[1][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r10) * s_comb + fp32_q1616_t'(cons_param.r12) * c_comb) >>> 14);
-        R_loc[2][2] = fp16_q214_t'((fp32_q1616_t'(cons_param.r20) * s_comb + fp32_q1616_t'(cons_param.r22) * c_comb) >>> 14);
+        R_axis[0][0] = c_comb;  R_axis[0][1] = ZERO; R_axis[0][2] = s_comb;
+        R_axis[1][0] = ZERO;    R_axis[1][1] = ONE;  R_axis[1][2] = ZERO;
+        R_axis[2][0] = -s_comb; R_axis[2][1] = ZERO; R_axis[2][2] = c_comb;
       end
       AXIS_Z: begin
-        R_loc[0][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r00) * c_comb + fp32_q1616_t'(cons_param.r01) * s_comb) >>> 14);
-        R_loc[1][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r10) * c_comb + fp32_q1616_t'(cons_param.r11) * s_comb) >>> 14);
-        R_loc[2][0] = fp16_q214_t'((fp32_q1616_t'(cons_param.r20) * c_comb + fp32_q1616_t'(cons_param.r21) * s_comb) >>> 14);
-        R_loc[0][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r01) * c_comb - fp32_q1616_t'(cons_param.r00) * s_comb) >>> 14);
-        R_loc[1][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r11) * c_comb - fp32_q1616_t'(cons_param.r10) * s_comb) >>> 14);
-        R_loc[2][1] = fp16_q214_t'((fp32_q1616_t'(cons_param.r21) * c_comb - fp32_q1616_t'(cons_param.r20) * s_comb) >>> 14);
-        R_loc[0][2] = cons_param.r02;
-        R_loc[1][2] = cons_param.r12;
-        R_loc[2][2] = cons_param.r22;
+        R_axis[0][0] = c_comb; R_axis[0][1] = -s_comb; R_axis[0][2] = ZERO;
+        R_axis[1][0] = s_comb; R_axis[1][1] = c_comb;  R_axis[1][2] = ZERO;
+        R_axis[2][0] = ZERO;   R_axis[2][1] = ZERO;    R_axis[2][2] = ONE;
       end
       default: begin
-        R_loc[0][0] = cons_param.r00;
-        R_loc[0][1] = cons_param.r01;
-        R_loc[0][2] = cons_param.r02;
-        R_loc[1][0] = cons_param.r10;
-        R_loc[1][1] = cons_param.r11;
-        R_loc[1][2] = cons_param.r12;
-        R_loc[2][0] = cons_param.r20;
-        R_loc[2][1] = cons_param.r21;
-        R_loc[2][2] = cons_param.r22;
+        R_axis[0][0] = ONE;  R_axis[0][1] = ZERO; R_axis[0][2] = ZERO;
+        R_axis[1][0] = ZERO; R_axis[1][1] = ONE;  R_axis[1][2] = ZERO;
+        R_axis[2][0] = ZERO; R_axis[2][1] = ZERO; R_axis[2][2] = ONE;
       end
     endcase
   end
 
+  // 2. Generate R_loc (R_fixed * R_axis) via Permutation Muxes
   always_comb begin
+    perm_info = decode_perm(cons_param.rot_id);
+    for(int r=0; r<3; r++) begin
+      for(int c=0; c<3; c++) begin
+        R_loc[r][c] = (perm_info[r].sign) ? -R_axis[perm_info[r].idx][c] : R_axis[perm_info[r].idx][c];
+      end
+    end
+  end
+
+  // 3. Robust Accumulation
+  always_comb begin
+    // Translation: T_next.t = T_left.t + T_left.R * t_local
+    T_next.tx = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tx[15]}}, T_operand_left.tx}) + ((fp32_q1616_t'(T_operand_left.r00) * cons_param.tx + fp32_q1616_t'(T_operand_left.r01) * cons_param.ty + fp32_q1616_t'(T_operand_left.r02) * cons_param.tz) >>> 14));
+    T_next.ty = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.ty[15]}}, T_operand_left.ty}) + ((fp32_q1616_t'(T_operand_left.r10) * cons_param.tx + fp32_q1616_t'(T_operand_left.r11) * cons_param.ty + fp32_q1616_t'(T_operand_left.r12) * cons_param.tz) >>> 14));
+    T_next.tz = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tz[15]}}, T_operand_left.tz}) + ((fp32_q1616_t'(T_operand_left.r20) * cons_param.tx + fp32_q1616_t'(T_operand_left.r21) * cons_param.ty + fp32_q1616_t'(T_operand_left.r22) * cons_param.tz) >>> 14));
+
+    // Rotation: T_next.R = T_left.R * R_loc
     T_next.r00 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][0] + fp32_q1616_t'(T_operand_left.r01) * R_loc[1][0] + fp32_q1616_t'(T_operand_left.r02) * R_loc[2][0]) >>> 14);
     T_next.r01 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][1] + fp32_q1616_t'(T_operand_left.r01) * R_loc[1][1] + fp32_q1616_t'(T_operand_left.r02) * R_loc[2][1]) >>> 14);
     T_next.r02 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r00) * R_loc[0][2] + fp32_q1616_t'(T_operand_left.r01) * R_loc[1][2] + fp32_q1616_t'(T_operand_left.r02) * R_loc[2][2]) >>> 14);
-    T_next.tx = fp16_q214_t'(fp32_q1616_t'(T_operand_left.tx) + ((fp32_q1616_t'(T_operand_left.r00) * cons_param.tx + fp32_q1616_t'(T_operand_left.r01) * cons_param.ty + fp32_q1616_t'(T_operand_left.r02) * cons_param.tz) >>> 14));
     T_next.r10 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][0] + fp32_q1616_t'(T_operand_left.r11) * R_loc[1][0] + fp32_q1616_t'(T_operand_left.r12) * R_loc[2][0]) >>> 14);
     T_next.r11 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][1] + fp32_q1616_t'(T_operand_left.r11) * R_loc[1][1] + fp32_q1616_t'(T_operand_left.r12) * R_loc[2][1]) >>> 14);
     T_next.r12 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r10) * R_loc[0][2] + fp32_q1616_t'(T_operand_left.r11) * R_loc[1][2] + fp32_q1616_t'(T_operand_left.r12) * R_loc[2][2]) >>> 14);
-    T_next.ty = fp16_q214_t'(fp32_q1616_t'(T_operand_left.ty) + ((fp32_q1616_t'(T_operand_left.r10) * cons_param.tx + fp32_q1616_t'(T_operand_left.r11) * cons_param.ty + fp32_q1616_t'(T_operand_left.r12) * cons_param.tz) >>> 14));
     T_next.r20 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][0] + fp32_q1616_t'(T_operand_left.r21) * R_loc[1][0] + fp32_q1616_t'(T_operand_left.r22) * R_loc[2][0]) >>> 14);
     T_next.r21 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][1] + fp32_q1616_t'(T_operand_left.r21) * R_loc[1][1] + fp32_q1616_t'(T_operand_left.r22) * R_loc[2][1]) >>> 14);
     T_next.r22 = fp16_q214_t'((fp32_q1616_t'(T_operand_left.r20) * R_loc[0][2] + fp32_q1616_t'(T_operand_left.r21) * R_loc[1][2] + fp32_q1616_t'(T_operand_left.r22) * R_loc[2][2]) >>> 14);
-    T_next.tz = fp16_q214_t'(fp32_q1616_t'(T_operand_left.tz) + ((fp32_q1616_t'(T_operand_left.r20) * cons_param.tx + fp32_q1616_t'(T_operand_left.r21) * cons_param.ty + fp32_q1616_t'(T_operand_left.r22) * cons_param.tz) >>> 14));
+
     T_next.link_id = cons_link_idx;
     T_next._padding = 4'd0;
   end
@@ -430,18 +450,16 @@ module fk_engine
   // Accumulator Update
   // =========================================================================
 
-  // --- T_acc ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      T_acc <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
+      T_acc <= '{r00: ONE, r11: ONE, r22: ONE, default: ZERO};
     end else if (!soft_rst_n_i) begin
-      T_acc <= '{r00: 16'sh4000, r11: 16'sh4000, r22: 16'sh4000, default: '0};
+      T_acc <= '{r00: ONE, r11: ONE, r22: ONE, default: ZERO};
     end else if (cons_valid && !pipe_stall) begin
       T_acc <= T_next;
     end
   end
 
-  // --- acc_valid ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       acc_valid <= 1'b0;
@@ -456,7 +474,6 @@ module fk_engine
     end
   end
 
-  // --- out_link_id_reg ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       out_link_id_reg <= '0;
@@ -467,7 +484,6 @@ module fk_engine
     end
   end
 
-  // --- out_last_link_reg ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       out_last_link_reg <= 1'b0;

@@ -16,13 +16,13 @@ module parallel_transform_engine
   input logic soft_rst_n_i,
 
   // Input Interface
-  input  logic                     valid_i,
-  input  logic                     ready_i,
-  output logic                     ready_o,           // Upstream backpressure
-  input  pose_t                    pose_i,
-  input  logic  [           255:0] local_spheres_i,   // 4x 64-bit {r2, cz, cy, cx}
-  input  logic  [ PARALLELISM-1:0] valid_mask_i,
-  input  logic  [SPHERE_IDX_W-1:0] base_sphere_idx_i,
+  input  logic                       valid_i,
+  input  logic                       ready_i,
+  output logic                       ready_o,           // Upstream backpressure
+  input  pose_t                      pose_i,
+  input  logic  [PARALLELISM*64-1:0] local_spheres_i,   // 4x 64-bit {r2, cz, cy, cx}
+  input  logic  [   PARALLELISM-1:0] valid_mask_i,
+  input  logic  [  SPHERE_IDX_W-1:0] base_sphere_idx_i,
 
   // Output Interface
   output logic                          valid_o,
