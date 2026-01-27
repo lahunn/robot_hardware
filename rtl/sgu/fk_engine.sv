@@ -81,28 +81,28 @@ module fk_engine
     logic [1:0] idx;   // 0, 1, 2
     logic       sign;  // 0=pos, 1=neg
   } perm_row_t;
-  perm_row_t [           2:0] perm_info;
+  perm_row_t [2:0] perm_info;
 
   typedef struct packed {
     perm_row_t [2:0] perm_info;
-    logic [1:0] idx0, idx1, idx2;
-    logic       s0, s1, s2;
+    logic [1:0]      idx0,      idx1, idx2;
+    logic            s0,        s1,   s2;
   } ctrl_decoded_t;
 
-  ctrl_decoded_t [           4:0] pipe_decoded;
+  ctrl_decoded_t [4:0] pipe_decoded;
 
   // Trig Unit Signals
   logic signed [15:0] trig_s_out, trig_c_out;
-  logic                         trig_ready_out;
-  logic                         trig_valid_out;
+  logic                           trig_ready_out;
+  logic                           trig_valid_out;
 
   // Consumer/Matrix Signals
-  link_param_t                  cons_param;
-  ctrl_decoded_t                cons_decoded;
-  logic                         cons_valid;
-  logic        [LINK_IDX_W-1:0] cons_link_idx;
-  pose_t                        T_acc;
-  logic                         acc_valid;
+  link_param_t                    cons_param;
+  ctrl_decoded_t                  cons_decoded;
+  logic                           cons_valid;
+  logic          [LINK_IDX_W-1:0] cons_link_idx;
+  pose_t                          T_acc;
+  logic                           acc_valid;
 
   // Matrix Math Signals
   fp16_q214_t s_comb, c_comb;
@@ -117,12 +117,12 @@ module fk_engine
 
   fp32_q1616_t [5:0] rot_op_cos, rot_op_sin;
   fp32_q1616_t [5:0] rot_prod_cos, rot_prod_sin;
-  fp16_q214_t  [5:0] rot_res;
-  fp32_q1616_t [8:0] trans_prod;
+  fp16_q214_t  [           5:0] rot_res;
+  fp32_q1616_t [           8:0] trans_prod;
 
   // Output Register Signals
-  logic      [LINK_IDX_W-1:0] out_link_id_reg;
-  logic                       out_last_link_reg;
+  logic        [LINK_IDX_W-1:0] out_link_id_reg;
+  logic                         out_last_link_reg;
 
   // =========================================================================
   // Helper Functions
@@ -275,16 +275,29 @@ module fk_engine
   endfunction
 
   function automatic ctrl_decoded_t resolve_perm_ctrl(input logic [4:0] rid);
-    ctrl_decoded_t d;
-    perm_row_t [2:0] pi;
-    pi = decode_perm(rid);
+    ctrl_decoded_t       d;
+    perm_row_t     [2:0] pi;
+    pi          = decode_perm(rid);
     d.perm_info = pi;
-    d.idx0 = 2'd0; d.idx1 = 2'd1; d.idx2 = 2'd2;
-    d.s0 = 1'b0; d.s1 = 1'b0; d.s2 = 1'b0;
+    d.idx0      = 2'd0;
+    d.idx1      = 2'd1;
+    d.idx2      = 2'd2;
+    d.s0        = 1'b0;
+    d.s1        = 1'b0;
+    d.s2        = 1'b0;
     for (int i = 0; i < 3; i++) begin
-      if (pi[i].idx == 2'd0) begin d.idx0 = 2'(i); d.s0 = pi[i].sign; end
-      if (pi[i].idx == 2'd1) begin d.idx1 = 2'(i); d.s1 = pi[i].sign; end
-      if (pi[i].idx == 2'd2) begin d.idx2 = 2'(i); d.s2 = pi[i].sign; end
+      if (pi[i].idx == 2'd0) begin
+        d.idx0 = 2'(i);
+        d.s0   = pi[i].sign;
+      end
+      if (pi[i].idx == 2'd1) begin
+        d.idx1 = 2'(i);
+        d.s1   = pi[i].sign;
+      end
+      if (pi[i].idx == 2'd2) begin
+        d.idx2 = 2'(i);
+        d.s2   = pi[i].sign;
+      end
     end
     return d;
   endfunction
@@ -499,9 +512,9 @@ module fk_engine
       pipe_param    <= '{default: '0};
       pipe_decoded  <= '{default: '0};
     end else if (!pipe_stall) begin
-      pipe_valid    <= {pipe_valid[3:0], trig_accept};
-      pipe_link_idx <= {pipe_link_idx[3:0], fetched_link_idx};
-      pipe_param[0] <= fetched_param;
+      pipe_valid      <= {pipe_valid[3:0], trig_accept};
+      pipe_link_idx   <= {pipe_link_idx[3:0], fetched_link_idx};
+      pipe_param[0]   <= fetched_param;
       pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
       for (int k = 1; k < 5; k++) begin
         pipe_param[k]   <= pipe_param[k-1];
@@ -523,7 +536,8 @@ module fk_engine
   end
 
   always_comb begin
-    if (cons_link_idx == LINK_IDX_W'(0)) T_operand_left = '{r00: ONE, r11: ONE, r22: ONE, default: ZERO};
+    if (cons_link_idx == LINK_IDX_W'(0))
+      T_operand_left = '{r00: ONE, r11: ONE, r22: ONE, link_id: '0, _padding: '0, default: ZERO};
     else T_operand_left = T_acc;
   end
 

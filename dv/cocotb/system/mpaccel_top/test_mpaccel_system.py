@@ -14,11 +14,14 @@ from cocotbext.axi import AxiLiteBus, AxiLiteMaster
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../"))
 sys.path.append(os.path.join(PROJECT_ROOT, "dv/cocotb/model"))
 sys.path.append(os.path.join(PROJECT_ROOT, "scripts"))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'common')))
+
 
 # Import Reference Model
 try:
     from scopu_ref_model import SCopuRefModel
     from gen_scopu_octree import generate_octree
+    from utils import matrix_to_rot_id
 except ImportError:
     SCopuRefModel = None
     pass
@@ -77,82 +80,90 @@ def get_matrix(pos, quat):
 
 
 async def config_scopu_geometry(axi, env, analyzer):
-    """Configure S-COPU SGU with robot geometry (Ported from test_s_copu.py)"""
+    """Configure S-COPU SGU with robot geometry (Corrected to match RTL)"""
     import pybullet as p
 
-    # Needs PyBullet to get Kinematic Chain/Transforms
     robot_id = env.robotId
-    local_spheres = analyzer.get_link_spheres_info()
-    joints = range(8)  # Assuming 8 joints (7 DoF robot + fixed base/flange?)
-    # Adjust range based on robot. iiwa has 7 active joints. logic iterates 0..7.
+    local_spheres_info = analyzer.get_link_spheres_info()
+    all_chain_joints = list(range(8))
 
-    base = p.getBasePositionAndOrientation(robot_id, physicsClientId=env.physics_client)
-    T_prev = get_matrix(base[0], base[1])
-    sram_row = 0
+    current_sram_row = 0
 
-    for i, j_idx in enumerate(joints):
+    base_state = p.getBasePositionAndOrientation(robot_id, physicsClientId=env.physics_client)
+    T_prev_world = get_matrix(base_state[0], base_state[1])
+
+    for i, j_idx in enumerate(all_chain_joints):
         info = p.getJointInfo(robot_id, j_idx, physicsClientId=env.physics_client)
-        link = info[12].decode("utf-8")
-        ls = p.getLinkState(robot_id, j_idx, physicsClientId=env.physics_client)
-        T_curr = get_matrix(ls[4], ls[5])
-        T_rel = np.linalg.inv(T_prev) @ T_curr
+        j_type = info[2]
+        link_name = info[12].decode("utf-8")
 
-        # Axis mapping
-        ax = info[13]
-        axis_type = 3
-        if info[2] == p.JOINT_REVOLUTE:
-            if abs(ax[0] - 1) < 0.01:
-                axis_type = 0
-            elif abs(ax[1] - 1) < 0.01:
-                axis_type = 1
-            else:
-                axis_type = 2
+        ls = p.getLinkState(robot_id, j_idx, physicsClientId=env.physics_client)
+        T_curr_world = get_matrix(ls[4], ls[5])
+        T_rel = np.linalg.inv(T_prev_world) @ T_curr_world
+
+        # Axis Info
+        axis = info[13]
+        axis_type = 3  # Fixed Default
+        invert_axis = 0
+        if j_type == p.JOINT_REVOLUTE:
+            axis_tuple = tuple(int(round(a)) for a in axis)
+            if axis_tuple == (1, 0, 0): axis_type = 0
+            elif axis_tuple == (-1, 0, 0): axis_type = 0; invert_axis = 1
+            elif axis_tuple == (0, 1, 0): axis_type = 1
+            elif axis_tuple == (0, -1, 0): axis_type = 1; invert_axis = 1
+            elif axis_tuple == (0, 0, 1): axis_type = 2
+            elif axis_tuple == (0, 0, -1): axis_type = 2; invert_axis = 1
 
         R, t = T_rel[:3, :3], T_rel[:3, 3]
-        rf = [float_to_q214(x) for x in R.flatten()]
-        tf = [float_to_q214(x) for x in t]
-        is_last = i == 7
-        input_idx = env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
+        rot_id = matrix_to_rot_id(R)
 
-        # Pack link parameters (7 words)
-        words = [
-            (rf[0] << 16) | rf[1],
-            (rf[2] << 16) | rf[3],
-            (rf[4] << 16) | rf[5],
-            (rf[6] << 16) | rf[7],
-            (rf[8] << 16) | (tf[0] & 0xFFFF),
-            (tf[1] << 16) | (tf[2] & 0xFFFF),
-            (1 << 31) | (int(is_last) << 30) | (axis_type << 28) | (input_idx << 24),
-        ]
+        tx_f = float_to_q214(t[0])
+        ty_f = float_to_q214(t[1])
+        tz_f = float_to_q214(t[2])
 
-        # Write Link Params (Base + 0x100 + i*32)
-        for w, val in enumerate(words):
-            await axi.write(
-                ADDR_SGU_CONFIG + 0x100 + i * 32 + w * 4, val.to_bytes(4, "little")
-            )
+        joint_input_idx = env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
+        is_last = i == (len(all_chain_joints) - 1)
+        active = 1
 
-        # Write LUT Entry (Base + i*4)
-        spheres = local_spheres.get(link, [])
+        raw_val = (
+            (rot_id << 58) |
+            ((tx_f & 0xFFFF) << 42) |
+            ((ty_f & 0xFFFF) << 26) |
+            ((tz_f & 0xFFFF) << 10) |
+            (active << 9) |
+            (int(is_last) << 8) |
+            (axis_type << 6) |
+            (joint_input_idx << 2) |
+            (invert_axis << 1)
+        )
+
+        w0 = raw_val & 0xFFFFFFFF
+        w1 = (raw_val >> 32) & 0xFFFFFFFF
+
+        # Write Link Params (Base + 0x100 + i*8)
+        await axi.write(ADDR_SGU_CONFIG + 0x100 + i * 8, w0.to_bytes(4, "little"))
+        await axi.write(ADDR_SGU_CONFIG + 0x100 + i * 8 + 4, w1.to_bytes(4, "little"))
+
+        # LLUT Entry
+        spheres = local_spheres_info.get(link_name, [])
         cnt = len(spheres)
         await axi.write(
             ADDR_SGU_CONFIG + i * 4,
-            (((cnt & 0x3F) << 4) | (sram_row & 0xF)).to_bytes(4, "little"),
+            (((cnt & 0x3F) << 4) | (current_sram_row & 0xF)).to_bytes(4, "little"),
         )
 
-        # Write Spheres (Geom Base 0x1500)
+        # Spheres Geom
         for si, s in enumerate(spheres):
-            row = sram_row + (si // 4)
+            row = current_sram_row + (si // 4)
             lane = si % 4
-            d = [float_to_q214(x) for x in s]  # cx, cy, cz, r
+            d = [float_to_q214(x) for x in s]
             r2 = float_to_q214(s[3] ** 2)
             addr = ADDR_SGU_GEOM + row * 32 + lane * 8
-            # Word 0: {cy, cx}
             await axi.write(addr, ((d[1] << 16) | d[0]).to_bytes(4, "little"))
-            # Word 1: {r2, cz}
             await axi.write(addr + 4, ((r2 << 16) | d[2]).to_bytes(4, "little"))
 
-        sram_row += (cnt + 3) // 4
-        T_prev = T_curr
+        current_sram_row += (cnt + 3) // 4
+        T_prev_world = T_curr_world
 
 
 async def pack_sas_task(axi, ram_base, motion_id, pose_count, start_pose, step_delta):

@@ -29,9 +29,9 @@ module cdu_core
   input  logic        result_ready_i,
 
   // DEM Interface (SRAM)
-  output logic         [7:0] dem_addr_o,
-  output logic               dem_re_o,
-  input  octree_node_t       dem_rdata_i
+  output logic         [DEM_ADDR_W-1:0] dem_addr_o,
+  output logic                          dem_re_o,
+  input  octree_node_t                  dem_rdata_i
 );
 
   // =========================================================================
@@ -199,7 +199,7 @@ module cdu_core
       case (state)
         S_INIT_ROOT: begin
           curr <= '{
-              node_addr: 8'h0,
+              node_addr: '0,
               cx: 16'sd0,
               cy: 16'sd0,
               cz: 16'sd0,
@@ -217,7 +217,7 @@ module cdu_core
           curr.next_child_idx <= curr.next_child_idx + 4'd1;
         end
         S_DESCEND: begin
-          curr.node_addr       <= curr.node_data.child_base_idx + 8'(curr.popcount_offset - 4'd1);
+          curr.node_addr       <= curr.node_data.child_base_idx + DEM_ADDR_W'(curr.popcount_offset - 4'd1);
           curr.cx              <= get_center_off(curr.cx, curr.level, last_child_idx[0]);
           curr.cy              <= get_center_off(curr.cy, curr.level, last_child_idx[1]);
           curr.cz              <= get_center_off(curr.cz, curr.level, last_child_idx[2]);

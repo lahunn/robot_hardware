@@ -28,9 +28,9 @@ module cdu_cluster_top
   output logic              idle_o,
 
   // Environment Config Interface (Broadcasting to all DEMs)
-  input logic        cfg_we_i,
-  input logic [ 7:0] cfg_addr_i,
-  input logic [23:0] cfg_data_i
+  input logic                  cfg_we_i,
+  input logic [DEM_ADDR_W-1:0] cfg_addr_i,
+  input logic [23:0]           cfg_data_i
 );
 
   // =========================================================================
@@ -41,9 +41,9 @@ module cdu_cluster_top
   logic         [NUM_CDUS-1:0] core_result_ready;
 
   // DEM Interface for each core
-  logic         [7:0] dem_addr          [NUM_CDUS];
-  logic         [NUM_CDUS-1:0] dem_re;
-  octree_node_t       dem_rdata         [NUM_CDUS];
+  logic [DEM_ADDR_W-1:0] dem_addr  [NUM_CDUS];
+  logic [NUM_CDUS-1:0]   dem_re;
+  octree_node_t          dem_rdata [NUM_CDUS];
 
   // =========================================================================
   // Combinational Assignments

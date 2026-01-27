@@ -283,7 +283,7 @@ module s_copu_top
     .result_ready_i(quu_lane_ready),
     .idle_o        (cdu_cluster_idle),
     .cfg_we_i      (cfg_en && cfg_write_en && (cfg_addr[15:12] == ADDR_BASE_CDU)),
-    .cfg_addr_i    (cfg_addr[9:2]),
+    .cfg_addr_i    (cfg_addr[11:2]),
     .cfg_data_i    (cfg_wdata[23:0])
   );
 

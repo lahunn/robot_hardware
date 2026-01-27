@@ -4,7 +4,7 @@
 // Description: Wrapper for CDU Distributed Environment Memory (DEM).
 // Project: S-COPU Hardware Accelerator
 // Notes:
-// - 24-bit wide, 256-depth synchronous SRAM.
+// - 24-bit wide, 1024-depth synchronous SRAM.
 // - 1 cycle read latency.
 // =============================================================================
 

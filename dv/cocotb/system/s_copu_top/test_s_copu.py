@@ -19,11 +19,16 @@ project_root = os.path.abspath(
 )
 sys.path.append(project_root)
 sys.path.append(os.path.join(project_root, "scripts"))
+sys.path.append(
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "common"))
+)
+
 
 try:
     from trace_generation.core.robot.environment import RobotEnv
     from trace_generation.core.robot.sphere_analyzer import RobotSphereAnalyzer
     from gen_scopu_octree import generate_octree, get_occupied_voxels
+    from utils import matrix_to_rot_id
     import pybullet as p
     import torch
 except ImportError:
@@ -118,8 +123,8 @@ async def pack_and_send_pose(dut, q_fixed):
 
     # Wait for ready handshake
     while True:
-        await RisingEdge(dut.clk)
-        if dut.rx_ready.value:
+        await RisingEdge(self.dut.clk)
+        if self.dut.rx_ready.value:
             break
 
     dut.rx_valid.value = 0
@@ -152,7 +157,7 @@ async def setup_system(dut):
     """Initializes clock, reset, and configures HW with Octree/SGU data."""
     dut._log.info("Setting up system...")
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-    axi = GenericBusDriver(dut)
+    bus = GenericBusDriver(dut)
 
     # Reset
     dut.rst_n.value = 0
@@ -165,7 +170,7 @@ async def setup_system(dut):
         analyzer = RobotSphereAnalyzer("iiwa")
     except Exception as e:
         dut._log.warning(f"Skipping PyBullet dependent setup: {e}")
-        return axi, None, None, None
+        return bus, None, None, None
 
     # Config Hardware
     dut._log.info("Configuring Hardware...")
@@ -175,78 +180,108 @@ async def setup_system(dut):
 
     # Load Octree
     for i, val_str in enumerate(octree_data):
-        await axi.write(REG_OCTREE_BASE + i * 4, int(val_str, 16))
+        await bus.write(REG_OCTREE_BASE + i * 4, int(val_str, 16))
 
     # Configure SGU
     robot_id = env.robotId
-    local_spheres = analyzer.get_link_spheres_info()
-    joints = range(8)
+    local_spheres_info = analyzer.get_link_spheres_info()
+    all_chain_joints = list(range(8))
+    current_sram_row = 0
 
-    base = p.getBasePositionAndOrientation(robot_id, physicsClientId=env.physics_client)
-    T_prev = get_matrix(base[0], base[1])
-    sram_row = 0
+    base_state = p.getBasePositionAndOrientation(
+        robot_id, physicsClientId=env.physics_client
+    )
+    T_prev_world = get_matrix(base_state[0], base_state[1])
 
-    for i, j_idx in enumerate(joints):
+    for i, j_idx in enumerate(all_chain_joints):
         info = p.getJointInfo(robot_id, j_idx, physicsClientId=env.physics_client)
-        link = info[12].decode("utf-8")
-        ls = p.getLinkState(robot_id, j_idx, physicsClientId=env.physics_client)
-        T_curr = get_matrix(ls[4], ls[5])
-        T_rel = np.linalg.inv(T_prev) @ T_curr
+        j_type = info[2]
+        link_name = info[12].decode("utf-8")
 
-        # Axis mapping
-        ax = info[13]
-        axis_type = 3
-        if info[2] == p.JOINT_REVOLUTE:
-            if abs(ax[0] - 1) < 0.01:
+        ls = p.getLinkState(robot_id, j_idx, physicsClientId=env.physics_client)
+        T_curr_world = get_matrix(ls[4], ls[5])
+        T_rel = np.linalg.inv(T_prev_world) @ T_curr_world
+
+        # Axis Info
+        axis = info[13]
+        axis_type = 3  # Fixed Default
+        invert_axis = 0
+        if j_type == p.JOINT_REVOLUTE:
+            axis_tuple = tuple(int(round(a)) for a in axis)
+            if axis_tuple == (1, 0, 0):
                 axis_type = 0
-            elif abs(ax[1] - 1) < 0.01:
+            elif axis_tuple == (-1, 0, 0):
+                axis_type = 0
+                invert_axis = 1
+            elif axis_tuple == (0, 1, 0):
                 axis_type = 1
-            else:
+            elif axis_tuple == (0, -1, 0):
+                axis_type = 1
+                invert_axis = 1
+            elif axis_tuple == (0, 0, 1):
                 axis_type = 2
+            elif axis_tuple == (0, 0, -1):
+                axis_type = 2
+                invert_axis = 1
 
         R, t = T_rel[:3, :3], T_rel[:3, 3]
-        rf = [float_to_q214(x) for x in R.flatten()]
-        tf = [float_to_q214(x) for x in t]
-        is_last = i == 7
-        input_idx = env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
+        rot_id = matrix_to_rot_id(R)
 
-        words = [
-            (rf[0] << 16) | rf[1],
-            (rf[2] << 16) | rf[3],
-            (rf[4] << 16) | rf[5],
-            (rf[6] << 16) | rf[7],
-            (rf[8] << 16) | (tf[0] & 0xFFFF),
-            (tf[1] << 16) | (tf[2] & 0xFFFF),
-            (1 << 31) | (int(is_last) << 30) | (axis_type << 28) | (input_idx << 24),
-        ]
+        tx_f = float_to_q214(t[0])
+        ty_f = float_to_q214(t[1])
+        tz_f = float_to_q214(t[2])
 
-        for w, val in enumerate(words):
-            await axi.write(REG_SGU_CONFIG + 0x100 + i * 32 + w * 4, val)
+        joint_input_idx = (
+            env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
+        )
+        is_last = i == (len(all_chain_joints) - 1)
+        active = 1
 
-        spheres = local_spheres.get(link, [])
+        raw_val = (
+            (rot_id << 58)
+            | ((tx_f & 0xFFFF) << 42)
+            | ((ty_f & 0xFFFF) << 26)
+            | ((tz_f & 0xFFFF) << 10)
+            | (active << 9)
+            | (int(is_last) << 8)
+            | (axis_type << 6)
+            | (joint_input_idx << 2)
+            | (invert_axis << 1)
+        )
+
+        w0 = raw_val & 0xFFFFFFFF
+        w1 = (raw_val >> 32) & 0xFFFFFFFF
+
+        # Write Link Params (Base + 0x100 + i*8)
+        await bus.write(REG_SGU_CONFIG + 0x100 + i * 8, w0)
+        await bus.write(REG_SGU_CONFIG + 0x100 + i * 8 + 4, w1)
+
+        # Write LUT Entry
+        spheres = local_spheres_info.get(link_name, [])
         cnt = len(spheres)
-        await axi.write(REG_SGU_CONFIG + i * 4, ((sram_row & 0xF) << 6) | (cnt & 0x3F))
+        await bus.write(
+            REG_SGU_CONFIG + i * 4, (((cnt & 0x3F) << 4) | (current_sram_row & 0xF))
+        )
 
+        # Write Spheres Geom
         for si, s in enumerate(spheres):
-            row = sram_row + (si // 4)
+            row = current_sram_row + (si // 4)
             lane = si % 4
-            d = [float_to_q214(x) for x in s]  # cx, cy, cz, r
+            d = [float_to_q214(x) for x in s]
             r2 = float_to_q214(s[3] ** 2)
             addr = REG_SGU_GEOM + row * 32 + lane * 8
-            await axi.write(addr, (d[1] << 16) | d[0])
-            await axi.write(addr + 4, (r2 << 16) | d[2])
+            await bus.write(addr, (d[1] << 16) | d[0])
+            await bus.write(addr + 4, (r2 << 16) | d[2])
 
-        sram_row += (cnt + 3) // 4
-        T_prev = T_curr
+        current_sram_row += (cnt + 3) // 4
+        T_prev_world = T_curr_world
 
     # Enable System
     dut.scopu_en_i.value = 1
-    # await axi.write(REG_CTRL, 1) # OLD
 
-    # Read back CTRL checked removed
     dut._log.info("System Enabled and Verified.")
 
-    return axi, env, analyzer, gt_voxels
+    return bus, env, analyzer, gt_voxels
 
 
 # -------------------------------------------------------------------------
@@ -418,6 +453,7 @@ async def test_streaming_stress(dut):
     monitor_task.kill()
     dut._log.info("Stress Test Complete.")
 
+
 @cocotb.test()
 async def test_sgu_precision_deep(dut):
     """Phase B: Deep Verification of SGU Sphere Coordinates using Reference Model."""
@@ -437,70 +473,79 @@ async def test_sgu_precision_deep(dut):
     for t_idx in range(num_poses):
         # 1. Generate Random Pose
         q = [random.uniform(env.lower_bounds[j], env.upper_bounds[j]) for j in range(7)]
-        
+
         # 2. Get Reference Spheres (World Frame)
         q_t = torch.tensor(q, dtype=torch.float32, device="cuda:0")
-        ref_spheres = analyzer.get_world_spheres(q_t) # [N, 4]
-        
+        ref_spheres = analyzer.get_world_spheres(q_t)  # [N, 4]
+
         # 3. Drive Hardware
         qq = [float_to_q313(x) for x in q]
-        
+
         # Trigger processing
         send_task = cocotb.start_soon(pack_and_send_pose(dut, qq))
-        
+
         # 4. Monitor Internal SGU Bus
         captured_spheres = []
         timeout = 2000
-        
+
         for _ in range(timeout):
             await RisingEdge(dut.clk)
-            
+
             # Monitoring internal signal sgu_valid
             # Note: Accessing internal signals depends on simulator capabilities
             try:
                 if dut.sgu_valid.value:
                     # Read Parallel Spheres
-                    for lane in range(4): # PARALLELISM=4
+                    for lane in range(4):  # PARALLELISM=4
                         obj = dut.sgu_spheres[lane]
                         if obj.valid.value:
                             cx = obj.cx.value.signed_integer / 16384.0
                             cy = obj.cy.value.signed_integer / 16384.0
                             cz = obj.cz.value.signed_integer / 16384.0
                             r2 = obj.radius_sq.value.signed_integer / 16384.0
-                            
-                            captured_spheres.append({
-                                'cx': cx, 'cy': cy, 'cz': cz, 'r2': r2,
-                            })
+
+                            captured_spheres.append(
+                                {
+                                    "cx": cx,
+                                    "cy": cy,
+                                    "cz": cz,
+                                    "r2": r2,
+                                }
+                            )
             except Exception:
                 # If access fails, break to avoid infinite loop of errors
                 dut._log.warning("Could not access internal sgu_spheres signal")
                 break
-            
+
             if dut.valid_o.value:
                 break
-                
+
         await send_task
-        
+
         if not captured_spheres:
             continue
-            
+
         # 5. Compare
         for hw_s in captured_spheres:
             min_dist = 100.0
-            p_hw = np.array([hw_s['cx'], hw_s['cy'], hw_s['cz']])
-            
+            p_hw = np.array([hw_s["cx"], hw_s["cy"], hw_s["cz"]])
+
             for ref_s in ref_spheres:
                 p_ref = ref_s[:3]
                 dist = np.linalg.norm(p_hw - p_ref)
                 if dist < min_dist:
                     min_dist = dist
-            
+
             max_error = max(max_error, min_dist)
             total_spheres += 1
-            
+
     if total_spheres > 0:
-        dut._log.info(f"SGU Verification: Checked {total_spheres} spheres. Max Error: {max_error*1000:.2f}mm")
+        dut._log.info(
+            f"SGU Verification: Checked {total_spheres} spheres. Max Error: {max_error * 1000:.2f}mm"
+        )
         # Assert tolerance (e.g. 5cm due to model/fixed-point diffs)
         # assert max_error < 0.05, f"Geometry Error too high: {max_error*1000:.2f}mm"
     else:
-        dut._log.info("No spheres captured (Internal signal monitoring might be disabled)")
+        dut._log.info(
+            "No spheres captured (Internal signal monitoring might be disabled)"
+        )

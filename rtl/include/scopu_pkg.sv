@@ -67,7 +67,8 @@ package scopu_pkg;
   localparam int QUU_UPDATE_Q_DEPTH = 4;
   localparam int CHT_NUM_BANKS = 8;
   localparam int CHT_BANK_DEPTH = 512;
-  localparam int DEM_DEPTH_PER_CORE = 256;
+  localparam int DEM_DEPTH_PER_CORE = 1024;
+  localparam int DEM_ADDR_W = $clog2(DEM_DEPTH_PER_CORE);
   localparam int OCTREE_DEGREE = 8;
   localparam int FK_INPUT_FIFO_DEPTH = 8;
   localparam int DISP_COLL_Q_DEPTH = 8;
@@ -173,17 +174,17 @@ package scopu_pkg;
   } cdu_task_t;
 
   typedef struct packed {
-    logic [15:0] child_status;
-    logic [7:0]  child_base_idx;
+    logic [15:0]           child_status;
+    logic [DEM_ADDR_W-1:0] child_base_idx;
   } octree_node_t;
 
   typedef struct packed {
-    logic [7:0]   node_addr;
-    fp16_q214_t   cx, cy, cz;
-    logic [2:0]   level;
-    logic [3:0]   next_child_idx;
-    logic [3:0]   popcount_offset;
-    octree_node_t node_data;
+    logic [DEM_ADDR_W-1:0] node_addr;
+    fp16_q214_t            cx, cy, cz;
+    logic [2:0]            level;
+    logic [3:0]            next_child_idx;
+    logic [3:0]            popcount_offset;
+    octree_node_t          node_data;
   } cdu_stack_entry_t;
 
   typedef struct packed {
