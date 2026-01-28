@@ -650,7 +650,7 @@ module sphere_gen_unit import scopu_pkg::*; (
 
 **Forward Kinematics (FK) Engine** 是 S-COPU 几何流水线的起点。它负责执行机器人的正运动学解算，将输入的 **关节角度 (Joint Angles, $\mathcal{Q}$)** 实时转换为各连杆在世界坐标系下的 **位姿矩阵 (Link Poses, $SE(3)$)**。
 
-该模块经过重新设计，以原生支持 **URDF (Unified Robot Description Format)** 标准，并针对 **串联机械臂 (Serial Chain Manipulators)** 进行了深度优化。
+该模块经过重新设计，以原生支持 **URDF (Unified Robot Description Format)** 标准，并针对 **串联机械臂 (Serial Chain Manipulators)** 进行了深度优化。为了进一步降低面积和功耗，采用了基于稀疏矩阵特性的优化算法。
 
 #### 1. Mathematical Model (数学模型)
 
@@ -664,67 +664,69 @@ $$T_{world, i} = T_{world, i-1} \times T_{local, i}$$
 
 $$T_{local, i} = T_{fixed, i} \times T_{joint, i}(q_i)$$
 
-- **$T_{fixed, i}$**: 对应 URDF 中的 `<origin>` 标签。描述关节坐标系相对于父连杆的固定位姿（包含旋转 $R_{fix}$ 和平移 $t_{fix}$）。
+- **$T_{fixed, i}$**: 对应 URDF 中的 `<origin>` 标签。描述关节坐标系相对于父连杆的固定位姿。在硬件中，为了压缩存储，$R_{fixed}$ 被映射为标准正交旋转 ID (`rot_id`)。
 - **$T_{joint, i}(q_i)$**: 对应 URDF 中的 `<axis>` 标签。描述关节随角度 $q_i$ 的运动。为简化硬件，**仅支持标准轴 (X, Y, Z)** 旋转。
 
-**计算优化**:
-利用 $T_{joint}$ 的稀疏性（仅旋转部分非单位阵），$T_{local}$ 的计算被简化为对 $T_{fixed}$ 的列向量进行混合：
-$$R_{local} = R_{fixed} \cdot R_{axis}(q_i)$$
-$$t_{local} = t_{fixed}$$
+**计算优化 (Sparse & Permutation)**:
+利用机器人学中绝大多数固定变换 ($T_{fixed}$) 的旋转部分 ($R_{fixed}$) 均为标准正交矩阵（元素仅为 0, 1, -1）这一特性，我们将昂贵的通用矩阵乘法替换为 **“排列 (Permutation) + 符号翻转 (Sign Flip)”** 操作。
+$$R_{accum\_next} = (R_{accum} \cdot R_{perm}) \cdot R_{axis}(q_i)$$
+其中 $R_{accum} \cdot R_{perm}$ 不消耗乘法器，仅通过 MUX 实现列交换和符号控制。
 
 #### 2. Hardware Microarchitecture (硬件微架构)
 
-为了在 **800 MHz** 时序约束下实现高吞吐率，FK Engine 采用 **三级流水线 (3-Stage Pipeline)** 架构。
+为了在 **800 MHz** 时序约束下实现高吞吐率，FK Engine 采用 **流式处理 (Streaming Architecture)** 配合内部 FIFO。
 
-**Stage 1: Trig Preparation & Fetch (三角函数与取指)**
+**Stage 1: Input Buffer & Serializer (输入缓冲与串行化)**
 - **Function**: 
-  - 分时复用 `Sin/Cos Unit` 计算当前批次所有关节角 ($q_0 \dots q_6$) 的正余弦值。
-  - 从配置 SRAM 中读取当前连杆的静态参数 ($R_{fix}, t_{fix}$, Axis Type)。
-- **Latency**: 启动延迟约 12 周期，随后进入流式处理。
+  - 接收宽总线输入 (`joint_angles_t`) 并存入内部 FIFO。
+  - 状态机 (`link_cnt`) 依次解包每个连杆的配置参数 (`rot_id`, `tx/ty/tz`, `axis_type`)。
+  - 控制 `Sin/Cos Unit` 计算当前关节角 $q_i$ 的正余弦值。
 
-**Stage 2: Local Transform Mixing (局部变换混合)**
-- **Function**: 执行 $R_{local} = R_{fixed} \cdot R_{axis}(q)$。
+**Stage 2: Sparse Rotation & Permutation (稀疏旋转与排列)**
+- **Function**: 执行旋转累积 $R_{next} = R_{curr} \cdot R_{local}$。
 - **Implementation**: 
-  - 根据轴类型 (X/Y/Z) 选择 $\sin/\cos$ 因子。
-  - 利用 12 个并行乘法器对 $R_{fixed}$ 的特定列进行加权求和（混合）。
-  - 平移向量 $t_{fixed}$ 直接透传。
+  - **Permutation**: 根据 `rot_id` 解码出的控制信号，对累加器 $R_{curr}$ 的列向量进行重排和符号调整，得到中间矩阵 $R'$。此步耗时极短，无乘法器。
+  - **Sparse Rotation**: 根据 `axis_type` (X/Y/Z)，将 $R'$ 与旋转矩阵 $R_{axis}(q_i)$ 相乘。由于 $R_{axis}$ 是稀疏的，原本 27 次乘法被减少为 **12 次乘法**。
 
-**Stage 3: World Pose Accumulation (全局位姿累积)**
-- **Function**: 执行 $T_{world, i} = T_{world, i-1} \times T_{local, i}$。
+**Stage 3: Translation & Update (平移与更新)**
+- **Function**: 执行平移累积 $t_{next} = t_{curr} + R_{curr} \cdot t_{local}$。
 - **Implementation**: 
-  - 维护一个 **全局累加寄存器 (Global Accumulator)** `T_world_reg`。
-  - 每个周期将 Stage 2 的输出与 `T_world_reg` 相乘，并更新寄存器。
-  - 乘法结果同时被输出给下游 SGU。
+  - 利用 9 个乘法器计算 $R_{curr} \cdot t_{local}$。
+  - 加法器完成最终累加。
+  - 结果写入累加器寄存器，并输出给下游 SGU。
 
 #### 3. Configuration Memory (配置存储)
 
-存储 URDF 原始参数。
+采用高度压缩的存储格式，每个 Link 仅占用 **64 bits**。
 
-- **Memory Layout (Per Link)**:
-  - **Rotation ($R_{fixed}$)**: 9 x 16-bit (Q2.14).
-  - **Translation ($t_{fixed}$)**: 3 x 16-bit (Q2.14).
-  - **Meta Info**: 32-bit Config Word (包含 Axis Type, Joint Index, Active Flag).
-- **Total Size**: 约 224 bits/Link。
+- **Memory Layout (64-bit per Link)**:
+  - `[62:58]` **rot_id**: 5-bit ID，映射到 24 种标准正交旋转。
+  - `[57:10]` **Translation**: 3 x 16-bit (Q2.14) $t_x, t_y, t_z$。
+  - `[9]` **Active**: 是否参与计算。
+  - `[8]` **Is_Last**: 链末端标志。
+  - `[7:6]` **Axis_Type**: 关节轴类型 (X/Y/Z/Fixed)。
+  - `[5:2]` **Joint_Idx**: 关联的关节索引。
+  - `[1]` **Invert_Axis**: 轴反向标志。
 
 #### 4. Interface Definition (接口定义)
 
-```
+```verilog
 module fk_engine import scopu_pkg::*; (
     input  logic           clk,
     input  logic           rst_n,
 
-    // Input: Joint Angles from Task Queue
-    input  logic           angles_valid_i,
-    output logic           angles_ready_o,
-    input  joint_angles_t  angles_i,      // 7 Joint Angles (Q3.13)
+    // Input: Joint Angles from Task Queue (Buffered)
+    input  logic           valid_i,
+    output logic           ready_o,
+    input  joint_angles_t  angles_i,
     
     // Output: Link Poses Stream to Parallel Transform Engine
-    output logic           pose_valid_o,   // 1 = Valid Link Transform
-    output pose_t          pose_data_o,    // Rotation + Translation
-    output logic [3:0]     link_id_o,      // Link Index
-    output logic           last_link_o,    // 1 = Last active link in chain
+    output logic           pose_valid_o,
+    output pose_t          pose_data_o,
+    output logic [LINK_IDX_W-1:0] link_id_o,
+    output logic           last_link_o,
     
-    // Backpressure from SGU (Currently ignored in serial streaming mode)
+    // Backpressure from SGU
     input  logic           pose_ready_i 
 );
 ```
