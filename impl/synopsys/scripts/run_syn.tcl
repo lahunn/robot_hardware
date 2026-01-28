@@ -27,7 +27,7 @@ foreach {sram_name lib_name} $srams {
 }
 
 # 1. Read Design
-analyze -format sverilog $RTL_FILES
+analyze -format sverilog -define USE_SRAM_MACROS $RTL_FILES
 elaborate $DESIGN_NAME
 current_design $DESIGN_NAME
 
@@ -48,8 +48,8 @@ write_sdf ../work/${DESIGN_NAME}.sdf
 
 # 6. Reports
 report_timing > ../reports/timing.rpt
-report_area -hierarchy > ../reports/area.rpt
-report_power -hierarchy > ../reports/power.rpt
+report_area -hierarchy -nosplit > ../reports/area.rpt
+report_power -hierarchy -nosplit > ../reports/power.rpt
 report_constraint -all_violators > ../reports/violators.rpt
 
 # 7. Sub-module Reports
@@ -58,13 +58,6 @@ set sub_modules [list \
     "s_copu_top" \
     "mpaccel_axi_wrapper" \
     "mpaccel_csr" \
-    "sphere_gen_top" \
-    "predictor_subsystem" \
-    "cht_memory_controller" \
-    "dispatcher_unit" \
-    "cdu_cluster_top" \
-    "quu" \
-    "result_collector" \
 ]
 
 foreach mod $sub_modules {

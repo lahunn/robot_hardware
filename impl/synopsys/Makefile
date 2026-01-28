@@ -31,5 +31,5 @@ gui: setup
 clean:
 	rm -rf $(WORK_DIR)/*
 	rm -rf $(LOG_DIR)/*
-	rm -rf ../$(REPORT_DIR)/*
+	rm -rf $(REPORT_DIR)/*
 	rm -f  filenames.log command.log

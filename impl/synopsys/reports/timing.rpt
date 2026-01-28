@@ -6,7 +6,7 @@ Report : timing
         -max_paths 1
 Design : mpaccel_top
 Version: T-2022.03-SP2
-Date   : Sat Jan 24 02:52:37 2026
+Date   : Wed Jan 28 12:07:30 2026
 ****************************************
 
  # A fanout number of 1000 was used for high fanout net computations.
@@ -14,9 +14,9 @@ Date   : Sat Jan 24 02:52:37 2026
 Operating Conditions: typical   Library: NangateOpenCellLibrary
 Wire Load Model Mode: top
 
-  Startpoint: gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/u_trig/sin_o_reg[3]
-              (rising edge-triggered flip-flop clocked by clk)
-  Endpoint: gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/T_acc_reg[r00][15]
+  Startpoint: gen_scopu_cluster[2].u_core/u_cht_mem/gen_cht_banks[5].u_bank/gen_macro_512x8.u_macro/clk0
+              (internal path startpoint clocked by clk)
+  Endpoint: gen_scopu_cluster[2].u_core/u_predictor/s2_cht_data_reg_reg[0][1]
             (rising edge-triggered flip-flop clocked by clk)
   Path Group: clk
   Path Type: max
@@ -27,204 +27,47 @@ Wire Load Model Mode: top
 
   Point                                                   Incr       Path
   --------------------------------------------------------------------------
-  clock clk (rise edge)                                   0.00       0.00
-  clock network delay (ideal)                             0.00       0.00
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/u_trig/sin_o_reg[3]/CK (DFFR_X1)
-                                                          0.00       0.00 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/u_trig/sin_o_reg[3]/Q (DFFR_X1)
-                                                          0.15       0.15 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/u_trig/sin_o[3] (sin_cos_poly_1)
-                                                          0.00       0.15 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U357/ZN (INV_X2)
-                                                          0.22       0.37 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U2737/Z (CLKBUF_X1)
-                                                          0.17       0.54 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U2739/ZN (INV_X1)
-                                                          0.12       0.66 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U2740/ZN (NOR2_X1)
-                                                          0.17       0.83 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U2741/ZN (AOI21_X1)
-                                                          0.05       0.88 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U5263/ZN (NOR2_X1)
-                                                          0.16       1.04 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U5264/Z (CLKBUF_X1)
-                                                          0.21       1.25 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U8961/Z (CLKBUF_X1)
-                                                          0.22       1.47 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U9869/Z (CLKBUF_X1)
-                                                          0.22       1.69 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U5265/Z (CLKBUF_X1)
-                                                          0.18       1.86 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U10651/ZN (AOI22_X1)
-                                                          0.06       1.92 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3032/U26/S (FA_X1)
-                                                          0.15       2.07 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3222/ZN (INV_X1)
-                                                          0.02       2.10 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U10654/ZN (OAI22_X1)
-                                                          0.06       2.16 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3032/U25/S (FA_X1)
-                                                          0.12       2.28 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3174/ZN (INV_X1)
-                                                          0.04       2.32 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3228/ZN (AOI222_X1)
-                                                          0.05       2.37 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3229/ZN (AOI222_X1)
-                                                          0.13       2.50 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3231/ZN (AOI222_X1)
-                                                          0.06       2.56 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3232/ZN (AOI222_X1)
-                                                          0.13       2.69 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3235/ZN (AOI222_X1)
-                                                          0.05       2.74 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3236/ZN (AOI222_X1)
-                                                          0.13       2.87 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3239/ZN (AOI222_X1)
-                                                          0.05       2.93 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3240/ZN (AOI222_X1)
-                                                          0.11       3.04 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3243/ZN (AOI222_X1)
-                                                          0.05       3.10 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3363/CO (FA_X1)
-                                                          0.12       3.21 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3364/ZN (NOR2_X1)
-                                                          0.06       3.27 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3367/ZN (OAI21_X1)
-                                                          0.04       3.31 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3718/CO (FA_X1)
-                                                          0.11       3.41 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3528/CO (FA_X1)
-                                                          0.11       3.53 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3369/ZN (NOR2_X1)
-                                                          0.06       3.58 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3370/ZN (AOI21_X1)
-                                                          0.03       3.62 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3387/CO (FA_X1)
-                                                          0.11       3.72 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3609/CO (FA_X1)
-                                                          0.11       3.84 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3610/ZN (NOR2_X1)
-                                                          0.06       3.89 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U16657/ZN (AOI21_X1)
-                                                          0.03       3.93 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U8/CO (FA_X1)
-                                                          0.10       4.03 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U7/CO (FA_X1)
-                                                          0.09       4.12 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U6/CO (FA_X1)
-                                                          0.09       4.21 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U5/CO (FA_X1)
-                                                          0.09       4.30 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U4/CO (FA_X1)
-                                                          0.09       4.39 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U3/CO (FA_X1)
-                                                          0.09       4.49 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3178/U2/CO (FA_X1)
-                                                          0.09       4.57 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3826/ZN (XNOR2_X1)
-                                                          0.06       4.63 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3827/ZN (XNOR2_X1)
-                                                          0.06       4.69 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3831/ZN (AOI222_X1)
-                                                          0.15       4.84 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3832/ZN (INV_X1)
-                                                          0.14       4.98 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U3833/ZN (INV_X1)
-                                                          0.18       5.16 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4865/ZN (AOI22_X1)
-                                                          0.07       5.23 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4866/ZN (AOI22_X1)
-                                                          0.07       5.29 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23420/S (FA_X1)
-                                                          0.12       5.41 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23421/CO (FA_X1)
-                                                          0.11       5.52 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3088/U6/S (FA_X1)
-                                                          0.15       5.67 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4855/ZN (INV_X1)
-                                                          0.02       5.69 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3054/U7/S (FA_X1)
-                                                          0.14       5.83 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4740/ZN (INV_X1)
-                                                          0.02       5.86 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3062/U4/S (FA_X1)
-                                                          0.14       6.00 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3153/U2/S (FA_X1)
-                                                          0.12       6.12 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3055/U2/CO (FA_X1)
-                                                          0.11       6.23 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23497/ZN (NAND2_X1)
-                                                          0.04       6.27 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23560/ZN (OAI21_X1)
-                                                          0.04       6.31 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3062/U2/CO (FA_X1)
-                                                          0.10       6.41 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23608/ZN (INV_X1)
-                                                          0.04       6.44 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23663/ZN (NOR2_X1)
-                                                          0.03       6.47 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23665/ZN (OAI21_X1)
-                                                          0.05       6.52 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3054/U3/CO (FA_X1)
-                                                          0.08       6.60 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3054/U2/CO (FA_X1)
-                                                          0.07       6.67 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4703/ZN (NOR2_X1)
-                                                          0.03       6.70 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4704/ZN (AOI21_X1)
-                                                          0.05       6.75 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4705/ZN (INV_X1)
-                                                          0.03       6.78 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4706/ZN (OAI222_X1)
-                                                          0.06       6.84 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4707/ZN (INV_X1)
-                                                          0.03       6.87 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3087/U2/CO (FA_X1)
-                                                          0.11       6.98 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4692/ZN (OR2_X1)
-                                                          0.06       7.04 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4693/ZN (AOI22_X1)
-                                                          0.07       7.11 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4696/ZN (NAND2_X1)
-                                                          0.04       7.15 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4697/ZN (OAI21_X1)
-                                                          0.04       7.18 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4698/ZN (INV_X1)
-                                                          0.03       7.21 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4699/ZN (OAI222_X1)
-                                                          0.06       7.27 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U4700/ZN (INV_X1)
-                                                          0.03       7.30 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/intadd_3148/U2/CO (FA_X1)
-                                                          0.10       7.40 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23920/Z (XOR2_X1)
-                                                          0.07       7.47 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23921/ZN (XNOR2_X1)
-                                                          0.06       7.53 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23922/ZN (XNOR2_X1)
-                                                          0.06       7.59 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23925/Z (XOR2_X1)
-                                                          0.08       7.67 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23928/ZN (OAI21_X1)
-                                                          0.03       7.70 f
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/U23929/ZN (AOI21_X1)
-                                                          0.06       7.76 r
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/T_acc_reg[r00][15]/D (DFFR_X1)
-                                                          0.01       7.77 r
-  data arrival time                                                  7.77
+  clock clk (fall edge)                                   5.00       5.00
+  clock network delay (ideal)                             0.00       5.00
+  input external delay                                    0.00       5.00 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/gen_cht_banks[5].u_bank/gen_macro_512x8.u_macro/clk0 (sram_512x8)
+                                                          0.00 #     5.00 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/gen_cht_banks[5].u_bank/gen_macro_512x8.u_macro/dout0[1] (sram_512x8)
+                                                          0.29       5.29 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/gen_cht_banks[5].u_bank/dout[1] (sram_sp_DATA_WIDTH8_DEPTH512_10)
+                                                          0.00       5.29 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/U38/Z (CLKBUF_X1)
+                                                          0.05       5.34 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/U228/ZN (AOI22_X1)
+                                                          0.07       5.41 r
+  gen_scopu_cluster[2].u_core/u_cht_mem/U229/ZN (OAI21_X1)
+                                                          0.04       5.45 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/U230/ZN (OAI221_X1)
+                                                          0.06       5.51 r
+  gen_scopu_cluster[2].u_core/u_cht_mem/U231/ZN (OAI221_X1)
+                                                          0.05       5.56 f
+  gen_scopu_cluster[2].u_core/u_cht_mem/lane_rdata_o[0][1] (cht_memory_controller_1)
+                                                          0.00       5.56 f
+  gen_scopu_cluster[2].u_core/u_predictor/cht_rdata_i[0][1] (predictor_subsystem_1)
+                                                          0.00       5.56 f
+  gen_scopu_cluster[2].u_core/u_predictor/U870/ZN (AND2_X1)
+                                                          0.05       5.61 f
+  gen_scopu_cluster[2].u_core/u_predictor/s2_cht_data_reg_reg[0][1]/D (DFFR_X1)
+                                                          0.01       5.62 f
+  data arrival time                                                  5.62
 
   clock clk (rise edge)                                  10.00      10.00
   clock network delay (ideal)                             0.00      10.00
   clock uncertainty                                      -0.10       9.90
-  gen_scopu_cluster[2].u_core/u_sgu/u_fk_engine/T_acc_reg[r00][15]/CK (DFFR_X1)
+  gen_scopu_cluster[2].u_core/u_predictor/s2_cht_data_reg_reg[0][1]/CK (DFFR_X1)
                                                           0.00       9.90 r
   library setup time                                     -0.04       9.86
   data required time                                                 9.86
   --------------------------------------------------------------------------
   data required time                                                 9.86
-  data arrival time                                                 -7.77
+  data arrival time                                                 -5.62
   --------------------------------------------------------------------------
-  slack (MET)                                                        2.10
+  slack (MET)                                                        4.24
 
 
 1

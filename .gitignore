@@ -33,4 +33,4 @@ dv/cocotb/*/__pycache__/*
 impl/synopsys/work/*
 dv/cocotb/unit/dispatcher/sram_asymmetric_fifo/sim_build/verilated_vcd_c.o
 verdiLog/*
-impl/synopsys/logs/syn.log
+
