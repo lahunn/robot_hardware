@@ -9,7 +9,10 @@ import os
 sys.path.append(
     os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "common"))
 )
-from utils import float_to_q2_14, q2_14_to_float
+# New imports
+from math_utils import float_to_q2_14, q2_14_to_float
+from llut_config import configure_llut_entry_via_port
+from sgu_config import configure_sgu_geom_via_port
 
 class LocalGeomSRAMTester:
     def __init__(self, dut):
@@ -29,44 +32,26 @@ class LocalGeomSRAMTester:
 
     async def write_llut(self, link_id, start_row, count):
         """Write Link Look-Up Table entry"""
-        addr = link_id * 4
-        # llut_entry_t in scopu_pkg.sv is packed {count[5:0], start_row[3:0]}
-        # count is MSB [9:4], start_row is LSB [3:0]
-        data = ((count & 0x3F) << 4) | (start_row & 0xF)
-        self.dut.cfg_we_i.value = 1
-        self.dut.cfg_addr_i.value = addr
-        self.dut.cfg_wdata_i.value = data
-        await RisingEdge(self.dut.clk)
-        self.dut.cfg_we_i.value = 0
+        await configure_llut_entry_via_port(self.dut, self.dut.clk, link_id, count, start_row)
 
     async def write_sram_row(self, row_idx, spheres):
         """Write a 256-bit row (4 spheres) to SRAM"""
-        # spheres is a list of 4 dicts: {'x', 'y', 'z', 'r2'}
-        # Each sphere is 64 bits: {r2[15:0], z[15:0], y[15:0], x[15:0]}
+        # Base address for this specific test bench's memory map
+        BASE_ADDR = 0x500 
 
-        base_addr = 0x500 + (row_idx * 32)
-
-        for word_idx in range(8):
-            addr = base_addr + (word_idx * 4)
-            # Calculate which sphere and which half-sphere we are writing
-            # word 0,1 -> sphere 0
-            # word 2,3 -> sphere 1 ...
-            sphere_idx = word_idx // 2
-            s = spheres[sphere_idx]
-
-            if word_idx % 2 == 0:
-                # low 32 bits: {y[15:0], x[15:0]}
-                data = (float_to_q2_14(s["y"]) << 16) | float_to_q2_14(s["x"])
-            else:
-                # high 32 bits: {r2[15:0], z[15:0]}
-                data = (float_to_q2_14(s["r2"]) << 16) | float_to_q2_14(s["z"])
-
-            self.dut.cfg_we_i.value = 1
-            self.dut.cfg_addr_i.value = addr
-            self.dut.cfg_wdata_i.value = data
-            await RisingEdge(self.dut.clk)
+        for i, s in enumerate(spheres):
+            # configure_sgu_geom_via_port writes 2 words (8 bytes) per sphere
+            # It expects base_addr + row * 32 + lane * 8
+            # In this test wrapper, row_idx is the row index.
+            # We treat the entire operation as writing to one row.
             
-        self.dut.cfg_we_i.value = 0
+            # Note: The helper takes (base_addr, row_idx, lane_idx, ...)
+            # Here 'row_idx' passed to this func is the SGU row index.
+            # 'i' is the lane index (0-3).
+            await configure_sgu_geom_via_port(
+                self.dut, self.dut.clk, BASE_ADDR, row_idx, i,
+                s["x"], s["y"], s["z"], s["r2"]
+            )
 
     async def read_link_row(self, link_id, row_idx):
         """Read a row of spheres for a specific link"""

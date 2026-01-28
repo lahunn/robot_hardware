@@ -3,6 +3,11 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, FallingEdge, Timer
 import random
 import os
+import sys
+
+# Add path for common utils
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'common')))
+from dem_config import load_hex_file
 
 def float_to_q214(val):
     scaled = int(round(val * (1 << 14)))
@@ -65,14 +70,12 @@ async def test_cdu_core_comprehensive(dut):
     await RisingEdge(dut.clk)
     
     # 1. Load Octree Map
-    hex_path = "../../octree_map.hex"
+    # Locate hex file
+    hex_path = "octree_map.hex"
     if not os.path.exists(hex_path):
-        hex_path = "octree_map.hex"
+        hex_path = "../../octree_map.hex"
         
-    map_data = []
-    with open(hex_path, "r") as f:
-        for line in f:
-            map_data.append(int(line.strip(), 16))
+    map_data = load_hex_file(hex_path)
             
     async def dem_responder():
         while True:

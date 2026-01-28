@@ -16,12 +16,19 @@ sys.path.append(os.path.join(PROJECT_ROOT, "dv/cocotb/model"))
 sys.path.append(os.path.join(PROJECT_ROOT, "scripts"))
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'common')))
 
+# Import Common Utils
+from math_utils import (
+    float_to_q2_14, float_to_q3_13, matrix_to_rot_id, get_matrix
+)
+from dem_config import configure_dem, generate_octree_data
+from llut_config import configure_llut_entry
+from sgu_config import configure_sgu_geom, configure_link_params
+from sas_config import configure_sas_motion
+
 
 # Import Reference Model
 try:
     from scopu_ref_model import SCopuRefModel
-    from gen_scopu_octree import generate_octree
-    from utils import matrix_to_rot_id
 except ImportError:
     SCopuRefModel = None
     pass
@@ -43,17 +50,6 @@ START_BIT = 1
 SOFT_RST_BIT = 31
 
 
-# Utils
-def float_to_q214(val):
-    val = max(-2.0, min(1.9999, float(val)))
-    return int(round(val * 16384)) & 0xFFFF
-
-
-def float_to_q313(val):
-    val = max(-4.0, min(3.9999, float(val)))
-    return int(round(val * 8192)) & 0xFFFF
-
-
 async def setup_dut(dut):
     """Setup Clock, Reset, AXI"""
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
@@ -68,15 +64,6 @@ async def setup_dut(dut):
         reset_active_level=False,
     )
     return axi
-
-
-def get_matrix(pos, quat):
-    import pybullet as p
-
-    m = np.eye(4)
-    m[:3, :3] = np.array(p.getMatrixFromQuaternion(quat)).reshape(3, 3)
-    m[:3, 3] = pos
-    return m
 
 
 async def config_scopu_geometry(axi, env, analyzer):
@@ -117,83 +104,32 @@ async def config_scopu_geometry(axi, env, analyzer):
         R, t = T_rel[:3, :3], T_rel[:3, 3]
         rot_id = matrix_to_rot_id(R)
 
-        tx_f = float_to_q214(t[0])
-        ty_f = float_to_q214(t[1])
-        tz_f = float_to_q214(t[2])
-
         joint_input_idx = env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
         is_last = i == (len(all_chain_joints) - 1)
         active = 1
 
-        raw_val = (
-            (rot_id << 58) |
-            ((tx_f & 0xFFFF) << 42) |
-            ((ty_f & 0xFFFF) << 26) |
-            ((tz_f & 0xFFFF) << 10) |
-            (active << 9) |
-            (int(is_last) << 8) |
-            (axis_type << 6) |
-            (joint_input_idx << 2) |
-            (invert_axis << 1)
+        # Write Link Params
+        await configure_link_params(
+            axi, ADDR_SGU_CONFIG, i, 
+            rot_id, t[0], t[1], t[2], 
+            active, is_last, axis_type, joint_input_idx, invert_axis
         )
-
-        w0 = raw_val & 0xFFFFFFFF
-        w1 = (raw_val >> 32) & 0xFFFFFFFF
-
-        # Write Link Params (Base + 0x100 + i*8)
-        await axi.write(ADDR_SGU_CONFIG + 0x100 + i * 8, w0.to_bytes(4, "little"))
-        await axi.write(ADDR_SGU_CONFIG + 0x100 + i * 8 + 4, w1.to_bytes(4, "little"))
 
         # LLUT Entry
         spheres = local_spheres_info.get(link_name, [])
         cnt = len(spheres)
-        await axi.write(
-            ADDR_SGU_CONFIG + i * 4,
-            (((cnt & 0x3F) << 4) | (current_sram_row & 0xF)).to_bytes(4, "little"),
-        )
+        await configure_llut_entry(axi, ADDR_SGU_CONFIG, i, cnt, current_sram_row)
 
         # Spheres Geom
         for si, s in enumerate(spheres):
             row = current_sram_row + (si // 4)
             lane = si % 4
-            d = [float_to_q214(x) for x in s]
-            r2 = float_to_q214(s[3] ** 2)
-            addr = ADDR_SGU_GEOM + row * 32 + lane * 8
-            await axi.write(addr, ((d[1] << 16) | d[0]).to_bytes(4, "little"))
-            await axi.write(addr + 4, ((r2 << 16) | d[2]).to_bytes(4, "little"))
+            # s is [x, y, z, r]
+            # SGU config expects r^2
+            await configure_sgu_geom(axi, ADDR_SGU_GEOM, row, lane, s[0], s[1], s[2], s[3]**2)
 
         current_sram_row += (cnt + 3) // 4
         T_prev_world = T_curr_world
-
-
-async def pack_sas_task(axi, ram_base, motion_id, pose_count, start_pose, step_delta):
-    """
-    Pack SAS Task into memory.
-    Struct sas_motion_config_t (256 bits):
-       [255:240] motion_id
-       [239:224] pose_count
-       [223:112] step_delta[6:0] * 16
-       [111:0]   start_pose[6:0] * 16
-    """
-    # Convert floats to fixed point
-    q_start = [float_to_q313(x) for x in start_pose]  # 16-bit
-    q_delta = [float_to_q313(x) for x in step_delta]  # 16-bit
-
-    val_start = 0
-    for q in reversed(q_start):
-        val_start = (val_start << 16) | (q & 0xFFFF)
-
-    val_delta = 0
-    for q in reversed(q_delta):
-        val_delta = (val_delta << 16) | (q & 0xFFFF)
-
-    # Full 256-bit value
-    full_val = (motion_id << 240) | (pose_count << 224) | (val_delta << 112) | val_start
-
-    # Write 8 words
-    for w in range(8):
-        word_val = (full_val >> (w * 32)) & 0xFFFFFFFF
-        await axi.write(ram_base + w * 4, word_val.to_bytes(4, "little"))
 
 
 # -------------------------------------------------------------------------
@@ -208,14 +144,14 @@ async def step_config_environment(axi, dut):
     obs_size = [0.1, 0.1, 0.1]
     obstacles = [(obs_center, obs_size)]
 
-    octree_data = generate_octree(obstacles)
+    octree_data = generate_octree_data(obstacles)
     dut._log.info(f"Generated Octree Size: {len(octree_data)} words")
-    for i, val_hex in enumerate(octree_data):
-        await axi.write(
-            ADDR_OCTREE_BASE + i * 4, int(val_hex, 16).to_bytes(4, "little")
-        )
+    
+    await configure_dem(axi, ADDR_OCTREE_BASE, octree_data)
+    
     dut._log.info(f"Loaded {len(octree_data)} octree words.")
     return obstacles
+
 
 
 async def step_config_geometry(axi, dut, ref_model):
@@ -235,10 +171,10 @@ async def step_load_motions(axi, dut, ref_model):
     count_1 = 5
 
     # Motion 0
-    await pack_sas_task(axi, ADDR_SAS_RAM_BASE, 0, count_0, q_start_0, q_delta_0)
+    await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, 0, 0, count_0, q_start_0, q_delta_0)
 
     # Motion 1
-    await pack_sas_task(axi, ADDR_SAS_RAM_BASE + 32, 1, count_1, q_start_1, q_delta_1)
+    await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, 1, 1, count_1, q_start_1, q_delta_1)
 
     dut._log.info("Loaded Motion 0 and Motion 1.")
 
@@ -382,8 +318,7 @@ async def test_full_load_4_cores(dut):
         count = 10  # 10 steps
 
         # Load into RAM (32 bytes per motion config)
-        ram_addr = ADDR_SAS_RAM_BASE + (i * 32)
-        await pack_sas_task(axi, ram_addr, i, count, q_start, q_delta)
+        await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, i, i, count, q_start, q_delta)
 
         # Predict
         is_coll = False

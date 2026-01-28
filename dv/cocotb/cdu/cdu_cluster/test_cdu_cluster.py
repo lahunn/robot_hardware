@@ -2,7 +2,11 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
 import os
-import shutil
+import sys
+
+# Add path for common utils
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'common')))
+from dem_config import load_hex_file, configure_dem_via_port
 
 def float_to_q214(val):
     scaled = int(round(val * (1 << 14)))
@@ -36,11 +40,6 @@ async def test_cdu_cluster_direct(dut):
     clock = Clock(dut.clk, 1, units="ns")
     cocotb.start_soon(clock.start())
     
-    # 0. Setup Hex File
-    src_hex = "../cdu_core/octree_map.hex"
-    if os.path.exists(src_hex):
-        shutil.copy(src_hex, "octree_map.hex")
-    
     # 1. Reset
     dut.rst_n.value = 0
     dut.soft_rst_n_i.value = 0
@@ -55,17 +54,16 @@ async def test_cdu_cluster_direct(dut):
     
     # 2. Config Phase
     dut._log.info("Loading Octree Map...")
-    if not os.path.exists("octree_map.hex"):
-        raise FileNotFoundError("octree_map.hex not found")
-        
-    with open("octree_map.hex", "r") as f:
-        for i, line in enumerate(f):
-            dut.cfg_we_i.value = 1
-            dut.cfg_addr_i.value = i
-            dut.cfg_data_i.value = int(line.strip(), 16)
-            await RisingEdge(dut.clk)
-    dut.cfg_we_i.value = 0
-    await RisingEdge(dut.clk)
+    # Locate hex file (try local first, then relative to cdu_core)
+    hex_path = "octree_map.hex"
+    if not os.path.exists(hex_path):
+        # Assuming run from dv/cocotb/cdu/cdu_cluster/
+        candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "../cdu_core/octree_map.hex"))
+        if os.path.exists(candidate):
+            hex_path = candidate
+            
+    octree_data = load_hex_file(hex_path)
+    await configure_dem_via_port(dut, dut.clk, octree_data)
 
     # 3. Dispatch Tasks
     # Core 0: Coll 1

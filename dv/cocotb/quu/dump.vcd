@@ -71,14 +71,15 @@ $timescale 1ps $end
   $var wire 32 }" QUU_UPDATE_Q_DEPTH [31:0] $end
   $var wire 32 4# CHT_NUM_BANKS [31:0] $end
   $var wire 32 5# CHT_BANK_DEPTH [31:0] $end
-  $var wire 32 '# DEM_DEPTH_PER_CORE [31:0] $end
+  $var wire 32 6# DEM_DEPTH_PER_CORE [31:0] $end
+  $var wire 32 (# DEM_ADDR_W [31:0] $end
   $var wire 32 4# OCTREE_DEGREE [31:0] $end
   $var wire 32 4# FK_INPUT_FIFO_DEPTH [31:0] $end
   $var wire 32 4# DISP_COLL_Q_DEPTH [31:0] $end
-  $var wire 32 6# DISP_NONCOLL_Q_DEPTH [31:0] $end
+  $var wire 32 7# DISP_NONCOLL_Q_DEPTH [31:0] $end
   $var wire 32 4# CDU_STACK_DEPTH [31:0] $end
   $var wire 32 %# MAX_OCTREE_LEVELS [31:0] $end
-  $var wire 16 7# WORLD_SIZE [15:0] $end
+  $var wire 16 8# WORLD_SIZE [15:0] $end
   $var wire 16 t" OCTREE_STEP_LUT[0] [15:0] $end
   $var wire 16 u" OCTREE_STEP_LUT[1] [15:0] $end
   $var wire 16 v" OCTREE_STEP_LUT[2] [15:0] $end
@@ -86,7 +87,8 @@ $timescale 1ps $end
   $var wire 16 x" OCTREE_STEP_LUT[4] [15:0] $end
   $var wire 16 y" OCTREE_STEP_LUT[5] [15:0] $end
   $var wire 16 z" OCTREE_STEP_LUT[6] [15:0] $end
-  $var wire 32 8# VERSION_ID [31:0] $end
+  $var wire 32 9# VERSION_ID [31:0] $end
+  $var wire 32 7# OCT_CFG_DATA_WIDTH [31:0] $end
  $upscope $end
  $scope module quu $end
   $var wire 1 D clk $end
@@ -732,9 +734,10 @@ b000000001000 2#
 b000000001100 3#
 b00000000000000000000000000001000 4#
 b00000000000000000000001000000000 5#
-b00000000000000000000000000100000 6#
-b0111111111111111 7#
-b00000001000000000000000000000000 8#
+b00000000000000000000010000000000 6#
+b00000000000000000000000000100000 7#
+b0111111111111111 8#
+b00000001000000000000000000000000 9#
 #2
 1#
 1D

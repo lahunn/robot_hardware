@@ -27,13 +27,15 @@ except ImportError:
 sys.path.append(
     os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "common"))
 )
-from utils import (
+from math_utils import (
     float_to_q2_14,
     q2_14_to_float,
     float_to_q3_13,
     get_matrix,
     matrix_to_rot_id,
 )
+from llut_config import configure_llut_entry_via_port
+from sgu_config import configure_link_params_via_port, configure_sgu_geom_via_port
 
 
 # -----------------------------------------------------------------------------
@@ -98,62 +100,25 @@ async def configure_sgu_iiwa(dut, env, analyzer):
         R, t = T_fixed[:3, :3], T_fixed[:3, 3]
         rot_id = matrix_to_rot_id(R)
 
-        tx_f = float_to_q2_14(t[0]) & 0xFFFF
-        ty_f = float_to_q2_14(t[1]) & 0xFFFF
-        tz_f = float_to_q2_14(t[2]) & 0xFFFF
-
         joint_input_idx = (
             (env.valid_joints.index(j_idx)) if j_idx in env.valid_joints else 0
         )
         is_last = i == len(all_chain_joints) - 1
         active = 1
 
-        # Packing according to fk_engine.sv unpack_link_config (and test_fk_engine.py):
-        # raw[62:58]: rot_id
-        # raw[57:42]: tx
-        # raw[41:26]: ty
-        # raw[25:10]: tz
-        # raw[9]: active
-        # raw[8]: is_last
-        # raw[7:6]: axis_type
-        # raw[5:2]: joint_idx
-        # raw[1]: invert_axis
-
-        raw_val = (
-            (rot_id << 58)
-            | (tx_f << 42)
-            | (ty_f << 26)
-            | (tz_f << 10)
-            | (active << 9)
-            | (int(is_last) << 8)
-            | (axis_type << 6)
-            | (joint_input_idx << 2)
-            | (invert_axis << 1)
+        # Configure Link Params
+        await configure_link_params_via_port(
+            dut, dut.clk, 0, i, 
+            rot_id, t[0], t[1], t[2], 
+            active, is_last, axis_type, joint_input_idx, invert_axis
         )
-
-        # Split into 2 words
-        w0 = raw_val & 0xFFFFFFFF
-        w1 = (raw_val >> 32) & 0xFFFFFFFF
-
-        # Write Word 0
-        dut.cfg_addr_i.value = 0x100 + (i * 8)
-        dut.cfg_wdata_i.value = w0
-        dut.cfg_we_i.value = 1
-        await RisingEdge(dut.clk)
-
-        # Write Word 1 (Triggers Write)
-        dut.cfg_addr_i.value = 0x100 + (i * 8) + 4
-        dut.cfg_wdata_i.value = w1
-        await RisingEdge(dut.clk)
 
         # 2. Local Spheres
         spheres = local_spheres_info.get(link_name, np.array([]))
         count = len(spheres)
 
         # LLUT Entry
-        dut.cfg_addr_i.value = 0x000 + (i * 4)
-        dut.cfg_wdata_i.value = ((count & 0x3F) << 4) | (current_sram_row & 0xF)
-        await RisingEdge(dut.clk)
+        await configure_llut_entry_via_port(dut, dut.clk, i, count, current_sram_row)
 
         # Geometry Data
         num_rows = (count + 3) // 4
@@ -162,27 +127,17 @@ async def configure_sgu_iiwa(dut, env, analyzer):
                 s_idx = r_idx * 4 + lane
                 if s_idx < count:
                     s = spheres[s_idx]
-                    # Format: r^2, z, y, x
-                    cx, cy, cz, r2 = (
-                        float_to_q2_14(s[0]),
-                        float_to_q2_14(s[1]),
-                        float_to_q2_14(s[2]),
-                        float_to_q2_14(s[3] ** 2),
+                    # configure_sgu_geom_via_port takes floats and converts them
+                    await configure_sgu_geom_via_port(
+                        dut, dut.clk, 0x500, (current_sram_row + r_idx), lane,
+                        s[0], s[1], s[2], s[3]**2
                     )
                 else:
-                    cx, cy, cz, r2 = 0, 0, 0, 0
-
-                base_word_offset = (current_sram_row + r_idx) * 32 + (lane * 2) * 4
-
-                # Word 0: {cy, cx}
-                dut.cfg_addr_i.value = 0x500 + base_word_offset
-                dut.cfg_wdata_i.value = (cy << 16) | (cx & 0xFFFF)
-                await RisingEdge(dut.clk)
-
-                # Word 1: {r2, cz}
-                dut.cfg_addr_i.value = 0x500 + base_word_offset + 4
-                dut.cfg_wdata_i.value = (r2 << 16) | (cz & 0xFFFF)
-                await RisingEdge(dut.clk)
+                    # Write zeros for padding
+                    await configure_sgu_geom_via_port(
+                        dut, dut.clk, 0x500, (current_sram_row + r_idx), lane,
+                        0.0, 0.0, 0.0, 0.0
+                    )
 
         current_sram_row += num_rows
         total_hw_spheres += count

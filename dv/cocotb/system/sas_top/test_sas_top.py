@@ -6,7 +6,12 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer, ClockCycles, FallingEdge
 from cocotb.binary import BinaryValue
 import random
+import sys
+import os
 
+# Common utils
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'common')))
+from sas_config import configure_sas_motion_int
 
 # ------------------------------------------------------------------------------
 # Helper: Generic Bus Driver (Write Only for this test)
@@ -32,100 +37,6 @@ class ConfigBusDriver:
         self.dut.cfg_we.value = 0
         self.dut.cfg_addr.value = 0
         self.dut.cfg_wdata.value = 0
-
-
-# ------------------------------------------------------------------------------
-# Helper: Struct Packer
-# ------------------------------------------------------------------------------
-def pack_motion_config(motion_id, pose_count, start_pose, step_delta):
-    """
-    Packs data into 256-bit wide integer for checking,
-    but for writing 32-bit chunks to SRAM, we need to split it.
-
-    Structure:
-    [255:240] motion_id (16)
-    [239:224] pose_count (16)
-    [223:112] step_delta (112)
-    [111:0]   start_pose (112)
-    """
-
-    # 7 joints * 16 bits = 112 bits
-    # poses are list of 7 integers
-
-    val_start = 0
-    for i, angle in enumerate(
-        reversed(start_pose)
-    ):  # Packed struct fills low bits first?
-        # SystemVerilog struct packed: field_2, field_1.
-        # Arrays: [0] is usually high bits if packed? No, wait.
-        # joint_angles_t is usually 7x16.
-        # Let's assume [0] is LSB or MSB?
-        # Standard SV packed array [6:0][15:0] -> [0] is LSB usually?
-        # Actually usually [6] is MSB.
-        # Let's assume standard vector packing.
-        pass
-
-    def pack_joints(joints):
-        val = 0
-        # Assuming joints[6] is most significant
-        for angle in joints:
-            # Mask to 16 bits
-            angle_16 = angle & 0xFFFF
-            val = (val << 16) | angle_16
-        return val
-
-    # Verify joint packing: sas_pkg doesn't define joint_angles_t, scopu_pkg does.
-    # Usually: typedef struct packed { logic [15:0] angles [7]; } joint_angles_t;
-    # Or typedef logic [6:0][15:0] joint_angles_t;
-
-    # Let's just treat it as a big integer for now.
-    p_start = pack_joints(start_pose)
-    p_delta = pack_joints(step_delta)
-
-    full_val = (motion_id & 0xFFFF) << 240
-    full_val |= (pose_count & 0xFFFF) << 224
-    full_val |= (p_delta & 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFF) << 112
-    full_val |= p_start & 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFF
-
-    return full_val
-
-
-async def write_motion_config(
-    bus, motion_idx, start_pose, step_delta, count, motion_id_tag
-):
-    """
-    Writes 8 words of 32-bit data to SRAM for a given motion index.
-    Motion Index (0-15) -> Address offset.
-    Base Address for SRAM is 0x4000.
-    Each motion takes 32 bytes (0x20).
-    Addr = 0x4000 + (motion_idx * 32)
-
-    Since cfg_addr is 16-bit word-aligned? No, implementation of sram_sdp usually takes word address?
-    sas_top:
-      assign ram_en = cfg_en && (cfg_addr[15:12] == 4'h4);
-      sas_metadata_sram u_sram (.cfg_addr (cfg_addr[11:0]), ...);
-
-    In sram:
-      assign row_addr = cfg_addr[8:5]; (Motion ID)
-      assign bank_sel = cfg_addr[4:2]; (Word Index)
-
-    This implies cfg_addr is BYTE aligned from the master's perspective?
-    Wait, bits [4:2] are used for bank select (0-7).
-    So bits [1:0] are ignored (byte offset).
-    So yes, address is byte address.
-    """
-
-    packed_val = pack_motion_config(motion_id_tag, count, start_pose, step_delta)
-
-    base_addr = 0x4000 + (motion_idx * 32)
-
-    # Write 8 words
-    for i in range(8):
-        # Extract 32-bit chunk
-        # Chunk 0 is [31:0] -> bank 0
-        word_val = (packed_val >> (i * 32)) & 0xFFFFFFFF
-        addr = base_addr + (i * 4)
-        await bus.write(addr, word_val)
 
 
 # ------------------------------------------------------------------------------
@@ -174,8 +85,8 @@ async def test_sanity_single_motion(dut):
     step_delta = [10, 20, 30, 40, 50, 60, 70]
 
     # 1. Write Config
-    await write_motion_config(
-        bus, motion_idx, start_pose, step_delta, count, motion_tag
+    await configure_sas_motion_int(
+        bus, 0x4000, motion_idx, motion_tag, count, start_pose, step_delta
     )
 
     # 2. Trigger Start
@@ -246,7 +157,7 @@ async def test_scheduling_distribution(dut):
     for i in range(4):
         start = [i * 100] * 7
         delta = [1] * 7
-        await write_motion_config(bus, i, start, delta, count, i + 1)
+        await configure_sas_motion_int(bus, 0x4000, i, i + 1, count, start, delta)
 
     # Start
     dut.ctrl_reg_i.value = 1
@@ -296,7 +207,7 @@ async def test_backpressure(dut):
     count = 10
     start = [0] * 7
     delta = [1] * 7
-    await write_motion_config(bus, 0, start, delta, count, 0xF)
+    await configure_sas_motion_int(bus, 0x4000, 0, 0xF, count, start, delta)
 
     dut.ctrl_reg_i.value = 1
     await ClockCycles(dut.clk, 1)
@@ -335,7 +246,7 @@ async def test_data_integrity(dut):
     step_delta = [2, 3, 4, 5, 6, 7, 8]
     count = 5 
     
-    await write_motion_config(bus, 0, start_pose, step_delta, count, 0xB)
+    await configure_sas_motion_int(bus, 0x4000, 0, 0xB, count, start_pose, step_delta)
     
     dut.ctrl_reg_i.value = 1 # Start
     await ClockCycles(dut.clk, 1)
@@ -398,10 +309,10 @@ async def test_invalid_task_skip(dut):
     bus = await setup_system(dut)
     
     # Task 0: Count 0
-    await write_motion_config(bus, 0, [0]*7, [0]*7, 0, 0xA) 
+    await configure_sas_motion_int(bus, 0x4000, 0, 0xA, 0, [0]*7, [0]*7)
     
     # Task 1: Count 10
-    await write_motion_config(bus, 1, [0]*7, [1]*7, 10, 0xB)
+    await configure_sas_motion_int(bus, 0x4000, 1, 0xB, 10, [0]*7, [1]*7)
     
     dut.ctrl_reg_i.value = 1
     await ClockCycles(dut.clk, 1)
@@ -454,7 +365,7 @@ async def test_collision_handling(dut):
     # Task 0 (bits 0 in bitmap)
     motion_id = 0
     count = 20
-    await write_motion_config(bus, motion_id, [0]*7, [1]*7, count, 0xC)
+    await configure_sas_motion_int(bus, 0x4000, motion_id, 0xC, count, [0]*7, [1]*7)
     
     dut.ctrl_reg_i.value = 1
     await ClockCycles(dut.clk, 1)
@@ -495,8 +406,8 @@ async def test_channel_isolation(dut):
     
     count = 20
     # Setup 2 tasks
-    await write_motion_config(bus, 0, [0]*7, [1]*7, count, 1) # -> Core 0
-    await write_motion_config(bus, 1, [0]*7, [1]*7, count, 2) # -> Core 1
+    await configure_sas_motion_int(bus, 0x4000, 0, 1, count, [0]*7, [1]*7) # -> Core 0
+    await configure_sas_motion_int(bus, 0x4000, 1, 2, count, [0]*7, [1]*7) # -> Core 1
     
     dut.ctrl_reg_i.value = 1
     await ClockCycles(dut.clk, 1)
@@ -551,7 +462,7 @@ async def test_full_load_dynamic(dut):
         elif i < 8: count = 30
         else: count = 10
         total_expected += count
-        await write_motion_config(bus, i, [0]*7, [1]*7, count, i+1)
+        await configure_sas_motion_int(bus, 0x4000, i, i+1, count, [0]*7, [1]*7)
 
     dut.ctrl_reg_i.value = 1
     await ClockCycles(dut.clk, 1)

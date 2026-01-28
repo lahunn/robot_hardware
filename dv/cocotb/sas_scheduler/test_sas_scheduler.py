@@ -2,6 +2,12 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
 from cocotb.utils import get_sim_time
+import sys
+import os
+
+# Common utils
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'common')))
+from sas_config import pack_sas_motion_config_int
 
 # ------------------------------------------------------------------------------
 # Constants
@@ -20,35 +26,6 @@ M_DONE = 3
 # ------------------------------------------------------------------------------
 # Helper Functions
 # ------------------------------------------------------------------------------
-def pack_motion_config(motion_id, pose_count, step_delta, start_pose):
-    """
-    Packs the sas_motion_config_t struct.
-    struct packed {
-        logic [15:0]   motion_id;   // [255:240]
-        logic [15:0]   pose_count;  // [239:224]
-        joint_angles_t step_delta;  // [223:112] (7 * 16 = 112 bits)
-        joint_angles_t start_pose;  // [111:0]   (7 * 16 = 112 bits)
-    } sas_motion_config_t;
-    Total: 256 bits
-    """
-    val = 0
-    val = (val << 16) | (motion_id & 0xFFFF)
-    val = (val << 16) | (pose_count & 0xFFFF)
-
-    # Pack step_delta (7 words)
-    # Assumes step_delta is a list of 7 integers
-    for i in range(6, -1, -1):
-        v = step_delta[i] & 0xFFFF
-        val = (val << 16) | v
-
-    # Pack start_pose (7 words)
-    for i in range(6, -1, -1):
-        v = start_pose[i] & 0xFFFF
-        val = (val << 16) | v
-
-    return val
-
-
 def pack_channel_ctx(active, logical_id):
     """
     Packs minimal fields needed for callback:
@@ -76,9 +53,6 @@ async def setup_dut(dut):
     dut.ctrl_reg_i.value = 0
     dut.channel_busy_i.value = 0
     dut.channel_done_i.value = 0
-    dut.channel_ctx_i.value = [
-        0
-    ] * NUM_CORES  # Flat array assignment might fail if verileator struct
     # In cocotb-verilator, packed arrays of packed structs can be tricky.
     # Usually treated as big integer vector if flattened, or logic list.
     # We will handle channel_ctx_i carefully.
@@ -132,7 +106,7 @@ async def test_single_task_dispatch(dut):
     # Motion 0: valid task
     # Motion 1-15: empty (count=0)
     # Using simple dummy data
-    motion0 = pack_motion_config(0, 100, [0] * 7, [0] * 7)
+    motion0 = pack_sas_motion_config_int(0, 100, [0] * 7, [0] * 7)
     mem_map = {0: motion0}
     cocotb.start_soon(read_memory_emu(dut, mem_map))
 
@@ -209,7 +183,7 @@ async def test_batch_dispatch(dut):
     # 1. Setup Memory with 6 tasks
     mem_map = {}
     for i in range(6):
-        mem_map[i] = pack_motion_config(i, 50, [0] * 7, [0] * 7)
+        mem_map[i] = pack_sas_motion_config_int(i, 50, [0] * 7, [0] * 7)
     cocotb.start_soon(read_memory_emu(dut, mem_map))
 
     # 2. Trigger Start
@@ -284,9 +258,9 @@ async def test_invalid_task_skipping(dut):
     await setup_dut(dut)
 
     mem_map = {
-        0: pack_motion_config(0, 50, [0] * 7, [0] * 7),
-        1: pack_motion_config(1, 0, [0] * 7, [0] * 7),  # Invalid
-        2: pack_motion_config(2, 50, [0] * 7, [0] * 7),
+        0: pack_sas_motion_config_int(0, 50, [0] * 7, [0] * 7),
+        1: pack_sas_motion_config_int(1, 0, [0] * 7, [0] * 7),  # Invalid
+        2: pack_sas_motion_config_int(2, 50, [0] * 7, [0] * 7),
     }
     cocotb.start_soon(read_memory_emu(dut, mem_map))
 

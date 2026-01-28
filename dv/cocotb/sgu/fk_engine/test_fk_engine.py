@@ -20,7 +20,8 @@ except ImportError:
 
 # Add common directory to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "common")))
-from utils import float_to_q2_14, q2_14_to_float, float_to_q3_13, get_matrix, matrix_to_rot_id
+from math_utils import float_to_q2_14, q2_14_to_float, float_to_q3_13, get_matrix, matrix_to_rot_id
+from sgu_config import configure_link_params_via_port
 
 # -----------------------------------------------------------------------------
 # Configuration Helpers
@@ -71,47 +72,18 @@ async def configure_iiwa(dut, env):
         t = T_fixed[:3, 3]
         rot_id = matrix_to_rot_id(R)
         dut._log.info(f"Joint {i}: RotID={rot_id}, R=\n{R}")
-        tx_f = float_to_q2_14(t[0]) & 0xFFFF
-        ty_f = float_to_q2_14(t[1]) & 0xFFFF
-        tz_f = float_to_q2_14(t[2]) & 0xFFFF
         
         is_last = (i == 6)
         active = 1
         joint_idx = i
-        invert_axis = 0
         
-        # Packing according to fk_engine.sv unpack_link_config:
-        # raw[62:58]: rot_id
-        # raw[57:42]: tx
-        # raw[41:26]: ty
-        # raw[25:10]: tz
-        # raw[9]: active
-        # raw[8]: is_last
-        # raw[7:6]: axis_type
-        # raw[5:2]: joint_idx
-        # raw[1]: invert_axis
-        
-        # Construct 64-bit raw value
-        raw = (rot_id << 58) | (tx_f << 42) | (ty_f << 26) | (tz_f << 10) | \
-              (active << 9) | (int(is_last) << 8) | (axis_type << 6) | \
-              (joint_idx << 2) | (invert_axis << 1)
-        
-        # Split into two 32-bit words
-        word_low = raw & 0xFFFFFFFF
-        word_high = (raw >> 32) & 0xFFFFFFFF
-        
-        base_addr = 0x100 + (i * 8)
-        dut.cfg_we_i.value = 1
-        
-        # Send Word 0 (Low)
-        dut.cfg_addr_i.value = base_addr
-        dut.cfg_wdata_i.value = word_low
-        await RisingEdge(dut.clk)
-        
-        # Send Word 1 (High)
-        dut.cfg_addr_i.value = base_addr + 4
-        dut.cfg_wdata_i.value = word_high
-        await RisingEdge(dut.clk)
+        # Use helper
+        # base_addr = 0 -> Address = 0x100 + i*8
+        await configure_link_params_via_port(
+            dut, dut.clk, 0, i,
+            rot_id, t[0], t[1], t[2],
+            active, is_last, axis_type, joint_idx, invert_axis
+        )
             
         T_prev_world = T_curr_world
         
