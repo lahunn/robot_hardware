@@ -20,7 +20,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.
 from math_utils import (
     float_to_q2_14, float_to_q3_13, matrix_to_rot_id, get_matrix
 )
-from dem_config import configure_dem, generate_octree_data
+from dem_config import configure_dem, load_hex_file
 from llut_config import configure_llut_entry
 from sgu_config import configure_sgu_geom, configure_link_params
 from sas_config import configure_sas_motion
@@ -143,10 +143,17 @@ async def step_config_environment(axi, dut):
     obs_center = [0.5, 0.0, 0.5]
     obs_size = [0.1, 0.1, 0.1]
     obstacles = [(obs_center, obs_size)]
+    # Load existing octree hex file instead of regenerating
+    hex_path = "octree_map.hex"
+    if not os.path.exists(hex_path):
+        # try project-level path
+        candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../", "octree_map.hex"))
+        if os.path.exists(candidate):
+            hex_path = candidate
 
-    octree_data = generate_octree_data(obstacles)
-    dut._log.info(f"Generated Octree Size: {len(octree_data)} words")
-    
+    octree_data = load_hex_file(hex_path)
+    dut._log.info(f"Loaded Octree Size: {len(octree_data)} words from {hex_path}")
+
     await configure_dem(axi, ADDR_OCTREE_BASE, octree_data)
     
     dut._log.info(f"Loaded {len(octree_data)} octree words.")

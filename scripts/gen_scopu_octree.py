@@ -3,6 +3,7 @@ import math
 import sys
 import os
 import random
+from trace_generation.core.scene.obstacle_manager import ObstacleManager
 
 # S-COPU Parameters (matching scopu_pkg.sv)
 WORLD_SIZE = 2.0
@@ -117,26 +118,6 @@ def generate_octree(obstacles):
     return mem_image
 
 
-def generate_random_obstacles(n, center_range=0.8, size_min=0.02, size_max=0.2):
-    """Generate `n` random AABB obstacles as (center, half_ext) pairs.
-
-    - `center_range` constrains centers to [-center_range, center_range]
-    - `size_min`/`size_max` are the half-extent bounds
-    """
-    obs = []
-    for _ in range(n):
-        center = (
-            random.uniform(-center_range, center_range),
-            random.uniform(-center_range, center_range),
-            random.uniform(-center_range, center_range),
-        )
-        half_ext = (
-            random.uniform(size_min, size_max),
-            random.uniform(size_min, size_max),
-            random.uniform(size_min, size_max),
-        )
-        obs.append((center, half_ext))
-    return obs
 
 
 if __name__ == "__main__":
@@ -151,7 +132,16 @@ if __name__ == "__main__":
         np.random.seed(SEED)
 
     n = random.randint(MIN_OBSTACLES, MAX_OBSTACLES)
-    example_obstacles = generate_random_obstacles(n)
+    # Use ObstacleManager to generate random obstacles (returns (halfExtents, position))
+    mgr_obs = ObstacleManager.generate_random_obstacles(
+        num_obstacles=n,
+        workspace_range=(-0.8, 0.8),
+        voxel_size_range=(0.05, 0.2),
+        safe_zone_center=(0.0, 0.0, 0.0),
+        safe_zone_radius=0.3,
+    )
+    # Convert (halfExtents, position) -> (center, half_ext) expected by generate_octree
+    example_obstacles = [(tuple(pos), tuple(half)) for (half, pos) in mgr_obs]
 
     octree_hex = generate_octree(example_obstacles)
     with open(OUT_FILE, "w") as f:

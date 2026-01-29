@@ -24,15 +24,17 @@ sys.path.append(
 )
 
 
-try:
-    from trace_generation.core.robot.environment import RobotEnv
-    from trace_generation.core.robot.sphere_analyzer import RobotSphereAnalyzer
-    from gen_scopu_octree import get_occupied_voxels
-    from utils import matrix_to_rot_id, configure_dem, generate_octree_data
-    import pybullet as p
-    import torch
-except ImportError:
-    pass
+from trace_generation.core.robot.environment import RobotEnv
+from trace_generation.core.robot.sphere_analyzer import RobotSphereAnalyzer
+from gen_scopu_octree import get_occupied_voxels
+from utils import (
+    matrix_to_rot_id,
+    configure_dem,
+    generate_octree_data,
+    load_hex_file,
+)
+import pybullet as p
+import torch
 
 # -------------------------------------------------------------------------
 # Constants
@@ -175,11 +177,18 @@ async def setup_system(dut):
     # Config Hardware
     dut._log.info("Configuring Hardware...")
     obstacles = [([0.4, 0.4, 0.4], [0.1, 0.1, 0.1]), ([0.5, 0.0, 0.4], [0.1, 0.1, 0.1])]
-    
-    octree_data = generate_octree_data(obstacles)
     gt_voxels = get_occupied_voxels(obstacles)
 
-    # Load Octree
+    # Load existing octree hex file instead of regenerating
+    hex_path = "octree_map.hex"
+    if not os.path.exists(hex_path):
+        candidate = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..", "octree_map.hex")
+        )
+        if os.path.exists(candidate):
+            hex_path = candidate
+
+    octree_data = load_hex_file(hex_path)
     await configure_dem(bus, REG_OCTREE_BASE, octree_data)
 
     # Configure SGU
