@@ -111,7 +111,7 @@ module s_copu_top
   logic                               mux_cht_grant;
 
   // QUU <-> CDU Flow Control
-  logic        [PARALLELISM-1:0]      quu_lane_ready;
+  logic        [NUM_CDUS-1:0]         quu_lane_ready;
 
   // Pulse logic
   logic                               tx_valid_q;

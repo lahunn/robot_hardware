@@ -51,7 +51,7 @@ module cdu_core
   } state_t;
 
   state_t state, next_state;
-  cdu_stack_entry_t       stack            [CDU_STACK_DEPTH-1:0];
+  cdu_stack_entry_t       node_stack            [CDU_STACK_DEPTH-1:0];
   logic             [3:0] sp;
   cdu_stack_entry_t       curr;
   cdu_task_t              task_reg;
@@ -226,7 +226,7 @@ module cdu_core
           curr.popcount_offset <= 4'd0;
         end
         S_BACKTRACK: begin
-          if (sp > 4'd0) curr <= stack[sp_dec_idx];
+          if (sp > 4'd0) curr <= node_stack[sp_dec_idx];
         end
         default: ;
       endcase
@@ -235,7 +235,7 @@ module cdu_core
 
   // --- stack (Memory) ---
   always_ff @(posedge clk) begin
-    if (state == S_DESCEND) stack[sp_idx] <= curr;
+    if (state == S_DESCEND) node_stack[sp_idx] <= curr;
   end
 
   // =========================================================================
