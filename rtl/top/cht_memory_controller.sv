@@ -11,32 +11,32 @@
 module cht_memory_controller
   import scopu_pkg::*;
 (
-  input  logic            clk,
-  input  logic            rst_n,
-  input  logic            quu_req_i,
-  input  logic            quu_we_i,
-  input  logic      [2:0] quu_bank_i,
-  input  logic      [$clog2(CHT_BANK_DEPTH)-1:0] quu_addr_i,
-  input  logic      [7:0] quu_wdata_i,
-  output logic            quu_grant_o,
-  output logic      [7:0] quu_rdata_o,
-  input  logic      [PARALLELISM-1:0]      lane_req_i,
-  input  logic [PARALLELISM-1:0][2:0] lane_bank_i,
+  input  logic                                               clk,
+  input  logic                                               rst_n,
+  input  logic                                               quu_req_i,
+  input  logic                                               quu_we_i,
+  input  logic                  [                       2:0] quu_bank_i,
+  input  logic                  [$clog2(CHT_BANK_DEPTH)-1:0] quu_addr_i,
+  input  logic                  [                       7:0] quu_wdata_i,
+  output logic                                               quu_grant_o,
+  output logic                  [                       7:0] quu_rdata_o,
+  input  logic                  [           PARALLELISM-1:0] lane_req_i,
+  input  logic [PARALLELISM-1:0][                       2:0] lane_bank_i,
   input  logic [PARALLELISM-1:0][$clog2(CHT_BANK_DEPTH)-1:0] lane_addr_i,
-  output logic      [PARALLELISM-1:0]      lane_grant_o,
-  output logic [PARALLELISM-1:0][7:0] lane_rdata_o
+  output logic                  [           PARALLELISM-1:0] lane_grant_o,
+  output logic [PARALLELISM-1:0][                       7:0] lane_rdata_o
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [CHT_NUM_BANKS-1:0]      bank_en;
-  logic [CHT_NUM_BANKS-1:0]      bank_we;
+  logic [CHT_NUM_BANKS-1:0]                             bank_en;
+  logic [CHT_NUM_BANKS-1:0]                             bank_we;
   logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_addr;
-  logic [CHT_NUM_BANKS-1:0][7:0] bank_wdata;
-  logic [CHT_NUM_BANKS-1:0][7:0] bank_rdata;
-  logic [PARALLELISM-1:0][2:0] lane_bank_q;
-  logic [2:0]              quu_bank_q;
+  logic [CHT_NUM_BANKS-1:0][                       7:0] bank_wdata;
+  logic [CHT_NUM_BANKS-1:0][                       7:0] bank_rdata;
+  logic [  PARALLELISM-1:0][                       2:0] lane_bank_q;
+  logic [              2:0]                             quu_bank_q;
 
   // =========================================================================
   // Bank Arbitration Logic
