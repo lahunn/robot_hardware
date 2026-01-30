@@ -1,12 +1,14 @@
-## 5.5 Dispatcher Unit (调度单元)
+## 5.6 Dispatcher Unit (调度单元)
 
-本模块位于任务队列与 CDU 计算核心之间。作为后端执行引擎的控制器，Dispatcher 负责执行 **优先级仲裁** 和 **任务分发**，确保计算资源被高效利用，同时严格遵守“碰撞优先”的调度原则。
+本模块位于 **Prediction Subsystem** 与 CDU 计算核心之间。Dispatcher 始终连接到 Prediction Subsystem 当前的 **Active Channel** 输出接口。
 
-### 5.5.1 Module Interface (接口定义)
+作为后端执行引擎的控制器，Dispatcher 负责执行 **优先级仲裁** 和 **任务分发**，确保计算资源被高效利用，同时严格遵守“碰撞优先”的调度原则。
+
+### 5.6.1 Module Interface (接口定义)
 
 Dispatcher 模块采用标准的 SystemVerilog 接口定义，导入了 `scopu_pkg` 以使用统一的 `cdu_task_t` 数据结构。
 
-该接口设计遵循 **Ready-Valid 握手协议**，并针对 Q_COLL（串行）和 Q_NONCOLL（并行）采用了不同的总线拓扑。
+该接口设计遵循 **Ready-Valid 握手协议**。
 
 ```
 module dispatcher_unit import scopu_pkg::*; (
@@ -16,30 +18,24 @@ module dispatcher_unit import scopu_pkg::*; (
     input  logic           clk,
     input  logic           rst_n,
 	// ---------------------------------------------------------
-    // Control / Status Signals (New)
+    // Control / Status Signals
     // ---------------------------------------------------------
-    // 指示 SGU 已经完成了当前 Batch 所有球体的发射
+    // 指示 Prediction Subsystem (Active Channel) 已经完成了当前 Batch 所有球体的发射
     input  logic           all_preds_done_i,
     // ---------------------------------------------------------
-    // 2. Upstream: High-Priority Queue (Q_COLL)
+    // 2. Upstream: From Prediction Subsystem (Active Channel)
     // ---------------------------------------------------------
-    // Role:     Source for high-risk tasks.
-    // Priority: Highest (Preemptive).
-    // Format:   Scalar (1 Task / Cycle).
+    // High-Priority Queue (Q_COLL)
     input  logic           q_coll_empty_i,  // 0 = Has Data
     input  cdu_task_t      q_coll_rdata_i,  // [79:0] Payload
     output logic           q_coll_re_o,     // Read Enable (Pop 1 entry)
-    // ---------------------------------------------------------
-    // 3. Upstream: High-Throughput Queue (Q_NONCOLL)
-    // ---------------------------------------------------------
-    // Role:     Source for bulk safe tasks.
-    // Priority: Low.
-    // Format:   Scalar (1 Task / Cycle). 
-    // Note:     Although written as 4x burst by CP, it is read serially here.
+    
+    // High-Throughput Queue (Q_NONCOLL)
     input  logic           q_noncoll_empty_i, // 0 = Has Data
     input  logic           q_noncoll_prog_full_i,
     input  cdu_task_t      q_noncoll_rdata_i, // [79:0] Payload (Bubble check required)
     output logic           q_noncoll_re_o,    // Read Enable (Pop 1 entry)
+
 
     // ---------------------------------------------------------
     // 4. Downstream: CDU Cluster Interface (4 Cores)

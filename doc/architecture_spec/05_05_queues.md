@@ -1,4 +1,8 @@
-## 5.4 Q_COLL & Q_NONCOLL (Task Buffering Queues) 
+## 5.5 Q_COLL & Q_NONCOLL (Task Buffering Queues) [Sub-module]
+
+**Note**: 本模块是 **5.2 Prediction Subsystem** 的子模块。每个预测通道 (Channel A/B) 都包含一组独立的 Q_COLL 和 Q_NONCOLL。
+
+**Flush Logic (Important)**: 当 Prediction Subsystem 执行 Channel Swap 时，**旧的 Active Channel** 会收到 `flush` 信号，立即清空其内部指针。而 **新的 Active Channel** (原 Shadow) 保持其数据完整，以供 Dispatcher 立即使用。
 
 本节定义连接推测前端 (SGU + Predictor) 与执行后端 (CDU Cluster) 的中间存储子系统。由于前端产生任务的速率（高吞吐 Burst）与后端消耗任务的速率（高延迟计算）存在显著差异，且不同预测结果的任务具有截然不同的调度优先级，因此我们需要一组**不对称的缓冲队列**来实现流量隔离与整形。
 

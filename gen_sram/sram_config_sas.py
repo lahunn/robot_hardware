@@ -3,9 +3,9 @@
 # Technology: FreePDK45
 
 # --- SRAM Specs ---
-word_size = 128
+word_size = 112
 num_words = 1024
-# words_per_row = 4
+words_per_row = 4
 
 # --- Technology ---
 tech_name = "freepdk45"

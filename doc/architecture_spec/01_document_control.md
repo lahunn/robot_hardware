@@ -13,6 +13,7 @@
 | **v0.9**    | 2025-12-01 | lanhui     | Integrated QUU with probabilistic update policy. Finalized 2-stage pipeline timing. |
 | **v1.0**    | 2025-12-22 | lanhui     | **S-COPU Release**. Complete specification including System Integration and Verification Strategy. |
 | **v1.1**    | 2026-01-21 | Gemini     | **Renamed to MPAccel**. Integrated SAS (Spatially Aware Scheduler) as top-level scheduler. Defined MPAccel = SAS + S-COPU Kernel. |
+| **v1.2**    | 2026-02-05 | Gemini     | **Double Predictor Upgrade**. Introduced Ping-Pong preloading architecture. Restructured Prediction Subsystem (Double-Buffered). Added CHT Memory Subsystem with 3-tier arbitration. |
 
 ## 1.2 Scope (文档范围)
 

@@ -6,13 +6,15 @@ MPAccel 的微架构在逻辑上划分为两个主要层级：
 2.  **S-COPU Array (S-COPU Instances)**: 具体的几何计算核心阵列。MPAccel 集成了 $N$ 个（默认为 4，最大支持 16）并行的 S-COPU 实例。
 
 **每个 S-COPU 实例**内部包含独立的完整流水线：
--   **SGU (Sphere Generation Unit)**: 几何生成前端。
--   **CP (Collision Predictor)**: 碰撞预测与过滤。
--   **Queue System**: 任务缓冲队列。
+-   **Prediction Subsystem**: 双通道预测前端。
+    -   **SGU (Sphere Generation Unit)**: 几何生成 (x2 实例)。
+    -   **CP (Collision Predictor)**: 碰撞预测 (x2 实例)。
+    -   **Queue System**: 乒乓缓冲队列 (x2 实例)。
 -   **Dispatcher**: 任务分发单元。
 -   **CDU Cluster (Collision Detection Unit)**: 后端求交计算集群 (含 4 个 CDU Cores)。
--   **QUU (Query Update Unit)**: 历史表更新单元。
 -   **Result Collector**: 结果收集。
+-   **QUU (Query Update Unit)**: 历史表更新单元。
+-   **CHT Memory Subsystem**: CHT 存储与仲裁子系统。
 
 本章将依次详细描述这些模块的设计。
 

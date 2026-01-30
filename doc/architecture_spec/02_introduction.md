@@ -32,9 +32,10 @@ MPAccel 作为一个 AXI 从设备挂载于系统总线上，内部包含两个�
     -   生成 Pose 序列并分发给下游的 S-COPU 计算阵列。
 2.  **Kernel Array (S-COPU Instances)**:
     -   MPAccel 包含 $N$ 个（默认 N=4）并行的 S-COPU 计算核心实例。
-    -   每个 S-COPU 实例内部包含完整的几何计算流水线：
-        -   **Front-End**: SGU (几何生成) & Predictor (历史推断)。
-        -   **Execution Core**: 4x CDU Cores (并行碰撞检测) + Distributed Memory.
+    -   每个 S-COPU 实例内部包含：
+        -   **Prediction Subsystem (Double-Buffered)**: 集成了 SGU、Predictor 和 Queues 的双通道预测单元。负责几何生成、碰撞预测和任务预取，采用 Ping-Pong 机制掩盖延迟。
+        -   **Dispatcher**: 任务分发与负载均衡。
+        -   **Execution Core**: 4x CDU Cores (并行碰撞检测) + Distributed Memory (DEM).
         -   **Back-End**: Result Collector & QUU (历史更新).
 
 系统架构图示:
