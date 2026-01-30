@@ -80,7 +80,6 @@ module sas_top
   // Metadata SRAM
   sas_metadata_sram u_sram (
     .clk        (clk),
-    .rst_n      (rst_n),
     .cfg_en     (ram_en),
     .cfg_we     (cfg_we),
     .cfg_addr   (cfg_addr[11:0]),

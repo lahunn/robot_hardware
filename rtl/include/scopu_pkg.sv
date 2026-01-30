@@ -121,8 +121,11 @@ package scopu_pkg;
   } motion_metadata_t;
 
   typedef struct packed {
+    logic [1:0]            _padding;
     logic [4:0]            rot_id;
-    fp16_q214_t            tx,          ty, tz;
+    fp16_q214_t            tx;
+    fp16_q214_t            ty;
+    fp16_q214_t            tz;
     logic                  active;
     logic                  is_last;
     axis_t                 axis_type;

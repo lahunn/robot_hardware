@@ -36,57 +36,56 @@ module fk_engine
   localparam fp16_q214_t ZERO = 16'sd0;
   localparam fp16_q214_t ONE = 16'sh4000;  // Q2.14 1.0
   localparam fp16_q214_t NEG_ONE = -16'sh4000;  // Q2.14 -1.0
-
+  localparam int LINK_PARAM_WIDTH = $bits(link_param_t);
+  localparam int JOINT_ANGLES_WIDTH = $bits(joint_angles_t);
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
 
   // Config Assembly Buffer (64-bit for compressed struct)
-  logic          [          63:0]                 asm_buf;
-  logic          [LINK_IDX_W-1:0]                 sram_wr_addr;
-  logic                                           sram_we_n;  // Active low
-  logic          [          63:0]                 sram_wdata;
-  logic                                           word_sel;  // 0 or 1
+  logic          [                  31:0]                 asm_buf;
+  logic          [        LINK_IDX_W-1:0]                 sram_wr_addr;
+  logic                                                   sram_we_n;  // Active low
+  logic          [  LINK_PARAM_WIDTH-1:0]                 sram_wdata;
+  logic                                                   word_sel;  // 0 or 1
 
   // SRAM Interface
-  logic                                           sram_re_n;  // Active low
-  logic          [          63:0]                 sram_rdata;
-  logic          [LINK_IDX_W-1:0]                 sram_addr;
-  logic                                           sram_ce_n;
+  logic                                                   sram_re_n;  // Active low
+  logic          [  LINK_PARAM_WIDTH-1:0]                 sram_rdata;
+  logic          [        LINK_IDX_W-1:0]                 sram_addr;
+  logic                                                   sram_ce_n;
 
   // Input FIFO Signals
-  logic                                           in_fifo_full;
-  logic                                           in_fifo_empty;
-  logic                                           in_fifo_re;
-  logic          [         111:0]                 in_fifo_rdata;
-  logic                                           in_fifo_almost_empty;
-  joint_angles_t                                  current_pose_angles;
+  logic                                                   in_fifo_full;
+  logic                                                   in_fifo_empty;
+  logic                                                   in_fifo_re;
+  logic          [JOINT_ANGLES_WIDTH-1:0]                 in_fifo_rdata;
+  // logic                                                   in_fifo_almost_empty;
+  joint_angles_t                                          current_pose_angles;
 
   // Serializer Signals
-  logic          [LINK_IDX_W-1:0]                 link_cnt;
-  logic          [LINK_IDX_W-1:0]                 fetched_link_idx;
-  logic                                           ser_busy;
-  logic                                           pipe_stall;
-  link_param_t                                    fetched_param;  // Latched output from Sync Read
-  logic          [          15:0]                 trig_theta_in;
-  logic                                           trig_accept;
+  logic          [        LINK_IDX_W-1:0]                 link_cnt;
+  logic          [        LINK_IDX_W-1:0]                 fetched_link_idx;
+  logic                                                   ser_busy;
+  logic                                                   pipe_stall;
+  link_param_t                                            fetched_param;  // Latched output from Sync Read
+  logic          [                  15:0]                 trig_theta_in;
+  logic                                                   trig_accept;
 
   // Pipeline Delay Signals
-  logic          [           4:0][LINK_IDX_W-1:0] pipe_link_idx;
-  logic          [           4:0]                 pipe_valid;
-  link_param_t   [           4:0]                 pipe_param;  // Pipeline parameters
+  logic          [                   4:0][LINK_IDX_W-1:0] pipe_link_idx;
+  logic          [                   4:0]                 pipe_valid;
+  link_param_t   [                   4:0]                 pipe_param;  // Pipeline parameters
 
   // Permutation Helpers
   typedef struct packed {
     logic [1:0] idx;   // 0, 1, 2
     logic       sign;  // 0=pos, 1=neg
   } perm_row_t;
-  perm_row_t [2:0] perm_info;
 
   typedef struct packed {
-    perm_row_t [2:0] perm_info;
-    logic [1:0]      idx0,      idx1, idx2;
-    logic            s0,        s1,   s2;
+    logic [1:0] idx0, idx1, idx2;
+    logic       s0,   s1,   s2;
   } ctrl_decoded_t;
 
   ctrl_decoded_t [4:0] pipe_decoded;
@@ -94,7 +93,6 @@ module fk_engine
   // Trig Unit Signals
   logic signed [15:0] trig_s_out, trig_c_out;
   logic                           trig_ready_out;
-  logic                           trig_valid_out;
 
   // Consumer/Matrix Signals
   link_param_t                    cons_param;
@@ -128,17 +126,7 @@ module fk_engine
   // Helper Functions
   // =========================================================================
   function automatic link_param_t unpack_link_config(input logic [63:0] raw);
-    link_param_t p;
-    p.rot_id      = raw[62:58];  // 5 bits
-    p.tx          = raw[57:42];  // 16 bits
-    p.ty          = raw[41:26];  // 16 bits
-    p.tz          = raw[25:10];  // 16 bits
-    p.active      = raw[9];  // 1 bit
-    p.is_last     = raw[8];  // 1 bit
-    p.axis_type   = axis_t'(raw[7:6]);  // 2 bits
-    p.joint_idx   = raw[5:2];  // 4 bits
-    p.invert_axis = raw[1];  // 1 bit
-    return p;
+    return link_param_t'(raw);
   endfunction
 
   // Helper to decode Rotation ID into Permutation
@@ -277,14 +265,13 @@ module fk_engine
   function automatic ctrl_decoded_t resolve_perm_ctrl(input logic [4:0] rid);
     ctrl_decoded_t       d;
     perm_row_t     [2:0] pi;
-    pi          = decode_perm(rid);
-    d.perm_info = pi;
-    d.idx0      = 2'd0;
-    d.idx1      = 2'd1;
-    d.idx2      = 2'd2;
-    d.s0        = 1'b0;
-    d.s1        = 1'b0;
-    d.s2        = 1'b0;
+    pi     = decode_perm(rid);
+    d.idx0 = 2'd0;
+    d.idx1 = 2'd1;
+    d.idx2 = 2'd2;
+    d.s0   = 1'b0;
+    d.s1   = 1'b0;
+    d.s2   = 1'b0;
     for (int i = 0; i < 3; i++) begin
       if (pi[i].idx == 2'd0) begin
         d.idx0 = 2'(i);
@@ -420,7 +407,7 @@ module fk_engine
   // Sub-modules
   // =========================================================================
   sram_sp #(
-    .DATA_WIDTH(64),
+    .DATA_WIDTH(LINK_PARAM_WIDTH),
     .DEPTH     (MAX_LINKS)
   ) u_urdf_mem (
     .clk (clk),
@@ -432,7 +419,7 @@ module fk_engine
   );
 
   sync_fifo #(
-    .WIDTH(112),
+    .WIDTH(JOINT_ANGLES_WIDTH),
     .DEPTH(FK_INPUT_FIFO_DEPTH)
   ) u_input_fifo (
     .clk         (clk),
@@ -444,7 +431,7 @@ module fk_engine
     .re          (in_fifo_re),
     .rdata       (in_fifo_rdata),
     .empty       (in_fifo_empty),
-    .almost_empty(in_fifo_almost_empty)
+    .almost_empty()
   );
 
   sin_cos_poly u_trig (
@@ -454,7 +441,7 @@ module fk_engine
     .valid_i     (ser_busy),
     .ready_o     (trig_ready_out),
     .theta_i     (trig_theta_in),
-    .valid_o     (trig_valid_out),
+    .valid_o     (),
     .ready_i     (!pipe_stall),
     .sin_o       (trig_s_out),
     .cos_o       (trig_c_out)
@@ -543,13 +530,12 @@ module fk_engine
 
   // 1. Decode Inverse Permutation (Pre-calculated)
   always_comb begin
-    idx0      = cons_decoded.idx0;
-    idx1      = cons_decoded.idx1;
-    idx2      = cons_decoded.idx2;
-    s0        = cons_decoded.s0;
-    s1        = cons_decoded.s1;
-    s2        = cons_decoded.s2;
-    perm_info = cons_decoded.perm_info;
+    idx0 = cons_decoded.idx0;
+    idx1 = cons_decoded.idx1;
+    idx2 = cons_decoded.idx2;
+    s0   = cons_decoded.s0;
+    s1   = cons_decoded.s1;
+    s2   = cons_decoded.s2;
   end
 
   // 2. Intermediate T' columns

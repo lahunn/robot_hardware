@@ -35,32 +35,32 @@ def pack_sphere_geom(x, y, z, r2):
 def pack_link_params(rot_id, tx, ty, tz, active, is_last, axis_type, joint_idx, invert_axis):
     """
     Packs Link Parameters into two 32-bit words (64-bit total).
-    Format:
-    [63:58] rot_id
-    [57:42] tx (Q2.14)
-    [41:26] ty (Q2.14)
-    [25:10] tz (Q2.14)
-    [9]     active
-    [8]     is_last
-    [7:6]   axis_type
-    [5:2]   joint_input_idx
-    [1]     invert_axis
-    [0]     reserved (0)
+    Matches SV struct link_param_t:
+    [63:62] _padding
+    [61:57] rot_id
+    [56:41] tx (Q2.14)
+    [40:25] ty (Q2.14)
+    [24:9]  tz (Q2.14)
+    [8]     active
+    [7]     is_last
+    [6:5]   axis_type
+    [4:1]   joint_input_idx
+    [0]     invert_axis
     """
     tx_f = float_to_q2_14(tx)
     ty_f = float_to_q2_14(ty)
     tz_f = float_to_q2_14(tz)
     
     raw_val = (
-        (rot_id << 58) |
-        ((tx_f & 0xFFFF) << 42) |
-        ((ty_f & 0xFFFF) << 26) |
-        ((tz_f & 0xFFFF) << 10) |
-        (int(active) << 9) |
-        (int(is_last) << 8) |
-        ((axis_type & 0x3) << 6) |
-        ((joint_idx & 0xF) << 2) |
-        (int(invert_axis) << 1)
+        ((rot_id & 0x1F) << 57) |
+        ((tx_f & 0xFFFF) << 41) |
+        ((ty_f & 0xFFFF) << 25) |
+        ((tz_f & 0xFFFF) << 9) |
+        (int(active) << 8) |
+        (int(is_last) << 7) |
+        ((axis_type & 0x3) << 5) |
+        ((joint_idx & 0xF) << 1) |
+        (int(invert_axis) << 0)
     )
     
     w0 = raw_val & 0xFFFFFFFF

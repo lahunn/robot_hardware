@@ -12,7 +12,6 @@ module sas_metadata_sram
   import sas_pkg::*;
 (
   input logic clk,
-  input logic rst_n,
 
   // -------------------------------------------------------------------------
   // Port A: Generic Write Interface

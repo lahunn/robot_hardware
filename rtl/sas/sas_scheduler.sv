@@ -74,7 +74,6 @@ module sas_scheduler
   logic                 sys_done_q;
 
   // Scan Pointers
-  logic          [ 3:0] curr_scan_idx;
   logic          [ 3:0] target_scan_idx;
   logic          [ 1:0] target_core_idx;
   logic                 found_pending;
@@ -129,18 +128,6 @@ module sas_scheduler
   // =========================================================================
   // Datapath Logic (Separate blocks for each signal/signal-group)
   // =========================================================================
-
-  // --- Scan Pointer: curr_scan_idx ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      curr_scan_idx <= '0;
-    end else if (ctrl_reg_i.soft_rst) begin
-      curr_scan_idx <= '0;
-    end else if (state_q == ST_ISSUE) begin
-      curr_scan_idx <= target_scan_idx + 1'b1;
-    end
-  end
-
   // --- Motion State: motion_state_q ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
