@@ -19,6 +19,7 @@ package scopu_pkg;
   // 2. Global Parameters
   // -------------------------------------------------------------------------
   localparam int PARALLELISM = 4;  // P lanes
+  localparam int NUM_PRED_CHANNELS = 2; // Double Predictor
   localparam int NUM_CDUS = 16;  // Number of CDU cores per S-COPU instance
   localparam int MAX_SPHERES = 64;
   localparam int MAX_LINKS = 16;

@@ -2,9 +2,10 @@
 // =============================================================================
 // File: dispatcher_unit.sv
 // Description: Dispatcher Top Level - Task routing and load balancing
-//              Contains Q_COLL, Q_NONCOLL, and Arbitration Logic
-//              - Modified for High-Throughput Pipelined Dispatch (1 op/cycle)
-//              - Uses Skid Buffer Architecture for robust back-pressure handling
+//              - Modified for Double Predictor Architecture (Active Channel Input)
+//              - DOES NOT contain Queues anymore (Queues are in Prediction Subsystem).
+//              - Uses Read-Interface to pull tasks from Active Channel.
+//              - Uses Skid Buffer Architecture for robust back-pressure handling.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -16,20 +17,22 @@ module dispatcher_unit
   input logic rst_n,
   input logic soft_rst_n_i,
 
-  // Control from Global CSR
-  input  logic all_preds_done_i,
-  input  logic predictor_idle_i,
+  // Control from Global CSR / Status
+  input  logic all_preds_done_i, // From Prediction Subsystem (Active Idle)
+  input  logic predictor_idle_i, // (Redundant if all_preds_done_i covers it)
   output logic idle_o,
 
-  // Queue Write Interfaces (From Predictor)
-  input  logic      q_coll_we_i,
-  input  cdu_task_t q_coll_wdata_i,
-  output logic      q_coll_full_o,
+  // Queue Read Interfaces (From Prediction Subsystem Active Channel)
+  // Q_COLL
+  input  logic      q_coll_empty_i,
+  input  cdu_task_t q_coll_rdata_i,
+  output logic      q_coll_re_o,
 
-  input  logic                        q_noncoll_we_i,
-  input  cdu_task_t [PARALLELISM-1:0] q_noncoll_wdata_i,
-  output logic                        q_noncoll_full_o,
-  output logic                        q_noncoll_prog_full_o,
+  // Q_NONCOLL
+  input  logic      q_noncoll_empty_i,
+  input  logic      q_noncoll_prog_full_i, // unused
+  input  cdu_task_t q_noncoll_rdata_i,
+  output logic      q_noncoll_re_o,
 
   // To CDU Cluster
   input  logic      [NUM_CDUS-1:0] cdu_ready_i,
@@ -42,14 +45,8 @@ module dispatcher_unit
   // =========================================================================
   localparam int CDU_IDX_W = $clog2(NUM_CDUS);
 
-  // Queue Interface Signals
-  logic                      q_coll_empty;
-  logic                      q_coll_re;
-  cdu_task_t                 q_coll_rdata;
-
-  logic                      q_noncoll_empty;
-  logic                      q_noncoll_re;
-  cdu_task_t                 q_noncoll_rdata;
+  // Queue Interface Signals (Mapped to inputs)
+  // We use the inputs directly.
 
   // Pipeline & Control Registers
   logic                      pipe_valid_q;
@@ -86,10 +83,12 @@ module dispatcher_unit
     issue_re      = 1'b0;
     issue_is_coll = 1'b0;
     if (can_issue) begin
-      if (!q_coll_empty) begin
+      if (!q_coll_empty_i) begin
         issue_re      = 1'b1;
         issue_is_coll = 1'b1;
-      end else if (!q_noncoll_empty && (q_noncoll_prog_full_o || all_preds_done_i)) begin
+      end else if (!q_noncoll_empty_i) begin
+        // Removed prog_full check as we want to drain if possible
+        // Only condition is if CDUs are ready? No, we pull if we can store in pipeline.
         issue_re      = 1'b1;
         issue_is_coll = 1'b0;
       end
@@ -97,11 +96,11 @@ module dispatcher_unit
   end
 
   always_comb begin
-    q_coll_re = issue_re && issue_is_coll;
+    q_coll_re_o = issue_re && issue_is_coll;
   end
 
   always_comb begin
-    q_noncoll_re = issue_re && !issue_is_coll;
+    q_noncoll_re_o = issue_re && !issue_is_coll;
   end
 
   always_comb begin
@@ -109,7 +108,7 @@ module dispatcher_unit
   end
 
   always_comb begin
-    data_payload_mux = skid_valid_q ? skid_data_q : (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
+    data_payload_mux = skid_valid_q ? skid_data_q : (pipe_is_coll_q ? q_coll_rdata_i : q_noncoll_rdata_i);
   end
 
   always_comb begin
@@ -117,6 +116,7 @@ module dispatcher_unit
   end
 
   always_comb begin
+    // For non-coll tasks, check valid bit (bubble filtering)
     is_real_task = data_is_coll_mux || data_payload_mux.valid;
   end
 
@@ -138,6 +138,7 @@ module dispatcher_unit
     cdu_task_o       = {NUM_CDUS{cdu_task_t'(0)}};
     if (data_ready_mux) begin
       if (!is_real_task) begin
+        // Bubble: Consume it (Success) but don't issue to CDU
         dispatch_success = 1'b1;
       end else if (any_cdu_ready) begin
         cdu_valid_o[target_cdu] = 1'b1;
@@ -148,7 +149,8 @@ module dispatcher_unit
   end
 
   always_comb begin
-    idle_o = all_preds_done_i && q_coll_empty && q_noncoll_empty && !pipe_valid_q && !skid_valid_q && predictor_idle_i;
+    // Idle if queues empty, pipeline empty, and predictor says done
+    idle_o = all_preds_done_i && q_coll_empty_i && q_noncoll_empty_i && !pipe_valid_q && !skid_valid_q;
   end
 
   // =========================================================================
@@ -193,9 +195,9 @@ module dispatcher_unit
       skid_data_q <= '0;
     end else begin
       if (dispatch_success) begin
-        if (skid_valid_q && pipe_valid_q) skid_data_q <= (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
+        if (skid_valid_q && pipe_valid_q) skid_data_q <= (pipe_is_coll_q ? q_coll_rdata_i : q_noncoll_rdata_i);
       end else if (pipe_valid_q && !skid_valid_q) begin
-        skid_data_q <= (pipe_is_coll_q ? q_coll_rdata : q_noncoll_rdata);
+        skid_data_q <= (pipe_is_coll_q ? q_coll_rdata_i : q_noncoll_rdata_i);
       end
     end
   end
@@ -214,41 +216,5 @@ module dispatcher_unit
       end
     end
   end
-
-  // =========================================================================
-  // Sub-module Instantiation
-  // =========================================================================
-  fifo #(
-    .DATA_WIDTH($bits(cdu_task_t)),
-    .FIFO_DEPTH(DISP_COLL_Q_DEPTH)
-  ) u_q_coll (
-    .clk  (clk),
-    .rst_n(rst_n),
-    .flush(~soft_rst_n_i),
-    .wr_en(q_coll_we_i),
-    .din  (q_coll_wdata_i),
-    .full (q_coll_full_o),
-    .rd_en(q_coll_re),
-    .dout (q_coll_rdata),
-    .empty(q_coll_empty)
-  );
-
-  sram_asymmetric_fifo #(
-    .INPUT_WIDTH(PARALLELISM),
-    .DATA_WIDTH ($bits(cdu_task_t)),
-    .DEPTH      (DISP_NONCOLL_Q_DEPTH)
-  ) u_q_noncoll (
-    .clk        (clk),
-    .rst_n      (rst_n),
-    .flush_i    (~soft_rst_n_i),
-    .we_i       (q_noncoll_we_i),
-    .wdata_i    (q_noncoll_wdata_i),
-    .full_o     (q_noncoll_full_o),
-    .prog_full_o(q_noncoll_prog_full_o),
-    .re_i       (q_noncoll_re),
-    .rdata_o    (q_noncoll_rdata),
-    .empty_o    (q_noncoll_empty),
-    .rvalid_o   ()
-  );
 
 endmodule

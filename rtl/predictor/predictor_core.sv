@@ -8,7 +8,7 @@
 
 `timescale 1ns / 1ps
 
-module predictor_subsystem
+module predictor_core
   import scopu_pkg::*;
 (
   input logic clk,
@@ -105,12 +105,21 @@ module predictor_subsystem
 
   always_comb begin
     lane_req_o  = s1_lane_req;
+  end
+
+  always_comb begin
     lane_bank_o = s1_lane_bank;
+  end
+
+  always_comb begin
     lane_addr_o = s1_lane_addr;
   end
 
   always_comb begin
     coll_mask_wire = s2_valid & s3_is_coll;
+  end
+
+  always_comb begin
     safe_mask_wire = s2_valid & ~s3_is_coll;
   end
 
@@ -120,6 +129,9 @@ module predictor_subsystem
 
   always_comb begin
     current_serializer_mask = (state == PASS) ? coll_mask_wire : remaining_coll_mask;
+  end
+
+  always_comb begin
     sel_idx = '0;
     for (int k = 0; k < PARALLELISM; k++) begin
       if (current_serializer_mask[k]) begin
@@ -301,12 +313,18 @@ module predictor_subsystem
   // --- q_coll ---
   always_comb begin
     q_coll_we_o    = any_coll && !q_coll_full_i;
+  end
+
+  always_comb begin
     q_coll_wdata_o = s3_task[sel_idx];
   end
 
   // --- q_noncoll ---
   always_comb begin
     q_noncoll_we_o = |safe_mask_wire && !q_noncoll_full_i && (state == PASS);
+  end
+
+  always_comb begin
     for (int j = 0; j < PARALLELISM; j++) begin
       q_noncoll_wdata_o[j]       = s3_task[j];
       q_noncoll_wdata_o[j].valid = safe_mask_wire[j] && (state == PASS);
