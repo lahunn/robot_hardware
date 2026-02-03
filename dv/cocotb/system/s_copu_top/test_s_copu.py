@@ -78,8 +78,20 @@ class GenericBusDriver:
         # Initialize Inputs
         self.dut.scopu_en_i.value = 0
         self.dut.soft_rst_i.value = 0
+        
+        # Dual Channel Init
         self.dut.rx_valid.value = 0
-        self.dut.rx_data.value = 0
+        # For packed array of structs, initialization might depend on simulator.
+        # Safest is to drive individually if possible, or 0 integer.
+        try:
+            self.dut.rx_data[0].value = 0
+            self.dut.rx_data[1].value = 0
+        except:
+            self.dut.rx_data.value = 0
+
+        # Global QUU Init
+        self.dut.quu_update_req_ready_i.value = 1 # Drain requests
+        self.dut.cht_broadcast_i.value = 0
 
     async def write(self, addr, data):
         """Simulate a Config Bus Write Cycle"""
@@ -120,16 +132,17 @@ async def pack_and_send_pose(dut, q_fixed):
     for q in reversed(q_fixed):
         val = (val << 16) | (q & 0xFFFF)
 
-    dut.rx_data.value = val
-    dut.rx_valid.value = 1
+    # Drive Channel 0
+    dut.rx_data[0].value = val
+    dut.rx_valid[0].value = 1
 
     # Wait for ready handshake
     while True:
-        await RisingEdge(self.dut.clk)
-        if self.dut.rx_ready.value:
+        await RisingEdge(dut.clk)
+        if dut.rx_ready[0].value:
             break
 
-    dut.rx_valid.value = 0
+    dut.rx_valid[0].value = 0
 
 
 # -------------------------------------------------------------------------
@@ -344,7 +357,7 @@ async def test_phase_a_correctness(dut):
         timeout = 20000  # Increased timeout 100us -> 1000us
         found = False
         while timeout > 0:
-            if dut.valid_o.value:
+            if dut.valid_o[0].value:
                 found = True
                 break
             # Use 1 cycle polling or edge trigger to catch pulse
@@ -355,7 +368,7 @@ async def test_phase_a_correctness(dut):
             raise TestFailure(f"Timeout waiting for pose {t_idx}")
 
         # Check Result
-        res_hw = int(dut.collision_o.value)
+        res_hw = int(dut.collision_o[0].value)
 
         # Clear IRQ/Wait for valid deassertion (valid_o is a pulse-like? s_copu_top says valid_o = ... && !tx_valid_q)
         # s_copu_top valid_o is a PULSE (1 cycle).
@@ -397,7 +410,7 @@ async def test_phase_b_throughput(dut):
 
         # Wait Done -> Clear
         while True:
-            if dut.valid_o.value:
+            if dut.valid_o[0].value:
                 # No clear needed for pulse valid_o
                 break
             await Timer(10, units="ns")
@@ -526,7 +539,7 @@ async def test_sgu_precision_deep(dut):
                 dut._log.warning("Could not access internal sgu_spheres signal")
                 break
 
-            if dut.valid_o.value:
+            if dut.valid_o[0].value:
                 break
 
         await send_task

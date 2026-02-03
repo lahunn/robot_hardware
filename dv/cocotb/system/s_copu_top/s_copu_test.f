@@ -5,6 +5,7 @@
 ../../../../rtl/common/sram_models/sram_1r1w_async.sv
 ../../../../rtl/common/fifo.sv
 ../../../../rtl/common/sync_fifo.sv
+../../../../rtl/common/skid_buffer.sv
 ../../../../rtl/common/sram_asymmetric_fifo.sv
 ../../../../rtl/sgu/sin_cos_poly.sv
 ../../../../rtl/sgu/fk_engine.sv
@@ -13,13 +14,14 @@
 ../../../../rtl/sgu/sphere_gen_top.sv
 ../../../../rtl/predictor/spatial_hasher.sv
 ../../../../rtl/predictor/prediction_logic.sv
-../../../../rtl/predictor/predictor_subsystem.sv
+../../../../rtl/predictor/predictor_core.sv
+../../../../rtl/predictor/prediction_subsystem.sv
 ../../../../rtl/dispatcher/dispatcher_unit.sv
-../../../../rtl/quu/quu.sv
+../../../../rtl/quu/quu_node_adapter.sv
 ../../../../rtl/cdu/intersection_unit.sv
 ../../../../rtl/cdu/cdu_core.sv
 ../../../../rtl/cdu/env_memory_wrapper.sv
 ../../../../rtl/cdu/cdu_cluster_top.sv
-../../../../rtl/top/cht_memory_controller.sv
+../../../../rtl/cht/cht_memory_subsystem.sv
 ../../../../rtl/top/result_collector.sv
 ../../../../rtl/top/s_copu_top.sv

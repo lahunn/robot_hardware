@@ -1,9 +1,17 @@
 // Project: S-COPU Hardware Accelerator
 // =============================================================================
+// File: quu_node_adapter.sv (Refactored for Global QUU Architecture)
+// Description: QUU Node Adapter (Local Filter & Streamer)
+//              - Performs Spatial Hashing on CDU Results.
+//              - Filters updates based on Probabilistic Threshold.
+//              - Buffers requests in per-lane FIFOs.
+//              - Arbitrates and streams update requests to Global QUU.
+// Note: DOES NOT perform CHT RMW. That is now centralized.
+// =============================================================================
 
 `timescale 1ns / 1ps
 
-module quu
+module quu_node_adapter
   import scopu_pkg::*;
 (
   input logic clk,
@@ -17,31 +25,19 @@ module quu
   input logic [15:0] cfg_prob_thresh_i,
   input logic        soft_rst_n_i,
 
-  // To CHT Memory Controller (RMW Port)
-  output logic       cht_req_o,
-  output logic       cht_we_o,
-  output logic [2:0] cht_bank_o,
-  output logic [8:0] cht_addr_o,
-  output logic [7:0] cht_wdata_o,
-  input  logic [7:0] cht_rdata_i,
-  input  logic       cht_grant_i,
+  // To Global QUU (Request Stream)
+  output logic            update_req_valid_o,
+  output quu_update_req_t update_req_data_o,
+  input  logic            update_req_ready_i,
 
-  // Status
+  // Status (Backpressure to CDU if buffers full)
   output logic [NUM_CDUS-1:0] lane_ready_o
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  typedef enum logic [1:0] {
-    ST_IDLE,
-    ST_READ,
-    ST_WAIT_DATA,
-    ST_WRITE
-  } state_t;
-
-  state_t state, next_state;
-
+  
   // LFSR & Lane processing
   logic            [15:0]      lfsr;
   logic            [NUM_CDUS-1:0][2:0] lane_bank_calc;
@@ -56,44 +52,12 @@ module quu
   logic            [NUM_CDUS-1:0]      fifo_full;
   logic            [NUM_CDUS-1:0]      fifo_empty;
 
-  // Arbiter
+  // Arbiter (Local Round-Robin to merge N CDU lanes to 1 Output Stream)
   localparam int RR_WIDTH = $clog2(NUM_CDUS);
   logic            [RR_WIDTH-1:0] rr_ptr;
   logic            [RR_WIDTH-1:0] grant_idx;
   logic                           grant_valid;
-  logic                           fsm_ready_for_next;
-  quu_update_req_t                active_req_in;
-
-  // Datapath registers
-  quu_update_req_t             current_op;
-  logic            [ 7:0]      old_cnts;
-
-  // Counter logic
-  logic            [ 3:0]      next_coll_cnt;
-  logic            [ 3:0]      next_noncoll_cnt;
-
-  // =========================================================================
-  // Combinational Assignments
-  // =========================================================================
-
-  always_comb begin
-    next_coll_cnt = old_cnts[7:4];
-    if (state == ST_WRITE && current_op.collision && (next_coll_cnt < 4'd15)) begin
-      next_coll_cnt = old_cnts[7:4] + 4'd1;
-    end
-  end
-
-  always_comb begin
-    next_noncoll_cnt = old_cnts[3:0];
-    if (state == ST_WRITE && !current_op.collision && (next_noncoll_cnt < 4'd15)) begin
-      next_noncoll_cnt = old_cnts[3:0] + 4'd1;
-    end
-  end
-
-  always_comb begin
-    active_req_in = fifo_rdata[grant_idx];
-  end
-
+  
   // =========================================================================
   // 1. Input Processing: LFSR & Filter
   // =========================================================================
@@ -125,6 +89,9 @@ module quu
         .bank_id_o(lane_bank_calc[i]),
         .row_addr_o(lane_addr_calc[i])
       );
+      
+      // Filter Logic:
+      // Keep if Collision OR (Random < Threshold)
       always_comb begin
         lane_write_en[i] = lane_valid_i[i] && 
                            (cdu_result_i[i].collision || ((lfsr ^ (i * 16'h4321)) < cfg_prob_thresh_i));
@@ -147,6 +114,7 @@ module quu
       always_comb begin
         lane_ready_o[i] = !fifo_full[i];
       end
+      
       sync_fifo #(
         .WIDTH($bits(quu_update_req_t)),
         .DEPTH(QUU_UPDATE_Q_DEPTH)
@@ -166,10 +134,11 @@ module quu
   endgenerate
 
   // =========================================================================
-  // 3. Round-Robin Arbiter
+  // 3. Round-Robin Arbiter & Output Streaming
   // =========================================================================
 
-  // --- grant logic ---
+  // --- Grant Logic ---
+  // Find first non-empty FIFO starting from rr_ptr
   always_comb begin
     grant_valid = 1'b0;
     grant_idx   = '0;
@@ -183,89 +152,29 @@ module quu
     end
   end
 
-  // --- rr_ptr ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) rr_ptr <= '0;
-    else if (!soft_rst_n_i) rr_ptr <= '0;
-    else if (grant_valid && fsm_ready_for_next) rr_ptr <= grant_idx + 1'b1;
+  // --- Output Assignments ---
+  always_comb begin
+    update_req_valid_o = grant_valid;
   end
 
-  // --- fifo_re ---
+  always_comb begin
+    update_req_data_o = fifo_rdata[grant_idx];
+  end
+
+  // --- FIFO Read Control ---
+  // Pop only if we have a valid grant AND downstream is ready
   always_comb begin
     fifo_re = '0;
-    if (grant_valid && fsm_ready_for_next) begin
+    if (grant_valid && update_req_ready_i) begin
       fifo_re[grant_idx] = 1'b1;
     end
   end
 
-  // =========================================================================
-  // 4. RMW FSM
-  // =========================================================================
-
-  // --- FSM: 1. State Register ---
+  // --- RR Pointer Update ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) state <= ST_IDLE;
-    else if (!soft_rst_n_i) state <= ST_IDLE;
-    else state <= next_state;
-  end
-
-  // --- FSM: 2. Next State Logic ---
-  always_comb begin
-    next_state = state;
-    case (state)
-      ST_IDLE:      if (grant_valid) next_state = ST_READ;
-      ST_READ:      if (cht_grant_i) next_state = ST_WAIT_DATA;
-      ST_WAIT_DATA: next_state = ST_WRITE;
-      ST_WRITE:     if (cht_grant_i) next_state = ST_IDLE;
-      default:      next_state = ST_IDLE;
-    endcase
-  end
-
-  // --- Datapath Logic ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) current_op <= '0;
-    else if (!soft_rst_n_i) current_op <= '0;
-    else if (state == ST_IDLE && grant_valid) current_op <= active_req_in;
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) old_cnts <= '0;
-    else if (!soft_rst_n_i) old_cnts <= '0;
-    else if (state == ST_WAIT_DATA) old_cnts <= cht_rdata_i;
-  end
-
-  // =========================================================================
-  // FSM: 3. Output Logic
-  // =========================================================================
-
-  // --- fsm_ready_for_next ---
-  always_comb begin
-    fsm_ready_for_next = (state == ST_IDLE);
-  end
-
-  // --- cht_req_o ---
-  always_comb begin
-    cht_req_o = (state == ST_READ || state == ST_WRITE);
-  end
-
-  // --- cht_we_o ---
-  always_comb begin
-    cht_we_o = (state == ST_WRITE);
-  end
-
-  // --- cht_bank_o ---
-  always_comb begin
-    cht_bank_o = current_op.bank;
-  end
-
-  // --- cht_addr_o ---
-  always_comb begin
-    cht_addr_o = current_op.addr;
-  end
-
-  // --- cht_wdata_o ---
-  always_comb begin
-    cht_wdata_o = {next_coll_cnt, next_noncoll_cnt};
+    if (!rst_n) rr_ptr <= '0;
+    else if (!soft_rst_n_i) rr_ptr <= '0;
+    else if (grant_valid && update_req_ready_i) rr_ptr <= grant_idx + 1'b1;
   end
 
 endmodule

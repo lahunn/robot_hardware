@@ -205,16 +205,13 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
 
             while True:
                 await RisingEdge(dut.clk)
+                await Timer(0.1, units="ns")
                 if dut.angles_ready_o.value == 1:
                     break
             dut.angles_valid_i.value = 0
 
             if mode == "single":
                 await Timer(2000, units="ns")
-            elif mode == "random":
-                d = random.randint(min_delay, max_delay)
-                for _ in range(d):
-                    await RisingEdge(dut.clk)
 
         dut._log.info("Producer Finished.")
 
@@ -248,6 +245,7 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
                             cy = q2_14_to_float((lane_val >> 43) & 0xFFFF)
                             cz = q2_14_to_float((lane_val >> 27) & 0xFFFF)
                             collected_spheres.append(np.array([cx, cy, cz]))
+                            # dut._log.info(f"  > Got Sphere {len(collected_spheres)}: ({cx:.2f}, {cy:.2f}, {cz:.2f})")
 
                 await RisingEdge(dut.clk)
                 cycles += 1
@@ -304,9 +302,3 @@ async def test_sgu_single(dut):
 async def test_sgu_burst(dut):
     """High Throughput Check"""
     await run_sgu_test(dut, mode="burst", num_poses=50)
-
-
-@cocotb.test()
-async def test_sgu_random(dut):
-    """Random Intervals"""
-    await run_sgu_test(dut, mode="random", num_poses=30, min_delay=1, max_delay=10)

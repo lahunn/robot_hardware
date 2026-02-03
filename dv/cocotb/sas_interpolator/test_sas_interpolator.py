@@ -189,11 +189,17 @@ async def test_backpressure(dut):
 
     # Wait for Done
     dut.core_ready_i.value = 1
-    await RisingEdge(dut.clk)
-    # Extra cycle for state transition RUN->DONE
-    await RisingEdge(dut.clk)
-    await RisingEdge(dut.clk) # Added an extra wait cycle to ensure done propagates
-    assert dut.done_o.value == 1
+    
+    # done_o is a pulse. We need to catch it.
+    # It should appear within a few cycles after the last handshake.
+    done_detected = False
+    for _ in range(5):
+        await RisingEdge(dut.clk)
+        if dut.done_o.value == 1:
+            done_detected = True
+            break
+            
+    assert done_detected, "Done signal pulse missing at end"
     dut._log.info("Backpressure Test Passed")
 
 @cocotb.test()

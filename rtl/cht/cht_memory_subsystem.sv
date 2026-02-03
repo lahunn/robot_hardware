@@ -3,7 +3,7 @@
 // File: cht_memory_subsystem.sv
 // Description: Multi-bank CHT Memory Subsystem with 3-Tier Arbitration.
 //              Supports 8 parallel banks with conflict resolution.
-//              Clients: QUU (Prio 1), Active CP (Prio 2), Shadow CP (Prio 3).
+//              Clients: Broadcast Write (Prio 1), Active CP (Prio 2), Shadow CP (Prio 3).
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -15,15 +15,12 @@ module cht_memory_subsystem
   input  logic                                               rst_n,
 
   // -------------------------------------------------------------------------
-  // Port 1: QUU (Read-Modify-Write, Highest Priority)
+  // Port 1: Broadcast Write (Global QUU, Highest Priority, Write-Only)
   // -------------------------------------------------------------------------
-  input  logic                                               quu_req_i,
-  input  logic                                               quu_we_i,
-  input  logic                  [                       2:0] quu_bank_i,
-  input  logic                  [$clog2(CHT_BANK_DEPTH)-1:0] quu_addr_i,
-  input  logic                  [                       7:0] quu_wdata_i,
-  output logic                                               quu_grant_o,
-  output logic                  [                       7:0] quu_rdata_o,
+  input  logic                                               broadcast_we_i,
+  input  logic                  [                       2:0] broadcast_bank_i,
+  input  logic                  [$clog2(CHT_BANK_DEPTH)-1:0] broadcast_addr_i,
+  input  logic                  [                       7:0] broadcast_data_i,
 
   // -------------------------------------------------------------------------
   // Port 2: Active CP (Read Only, High Priority)
@@ -56,7 +53,6 @@ module cht_memory_subsystem
   logic [CHT_NUM_BANKS-1:0][                       7:0] bank_rdata;
 
   // Latched Bank Selections for Read Data Muxing
-  logic [              2:0]                             quu_bank_q;
   logic [  PARALLELISM-1:0][                       2:0] active_bank_q;
   logic [  PARALLELISM-1:0][                       2:0] shadow_bank_q;
 
@@ -71,17 +67,15 @@ module cht_memory_subsystem
     bank_addr  = '{default: '0};
     bank_wdata = '{default: 8'd0};
 
-    quu_grant_o    = 1'b0;
     active_grant_o = '0;
     shadow_grant_o = '0;
 
-    // 1. Process QUU Request (Highest Priority)
-    if (quu_req_i) begin
-      bank_en[quu_bank_i]    = 1'b1;
-      bank_we[quu_bank_i]    = quu_we_i;
-      bank_addr[quu_bank_i]  = quu_addr_i;
-      bank_wdata[quu_bank_i] = quu_wdata_i;
-      quu_grant_o            = 1'b1;
+    // 1. Process Broadcast Write (Highest Priority)
+    if (broadcast_we_i) begin
+      bank_en[broadcast_bank_i]    = 1'b1;
+      bank_we[broadcast_bank_i]    = 1'b1;
+      bank_addr[broadcast_bank_i]  = broadcast_addr_i;
+      bank_wdata[broadcast_bank_i] = broadcast_data_i;
     end
 
     // 2. Process Active CP Requests (High Priority)
@@ -114,8 +108,6 @@ module cht_memory_subsystem
   // =========================================================================
   // Stall Generation
   // =========================================================================
-  // If ANY requested lane is not granted, the whole pipeline must stall.
-  
   always_comb begin
     active_stall_o = |(active_req_i & ~active_grant_o);
     shadow_stall_o = |(shadow_req_i & ~shadow_grant_o);
@@ -146,18 +138,9 @@ module cht_memory_subsystem
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      quu_bank_q    <= '0;
       active_bank_q <= '0;
       shadow_bank_q <= '0;
     end else begin
-      // We assume the requester holds the bank ID stable during wait,
-      // but strictly we should latch it when grant is high.
-      // However, typical synchronous SRAM usage latches inputs every cycle.
-      // To match 1-cycle latency, we just delay the bank ID.
-      
-      // Optimization: Only update if req was granted? 
-      // For simple pipeline alignment, standard pipeline register behavior is best.
-      quu_bank_q    <= quu_bank_i;
       active_bank_q <= active_bank_i;
       shadow_bank_q <= shadow_bank_i;
     end
@@ -166,11 +149,6 @@ module cht_memory_subsystem
   // =========================================================================
   // Output Data Routing
   // =========================================================================
-
-  // --- QUU ---
-  always_comb begin
-    quu_rdata_o = bank_rdata[quu_bank_q];
-  end
 
   // --- Active CP ---
   always_comb begin

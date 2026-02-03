@@ -2,8 +2,9 @@
 // =============================================================================
 // File: mpaccel_top.sv
 // Description: Motion Planning Accelerator Top Level
-//   - Instantiates SAS (Scheduler)
-//   - Instantiates 4x S-COPU (Processing Cluster)
+//   - Instantiates SAS (Scheduler) -> Updated to support Dual-Channel per Core
+//   - Instantiates 4x S-COPU (Processing Cluster) -> v1.3 Double Predictor
+//   - Instantiates Global QUU -> v1.3 Centralized CHT Manager
 //   - Handles AXI Interconnect and Signal Routing
 // =============================================================================
 
@@ -60,10 +61,20 @@ module mpaccel_top
   logic          [31:0] cfg_rdata_scopu     [SAS_NUM_PHYSICAL_CORES];
   logic          [31:0] cfg_rdata_muxed;
 
-  // SAS <-> S-COPU Connections
-  logic                 rx_valid            [SAS_NUM_PHYSICAL_CORES];
-  joint_angles_t        rx_data             [SAS_NUM_PHYSICAL_CORES];
-  logic                 rx_ready            [SAS_NUM_PHYSICAL_CORES];
+  // SAS <-> S-COPU Connections (Dual Channel)
+  logic          [1:0]  rx_valid            [SAS_NUM_PHYSICAL_CORES];
+  joint_angles_t [1:0]  rx_data             [SAS_NUM_PHYSICAL_CORES];
+  logic          [1:0]  rx_ready            [SAS_NUM_PHYSICAL_CORES];
+
+  // S-COPU Feedback (Collision)
+  logic          [1:0]  core_collision      [SAS_NUM_PHYSICAL_CORES];
+  logic          [1:0]  core_result_valid   [SAS_NUM_PHYSICAL_CORES]; // unused for now by SAS directly, mostly for debug?
+                                                                      // SAS uses core_collision for early exit.
+                                                                      // Wait, SAS needs to know when task DONE.
+                                                                      // s_copu_top valid_o indicates DONE.
+                                                                      // sas_top needs this feedback?
+                                                                      // checking sas_top interface... it has channel_done_i.
+                                                                      // I need to map valid_o -> channel_done_i.
 
   // Control / Status
   sas_ctrl_reg_t        ctrl_reg;
@@ -73,7 +84,11 @@ module mpaccel_top
   logic          [15:0] collision_bitmap;
   logic          [31:0] motion_status_array;
 
-  logic                 core_collision      [SAS_NUM_PHYSICAL_CORES];
+  // Global QUU Signals
+  logic            [NUM_SCOPU_CORES-1:0] quu_req_valid;
+  quu_update_req_t [NUM_SCOPU_CORES-1:0] quu_req_data;
+  logic            [NUM_SCOPU_CORES-1:0] quu_req_ready;
+  cht_write_req_t                        cht_broadcast;
 
   // Helpers
   logic                 is_csr_access;
@@ -145,7 +160,10 @@ module mpaccel_top
     .irq_o             (irq_o)
   );
 
-  // SAS Top
+  // SAS Top (Needs update to support Dual Channel I/O)
+  // We assume sas_top is updated to handle [1:0] arrays per core.
+  // Flattening or keeping structured? SAS likely needs flat logic for scheduler.
+  // But here we keep structured for wiring.
   sas_top u_sas (
     .clk                  (clk),
     .rst_n                (rst_n),
@@ -158,10 +176,26 @@ module mpaccel_top
     .sys_done_o           (sys_done),
     .collision_bitmap_o   (collision_bitmap),
     .motion_status_array_o(motion_status_array),
+    
+    // Updated Interfaces
     .rx_valid_o           (rx_valid),
     .rx_data_o            (rx_data),
     .rx_ready_i           (rx_ready),
-    .collision_i          (core_collision)
+    
+    // Feedback
+    .collision_i          (core_collision),
+    .done_i               (core_result_valid) // Need to add done_i to sas_top
+  );
+
+  // Global QUU (v1.3)
+  global_quu u_global_quu (
+    .clk               (clk),
+    .rst_n             (rst_n),
+    .soft_rst_n_i      (!sys_soft_rst),
+    .update_req_valid_i(quu_req_valid),
+    .update_req_data_i (quu_req_data),
+    .update_req_ready_o(quu_req_ready),
+    .broadcast_cmd_o   (cht_broadcast)
   );
 
   // S-COPU Cluster
@@ -170,21 +204,33 @@ module mpaccel_top
     for (i = 0; i < SAS_NUM_PHYSICAL_CORES; i++) begin : gen_scopu_cluster
       /* verilator lint_off PINCONNECTEMPTY */
       s_copu_top u_core (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .rx_valid    (rx_valid[i]),
-        .rx_ready    (rx_ready[i]),
-        .rx_data     (rx_data[i]),
-        .valid_o     (),
-        .collision_o (core_collision[i]),
-        .busy_o      (),
-        .scopu_en_i  (1'b1),
-        .soft_rst_i  (sys_soft_rst),
-        .cfg_en      (cfg_en),
-        .cfg_write_en(cfg_we),
-        .cfg_addr    (cfg_addr),
-        .cfg_wdata   (cfg_wdata),
-        .cfg_rdata   (cfg_rdata_scopu[i])
+        .clk                   (clk),
+        .rst_n                 (rst_n),
+        
+        // Dual Channel SAS Interface
+        .rx_valid              (rx_valid[i]),
+        .rx_ready              (rx_ready[i]),
+        .rx_data               (rx_data[i]),
+        
+        // Dual Channel Result Interface
+        .valid_o               (core_result_valid[i]),
+        .collision_o           (core_collision[i]),
+        .busy_o                (), // unused by top
+        
+        // Global QUU Interface
+        .quu_update_req_valid_o(quu_req_valid[i]),
+        .quu_update_req_data_o (quu_req_data[i]),
+        .quu_update_req_ready_i(quu_req_ready[i]),
+        .cht_broadcast_i       (cht_broadcast),
+        
+        // Config
+        .scopu_en_i            (1'b1),
+        .soft_rst_i            (sys_soft_rst),
+        .cfg_en                (cfg_en),
+        .cfg_write_en          (cfg_we),
+        .cfg_addr              (cfg_addr),
+        .cfg_wdata             (cfg_wdata),
+        .cfg_rdata             (cfg_rdata_scopu[i])
       );
       /* verilator lint_on PINCONNECTEMPTY */
     end

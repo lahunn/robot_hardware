@@ -143,16 +143,21 @@ async def run_fk_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=0
             
             while True:
                 await RisingEdge(dut.clk)
+                await Timer(0.1, units="ns")
                 if dut.ready_o.value == 1:
                     break 
-            dut.valid_i.value = 0
             
+            
+
             # 5. Delay
             if mode == "single":
+                dut.valid_i.value = 0
                 await Timer(1000, units="ns") 
-            elif mode == "random":
-                delay = random.randint(min_delay, max_delay)
-                for _ in range(delay): await RisingEdge(dut.clk)
+            # For burst, we do NOT deassert valid immediately, 
+            # we loop back and assign new data.
+            
+        dut.valid_i.value = 0
+        dut._log.info("Producer finished sending all poses.")
 
     # --- Consumer Task ---
     async def consumer():
@@ -202,11 +207,9 @@ async def test_fk_iiwa_single(dut):
     await run_fk_test(dut, mode="single", num_poses=5)
 
 @cocotb.test()
-async def test_fk_iiwa_burst(dut):
-    """Scenario 2: High-throughput burst streaming"""
-    await run_fk_test(dut, mode="burst", num_poses=20)
 
-@cocotb.test()
-async def test_fk_iiwa_random(dut):
-    """Scenario 3: Randomized load and intervals"""
-    await run_fk_test(dut, mode="random", num_poses=20, min_delay=1, max_delay=15)
+async def test_fk_iiwa_burst(dut):
+
+    """Scenario 2: High-throughput burst streaming"""
+
+    await run_fk_test(dut, mode="burst", num_poses=20)

@@ -1,0 +1,10 @@
+../../../rtl/include/scopu_pkg.sv
+../../../rtl/include/fixed_point_pkg.sv
+../../../rtl/include/sas_pkg.sv
+../../../rtl/common/sram_models/sram_sp.sv
+../../../rtl/common/sync_fifo.sv
+../../../rtl/predictor/spatial_hasher.sv
+../../../rtl/cht/cht_memory_subsystem.sv
+../../../rtl/quu/quu_node_adapter.sv
+../../../rtl/quu/global_quu.sv
+quu_subsystem_wrapper.sv

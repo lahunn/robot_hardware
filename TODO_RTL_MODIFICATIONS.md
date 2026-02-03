@@ -1,31 +1,37 @@
-# RTL Modification Plan - Double Predictor Architecture (v1.2)
+# RTL Modification Plan - Global QUU Architecture (v1.3)
 
-## Phase 1: CHT Memory Subsystem [COMPLETED]
-- [x] Create `rtl/cht/cht_memory_subsystem.sv`
-    - [x] Define interface: QUU, Active CP (4 lanes), Shadow CP (4 lanes).
-    - [x] Instantiate 8x SRAM banks.
-    - [x] Implement 3-tier arbitration logic per bank.
-    - [x] Implement back-pressure logic (Global Stall).
-- [x] Remove `rtl/top/cht_memory_controller.sv`
+## Phase 1: S-COPU Node Refactoring (Local) [COMPLETED]
+- [x] **Refactor `rtl/quu/quu.sv`** (Renamed to `quu_node_adapter.sv`)
+    - [x] **Remove**: RMW State Machine, Counter Arithmetic.
+    - [x] **Retain**: LFSR (Probability Filter), Spatial Hasher, Per-Lane FIFOs.
+    - [x] **New Output**: `quu_update_req_o` (Valid, Bank, Addr, Is_Collision).
+    - [x] **Logic**: Instead of processing internally, arbitration simply streams requests out to Top.
+- [x] **Update `rtl/cht/cht_memory_subsystem.sv`**
+    - [x] **Port 1 Modification**: Change `quu_req/grant/rdata` (RMW interface) to `broadcast_we_i`, `broadcast_bank_i`, `broadcast_addr_i`, `broadcast_data_i` (Write-Only Broadcast Interface).
+    - [x] **Priority**: Ensure Broadcast Write has highest priority.
 
-## Phase 2: Prediction Subsystem (New Top Level) [COMPLETED]
-- [x] Rename `rtl/predictor/predictor_subsystem.sv` to `predictor_core.sv`.
-- [x] Create `rtl/predictor/prediction_subsystem.sv`
-    - [x] **Interface**: Explicit Dual-Channel Input (SAS `[1:0]`).
-    - [x] **Instantiation**: 2x `sphere_gen_top` + 2x `predictor_core` + 2x Queue Sets.
-    - [x] **Arbiter**: Execution Arbiter to select Active Channel for Dispatcher.
-    - [x] **CHT Routing**: Route Active Channel to High Prio Port, Shadow to Low Prio.
-    - [x] **Flush Logic**: Triggered by Collision Early Exit (on Active Channel).
+## Phase 2: Global QUU Implementation (System Level) [COMPLETED]
+- [x] **Create `rtl/quu/global_quu.sv`**
+    - [x] **Input**: Array of `quu_update_req` from N S-COPUs.
+    - [x] **Arbiter**: Round-Robin to select incoming requests.
+    - [x] **Master CHT**: Instantiate 8x SRAM banks (Master Copy).
+    - [x] **RMW Logic**: Read Master CHT -> Increment/Saturate -> Write Master CHT.
+    - [x] **Broadcast Output**: `broadcast_cmd_o` (Bank, Addr, Data) to all S-COPUs.
 
 ## Phase 3: Top-Level Integration [COMPLETED]
-- [x] Modify `rtl/dispatcher/dispatcher_unit.sv` [COMPLETED in v1.1 task, verified compatible].
-- [x] Modify `rtl/top/s_copu_top.sv`
-    - [x] **Interface**: Update SAS ports to `[1:0]` arrays.
-    - [x] **Interface**: Update Result ports to `[1:0]` (Valid/Collision).
-    - [x] Instantiate `cht_memory_subsystem`.
-    - [x] Instantiate `prediction_subsystem`.
-    - [x] Implement Result Steering (Map single CDU result to correct Channel output).
+- [x] **Update `rtl/top/s_copu_top.sv`**
+    - [x] **Interface Change**:
+        - Output: `quu_update_req_o` (To Global QUU).
+        - Input: `cht_broadcast_i` (From Global QUU).
+        - SAS/Result ports updated to Dual Channel `[1:0]`.
+    - [x] **Wiring**: Connect `quu_node_adapter`, `cht_memory_subsystem` (Broadcast Port).
+- [x] **Update `rtl/top/mpaccel_top.sv`**
+    - [x] Instantiate `global_quu`.
+    - [x] Connect `quu_req` array and `broadcast` bus.
+    - [x] Wire `sas_top` dual channel interface.
+- [x] **Update `rtl/sas/sas_top.sv`**
+    - [x] Expand ports to support 8 logical channels.
+    - [x] Map inputs/outputs.
 
-## Phase 4: Verification & Cleanup [PENDING]
-- [x] Manual Code Review.
-- [ ] Simulation Verification (Next Step).
+## Phase 4: Verification [PENDING]
+- [ ] Verify CHT consistency across multiple cores (Conceptually).

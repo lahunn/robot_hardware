@@ -198,7 +198,7 @@ module predictor_core
       s2_cht_data_reg <= '0;
     end else begin
       for (int k = 0; k < PARALLELISM; k++) begin
-        if (lane_grant_q[k]) s2_cht_data_reg[k] <= cht_rdata_i[k];
+        if (lane_grant_i[k]) s2_cht_data_reg[k] <= cht_rdata_i[k];
       end
     end
   end

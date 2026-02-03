@@ -9,7 +9,7 @@
 
 module sync_fifo #(
   parameter int WIDTH = 32,
-  parameter int DEPTH = 16
+  parameter int DEPTH = 4
 ) (
   input logic clk,
   input logic rst_n,
@@ -35,7 +35,6 @@ module sync_fifo #(
   logic [ADDR_W:0] rptr;
   logic [ADDR_W:0] fifo_count;
   logic [WIDTH-1:0] mem[0:DEPTH-1];
-  logic [ADDR_W-1:0] raddr;
 
   // =========================================================================
   // Combinational Logic
@@ -57,9 +56,9 @@ module sync_fifo #(
     almost_empty = (fifo_count <= 1);
   end
 
+  // Combinational Read (Distributed RAM style)
   always_comb begin
-    if (re && !empty) raddr = rptr[ADDR_W-1:0] + 1'b1;
-    else              raddr = rptr[ADDR_W-1:0];
+    rdata = mem[rptr[ADDR_W-1:0]];
   end
 
   // =========================================================================
@@ -85,11 +84,6 @@ module sync_fifo #(
     if (we && !full) begin
       mem[wptr[ADDR_W-1:0]] <= wdata;
     end
-  end
-
-  // --- rdata ---
-  always_ff @(posedge clk) begin
-    rdata <= mem[raddr];
   end
 
 endmodule

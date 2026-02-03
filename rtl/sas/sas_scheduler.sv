@@ -1,7 +1,7 @@
 // Implementation Stage: SAS Functional
 // =============================================================================
 // File: sas_scheduler.sv
-// Description: SAS Central Scheduler
+// Description: SAS Central Scheduler (Parameterized Channel Count)
 //   - FFR (Find First Ready) Scheduling
 //   - Motion Lifecycle Management (Pending -> Active -> Done)
 //   - Metadata Fetching & Issue
@@ -11,6 +11,9 @@
 
 module sas_scheduler
   import sas_pkg::*;
+#(
+  parameter int NUM_CHANNELS = 4
+)
 (
   input logic clk,
   input logic rst_n,
@@ -35,18 +38,18 @@ module sas_scheduler
   // -------------------------------------------------------------------------
   // Channel Interface
   // -------------------------------------------------------------------------
-  input logic [SAS_NUM_PHYSICAL_CORES-1:0] channel_busy_i,
-  input logic [SAS_NUM_PHYSICAL_CORES-1:0] channel_done_i,
+  input logic [NUM_CHANNELS-1:0] channel_busy_i,
+  input logic [NUM_CHANNELS-1:0] channel_done_i,
 
-  output logic               [SAS_NUM_PHYSICAL_CORES-1:0] channel_start_o,
-  output sas_motion_config_t                              channel_config_o,  // Broadcast to all (gated by start)
-  input  sas_channel_ctx_t   [SAS_NUM_PHYSICAL_CORES-1:0] channel_ctx_i,     // Feedback for ID tracking
+  output logic               [NUM_CHANNELS-1:0] channel_start_o,
+  output sas_motion_config_t                    channel_config_o,  // Broadcast to all (gated by start)
+  input  sas_channel_ctx_t   [NUM_CHANNELS-1:0] channel_ctx_i,     // Feedback for ID tracking
 
   // -------------------------------------------------------------------------
   // S-COPU Feedback
   // -------------------------------------------------------------------------
   // Real-time collision signal to kill tasks
-  input logic [SAS_NUM_PHYSICAL_CORES-1:0] core_collision_i
+  input logic [NUM_CHANNELS-1:0] core_collision_i
 );
 
   // =========================================================================
@@ -75,7 +78,7 @@ module sas_scheduler
 
   // Scan Pointers
   logic          [ 3:0] target_scan_idx;
-  logic          [ 1:0] target_core_idx;
+  logic          [$clog2(NUM_CHANNELS)-1:0] target_core_idx;
   logic                 found_pending;
   logic                 found_core;
 
@@ -147,7 +150,7 @@ module sas_scheduler
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       for (int i = 0; i < 16; i++) motion_state_d[i] = M_PENDING;
     end else begin
-      for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
+      for (int c = 0; c < NUM_CHANNELS; c++) begin
         if (channel_done_i[c]) begin
           finished_id = channel_ctx_i[c].logical_id;
           if (32'(finished_id) < 16) begin
@@ -181,7 +184,7 @@ module sas_scheduler
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       collision_bitmap_d = '0;
     end else begin
-      for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
+      for (int c = 0; c < NUM_CHANNELS; c++) begin
         if (core_collision_i[c]) begin
           coll_id = channel_ctx_i[c].logical_id;
           if (32'(coll_id) < 16 && motion_state_q[coll_id] == M_ACTIVE) begin
@@ -260,10 +263,10 @@ module sas_scheduler
   // --- Core Selection (found_core, target_core_idx) ---
   always_comb begin
     found_core      = 1'b0;
-    target_core_idx = 2'd0;
-    for (int c = 0; c < SAS_NUM_PHYSICAL_CORES; c++) begin
+    target_core_idx = '0;
+    for (int c = 0; c < NUM_CHANNELS; c++) begin
       if (!channel_busy_i[c] && !found_core) begin
-        target_core_idx = c[1:0];
+        target_core_idx = c[$clog2(NUM_CHANNELS)-1:0];
         found_core      = 1'b1;
       end
     end

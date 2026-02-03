@@ -20,7 +20,9 @@ package scopu_pkg;
   // -------------------------------------------------------------------------
   localparam int PARALLELISM = 4;  // P lanes
   localparam int NUM_PRED_CHANNELS = 2; // Double Predictor
-  localparam int NUM_CDUS = 16;  // Number of CDU cores per S-COPU instance
+  localparam int NUM_CDUS = 4;  // Number of CDU cores per S-COPU instance (Total 16 in system)
+  localparam int NUM_SCOPU_CORES = 4; // Number of S-COPU instances in MPAccel
+
   localparam int MAX_SPHERES = 64;
   localparam int MAX_LINKS = 16;
   localparam int MAX_LINKS_URDF = 16;
@@ -71,7 +73,7 @@ package scopu_pkg;
   localparam int DEM_DEPTH_PER_CORE = 1024;
   localparam int DEM_ADDR_W = $clog2(DEM_DEPTH_PER_CORE);
   localparam int OCTREE_DEGREE = 8;
-  localparam int FK_INPUT_FIFO_DEPTH = 8;
+  localparam int FK_INPUT_FIFO_DEPTH = 2;
   localparam int DISP_COLL_Q_DEPTH = 8;
   localparam int DISP_NONCOLL_Q_DEPTH = 32;
 
@@ -219,5 +221,12 @@ package scopu_pkg;
     logic [2:0] bank;
     logic [8:0] addr;
   } quu_update_req_t;
+
+  typedef struct packed {
+    logic       we;
+    logic [2:0] bank;
+    logic [8:0] addr;
+    logic [7:0] data;
+  } cht_write_req_t;
 
 endpackage

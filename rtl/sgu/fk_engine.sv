@@ -1,11 +1,11 @@
 // Implementation Stage: Stability Phase A (Compact Storage + Robust Calculation)
 // =============================================================================
 // File: fk_engine.sv
-// Description: Decoupled Streaming FK Architecture with Internal Input FIFO.
-//              - Integrates Pose FIFO (16 depth) to absorb burst inputs.
-//              - Serializes wide input into Trig stream.
+// Description: Decoupled Streaming FK Architecture.
+//              - Directly integrated with SAS (No Input FIFO or Latches).
+//              - Relies on Producer's output register for data stability.
+//              - Serializes wide input (7-DOF) into Trig stream link-by-link.
 //              - Uses 64-bit compressed URDF storage.
-//              - Uses robust 3x3 matrix multiplication for accumulation.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -16,12 +16,24 @@ module fk_engine
   input  logic                           clk,
   input  logic                           rst_n,
   input  logic                           soft_rst_n_i,
+
+  // -------------------------------------------------------------------------
+  // Input Interface (From SAS Interpolator)
+  // -------------------------------------------------------------------------
   input  logic                           valid_i,
   output logic                           ready_o,
   input  joint_angles_t                  angles_i,
+
+  // -------------------------------------------------------------------------
+  // Configuration Interface
+  // -------------------------------------------------------------------------
   input  logic                           cfg_we_i,
   input  logic          [          11:0] cfg_addr_i,
   input  logic          [          31:0] cfg_wdata_i,
+
+  // -------------------------------------------------------------------------
+  // Output Interface (To Parallel Transform Engine)
+  // -------------------------------------------------------------------------
   output logic                           pose_valid_o,
   input  logic                           pose_ready_i,
   output pose_t                          pose_data_o,
@@ -35,9 +47,8 @@ module fk_engine
   // =========================================================================
   localparam fp16_q214_t ZERO = 16'sd0;
   localparam fp16_q214_t ONE = 16'sh4000;  // Q2.14 1.0
-  localparam fp16_q214_t NEG_ONE = -16'sh4000;  // Q2.14 -1.0
   localparam int LINK_PARAM_WIDTH = $bits(link_param_t);
-  localparam int JOINT_ANGLES_WIDTH = $bits(joint_angles_t);
+  
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
@@ -54,14 +65,6 @@ module fk_engine
   logic          [  LINK_PARAM_WIDTH-1:0]                 sram_rdata;
   logic          [        LINK_IDX_W-1:0]                 sram_addr;
   logic                                                   sram_ce_n;
-
-  // Input FIFO Signals
-  logic                                                   in_fifo_full;
-  logic                                                   in_fifo_empty;
-  logic                                                   in_fifo_re;
-  logic          [JOINT_ANGLES_WIDTH-1:0]                 in_fifo_rdata;
-  // logic                                                   in_fifo_almost_empty;
-  joint_angles_t                                          current_pose_angles;
 
   // Serializer Signals
   logic          [        LINK_IDX_W-1:0]                 link_cnt;
@@ -134,129 +137,79 @@ module fk_engine
     perm_row_t [2:0] pi;
     case (rid)
       5'd0: begin
-        pi[0] = '{2'd0, 0};
-        pi[1] = '{2'd1, 0};
-        pi[2] = '{2'd2, 0};
+        pi[0] = '{2'd0, 0}; pi[1] = '{2'd1, 0}; pi[2] = '{2'd2, 0};
       end
       5'd1: begin
-        pi[0] = '{2'd0, 0};
-        pi[1] = '{2'd2, 1};
-        pi[2] = '{2'd1, 0};
+        pi[0] = '{2'd0, 0}; pi[1] = '{2'd2, 1}; pi[2] = '{2'd1, 0};
       end
       5'd2: begin
-        pi[0] = '{2'd0, 0};
-        pi[1] = '{2'd1, 1};
-        pi[2] = '{2'd2, 1};
+        pi[0] = '{2'd0, 0}; pi[1] = '{2'd1, 1}; pi[2] = '{2'd2, 1};
       end
       5'd3: begin
-        pi[0] = '{2'd0, 0};
-        pi[1] = '{2'd2, 0};
-        pi[2] = '{2'd1, 1};
+        pi[0] = '{2'd0, 0}; pi[1] = '{2'd2, 0}; pi[2] = '{2'd1, 1};
       end
       5'd4: begin
-        pi[0] = '{2'd2, 0};
-        pi[1] = '{2'd1, 0};
-        pi[2] = '{2'd0, 1};
+        pi[0] = '{2'd2, 0}; pi[1] = '{2'd1, 0}; pi[2] = '{2'd0, 1};
       end
       5'd5: begin
-        pi[0] = '{2'd0, 1};
-        pi[1] = '{2'd1, 0};
-        pi[2] = '{2'd2, 1};
+        pi[0] = '{2'd0, 1}; pi[1] = '{2'd1, 0}; pi[2] = '{2'd2, 1};
       end
       5'd6: begin
-        pi[0] = '{2'd2, 1};
-        pi[1] = '{2'd1, 0};
-        pi[2] = '{2'd0, 0};
+        pi[0] = '{2'd2, 1}; pi[1] = '{2'd1, 0}; pi[2] = '{2'd0, 0};
       end
       5'd7: begin
-        pi[0] = '{2'd1, 1};
-        pi[1] = '{2'd0, 0};
-        pi[2] = '{2'd2, 0};
+        pi[0] = '{2'd1, 1}; pi[1] = '{2'd0, 0}; pi[2] = '{2'd2, 0};
       end
       5'd8: begin
-        pi[0] = '{2'd0, 1};
-        pi[1] = '{2'd1, 1};
-        pi[2] = '{2'd2, 0};
+        pi[0] = '{2'd0, 1}; pi[1] = '{2'd1, 1}; pi[2] = '{2'd2, 0};
       end
       5'd9: begin
-        pi[0] = '{2'd1, 0};
-        pi[1] = '{2'd0, 1};
-        pi[2] = '{2'd2, 0};
+        pi[0] = '{2'd1, 0}; pi[1] = '{2'd0, 1}; pi[2] = '{2'd2, 0};
       end
       5'd10: begin
-        pi[0] = '{2'd1, 0};
-        pi[1] = '{2'd0, 0};
-        pi[2] = '{2'd2, 1};
+        pi[0] = '{2'd1, 0}; pi[1] = '{2'd0, 0}; pi[2] = '{2'd2, 1};
       end
       5'd11: begin
-        pi[0] = '{2'd2, 0};
-        pi[1] = '{2'd1, 1};
-        pi[2] = '{2'd0, 0};
+        pi[0] = '{2'd2, 0}; pi[1] = '{2'd1, 1}; pi[2] = '{2'd0, 0};
       end
       5'd12: begin
-        pi[0] = '{2'd0, 1};
-        pi[1] = '{2'd2, 0};
-        pi[2] = '{2'd1, 0};
+        pi[0] = '{2'd0, 1}; pi[1] = '{2'd2, 0}; pi[2] = '{2'd1, 0};
       end
       5'd13: begin
-        pi[0] = '{2'd1, 1};
-        pi[1] = '{2'd0, 1};
-        pi[2] = '{2'd2, 1};
+        pi[0] = '{2'd1, 1}; pi[1] = '{2'd0, 1}; pi[2] = '{2'd2, 1};
       end
       5'd14: begin
-        pi[0] = '{2'd2, 1};
-        pi[1] = '{2'd1, 1};
-        pi[2] = '{2'd0, 1};
+        pi[0] = '{2'd2, 1}; pi[1] = '{2'd1, 1}; pi[2] = '{2'd0, 1};
       end
       5'd15: begin
-        pi[0] = '{2'd0, 1};
-        pi[1] = '{2'd2, 1};
-        pi[2] = '{2'd1, 1};
+        pi[0] = '{2'd0, 1}; pi[1] = '{2'd2, 1}; pi[2] = '{2'd1, 1};
       end
       5'd16: begin
-        pi[0] = '{2'd1, 0};
-        pi[1] = '{2'd2, 0};
-        pi[2] = '{2'd0, 0};
+        pi[0] = '{2'd1, 0}; pi[1] = '{2'd2, 0}; pi[2] = '{2'd0, 0};
       end
       5'd17: begin
-        pi[0] = '{2'd2, 0};
-        pi[1] = '{2'd0, 0};
-        pi[2] = '{2'd1, 0};
+        pi[0] = '{2'd2, 0}; pi[1] = '{2'd0, 0}; pi[2] = '{2'd1, 0};
       end
       5'd18: begin
-        pi[0] = '{2'd1, 1};
-        pi[1] = '{2'd2, 0};
-        pi[2] = '{2'd0, 1};
+        pi[0] = '{2'd1, 1}; pi[1] = '{2'd2, 0}; pi[2] = '{2'd0, 1};
       end
       5'd19: begin
-        pi[0] = '{2'd2, 1};
-        pi[1] = '{2'd0, 1};
-        pi[2] = '{2'd1, 0};
+        pi[0] = '{2'd2, 1}; pi[1] = '{2'd0, 1}; pi[2] = '{2'd1, 0};
       end
       5'd20: begin
-        pi[0] = '{2'd1, 0};
-        pi[1] = '{2'd2, 1};
-        pi[2] = '{2'd0, 1};
+        pi[0] = '{2'd1, 0}; pi[1] = '{2'd2, 1}; pi[2] = '{2'd0, 1};
       end
       5'd21: begin
-        pi[0] = '{2'd2, 0};
-        pi[1] = '{2'd0, 1};
-        pi[2] = '{2'd1, 1};
+        pi[0] = '{2'd2, 0}; pi[1] = '{2'd0, 1}; pi[2] = '{2'd1, 1};
       end
       5'd22: begin
-        pi[0] = '{2'd1, 1};
-        pi[1] = '{2'd2, 1};
-        pi[2] = '{2'd0, 0};
+        pi[0] = '{2'd1, 1}; pi[1] = '{2'd2, 1}; pi[2] = '{2'd0, 0};
       end
       5'd23: begin
-        pi[0] = '{2'd2, 1};
-        pi[1] = '{2'd0, 0};
-        pi[2] = '{2'd1, 1};
+        pi[0] = '{2'd2, 1}; pi[1] = '{2'd0, 0}; pi[2] = '{2'd1, 1};
       end
       default: begin
-        pi[0] = '{2'd0, 0};
-        pi[1] = '{2'd1, 0};
-        pi[2] = '{2'd2, 0};
+        pi[0] = '{2'd0, 0}; pi[1] = '{2'd1, 0}; pi[2] = '{2'd2, 0};
       end
     endcase
     return pi;
@@ -266,25 +219,12 @@ module fk_engine
     ctrl_decoded_t       d;
     perm_row_t     [2:0] pi;
     pi     = decode_perm(rid);
-    d.idx0 = 2'd0;
-    d.idx1 = 2'd1;
-    d.idx2 = 2'd2;
-    d.s0   = 1'b0;
-    d.s1   = 1'b0;
-    d.s2   = 1'b0;
-    for (int i = 0; i < 3; i++) begin
-      if (pi[i].idx == 2'd0) begin
-        d.idx0 = 2'(i);
-        d.s0   = pi[i].sign;
-      end
-      if (pi[i].idx == 2'd1) begin
-        d.idx1 = 2'(i);
-        d.s1   = pi[i].sign;
-      end
-      if (pi[i].idx == 2'd2) begin
-        d.idx2 = 2'(i);
-        d.s2   = pi[i].sign;
-      end
+    d.idx0 = 2'd0; d.idx1 = 2'd1; d.idx2 = 2'd2;
+    d.s0 = 1'b0; d.s1 = 1'b0; d.s2 = 1'b0;
+    for (int k = 0; k < 3; k++) begin
+      if (pi[k].idx == 2'd0) begin d.idx0 = 2'(k); d.s0 = pi[k].sign; end
+      if (pi[k].idx == 2'd1) begin d.idx1 = 2'(k); d.s1 = pi[k].sign; end
+      if (pi[k].idx == 2'd2) begin d.idx2 = 2'(k); d.s2 = pi[k].sign; end
     end
     return d;
   endfunction
@@ -292,20 +232,16 @@ module fk_engine
   // =========================================================================
   // Combinational Assignments
   // =========================================================================
+  
+  // Ready to receive a NEW pose when:
+  // 1. Completely IDLE
+  // 2. OR finishing the current pose's last link and trig accepts it.
   always_comb begin
-    current_pose_angles = in_fifo_rdata;
-  end
-
-  always_comb begin
-    ready_o = !in_fifo_full;
+    ready_o = (!ser_busy || (trig_accept && fetched_param.is_last)) && !pipe_stall;
   end
 
   always_comb begin
     trig_accept = ser_busy && trig_ready_out && !pipe_stall;
-  end
-
-  always_comb begin
-    in_fifo_re = trig_accept && (fetched_param.is_last || link_cnt == LINK_IDX_W'(MAX_LINKS - 1));
   end
 
   always_comb begin
@@ -341,7 +277,7 @@ module fk_engine
   end
 
   always_comb begin
-    is_idle_o = in_fifo_empty && !ser_busy && !acc_valid;
+    is_idle_o = !ser_busy && !acc_valid;
   end
 
   always_comb begin
@@ -349,7 +285,9 @@ module fk_engine
   end
 
   always_comb begin
-    sram_addr = (!sram_we_n) ? sram_wr_addr : link_cnt;
+    if (!sram_we_n) sram_addr = sram_wr_addr;
+    else if (ser_busy && fetched_param.is_last) sram_addr = '0;
+    else sram_addr = link_cnt;
   end
 
   always_comb begin
@@ -418,22 +356,6 @@ module fk_engine
     .dout(sram_rdata)
   );
 
-  sync_fifo #(
-    .WIDTH(JOINT_ANGLES_WIDTH),
-    .DEPTH(FK_INPUT_FIFO_DEPTH)
-  ) u_input_fifo (
-    .clk         (clk),
-    .rst_n       (rst_n),
-    .flush       (~soft_rst_n_i),
-    .we          (valid_i),
-    .wdata       (angles_i),
-    .full        (in_fifo_full),
-    .re          (in_fifo_re),
-    .rdata       (in_fifo_rdata),
-    .empty       (in_fifo_empty),
-    .almost_empty()
-  );
-
   sin_cos_poly u_trig (
     .clk         (clk),
     .rst_n       (rst_n),
@@ -452,7 +374,12 @@ module fk_engine
   // =========================================================================
 
   always_ff @(posedge clk) begin
-    if (!ser_busy || trig_accept) fetched_link_idx <= link_cnt;
+    if (!ser_busy) begin
+      fetched_link_idx <= link_cnt;
+    end else if (trig_accept) begin
+      if (fetched_param.is_last && valid_i) fetched_link_idx <= '0;
+      else fetched_link_idx <= link_cnt;
+    end
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -462,9 +389,12 @@ module fk_engine
       ser_busy <= 1'b0;
     end else if (!pipe_stall) begin
       if (!ser_busy) begin
-        if (!in_fifo_empty) ser_busy <= 1'b1;
+        if (valid_i) ser_busy <= 1'b1;
       end else begin
-        if (trig_accept && fetched_param.is_last) ser_busy <= 1'b0;
+        if (trig_accept && fetched_param.is_last) begin
+          // Start next if available, else idle
+          ser_busy <= valid_i;
+        end
       end
     end
   end
@@ -476,12 +406,16 @@ module fk_engine
       link_cnt <= '0;
     end else if (!pipe_stall) begin
       if (!ser_busy) begin
-        if (!in_fifo_empty) link_cnt <= LINK_IDX_W'(1);
+        if (valid_i) link_cnt <= LINK_IDX_W'(1);
         else link_cnt <= '0;
       end else begin
         if (trig_accept) begin
-          if (fetched_param.is_last) link_cnt <= '0;
-          else link_cnt <= link_cnt + 1'b1;
+          if (fetched_param.is_last) begin
+            if (valid_i) link_cnt <= LINK_IDX_W'(1);
+            else link_cnt <= '0;
+          end else begin
+            link_cnt <= link_cnt + 1'b1;
+          end
         end
       end
     end
@@ -517,8 +451,8 @@ module fk_engine
   always_comb begin
     trig_theta_in = 16'd0;
     if (ser_busy && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
-      if (fetched_param.invert_axis) trig_theta_in = -signed'(current_pose_angles.angles[fetched_param.joint_idx]);
-      else trig_theta_in = current_pose_angles.angles[fetched_param.joint_idx];
+      if (fetched_param.invert_axis) trig_theta_in = -signed'(angles_i.angles[fetched_param.joint_idx]);
+      else trig_theta_in = angles_i.angles[fetched_param.joint_idx];
     end
   end
 
@@ -540,63 +474,25 @@ module fk_engine
 
   // 2. Intermediate T' columns
   always_comb begin
-    // Tp_col_m = sign_{idx_m} * T_left.col_{idx_m}
     case (idx0)
-      2'd0: begin
-        Tp0[0] = (s0) ? -T_operand_left.r00 : T_operand_left.r00;
-        Tp0[1] = (s0) ? -T_operand_left.r10 : T_operand_left.r10;
-        Tp0[2] = (s0) ? -T_operand_left.r20 : T_operand_left.r20;
-      end
-      2'd1: begin
-        Tp0[0] = (s0) ? -T_operand_left.r01 : T_operand_left.r01;
-        Tp0[1] = (s0) ? -T_operand_left.r11 : T_operand_left.r11;
-        Tp0[2] = (s0) ? -T_operand_left.r21 : T_operand_left.r21;
-      end
-      default: begin
-        Tp0[0] = (s0) ? -T_operand_left.r02 : T_operand_left.r02;
-        Tp0[1] = (s0) ? -T_operand_left.r12 : T_operand_left.r12;
-        Tp0[2] = (s0) ? -T_operand_left.r22 : T_operand_left.r22;
-      end
+      2'd0: begin Tp0[0] = (s0) ? -T_operand_left.r00 : T_operand_left.r00; Tp0[1] = (s0) ? -T_operand_left.r10 : T_operand_left.r10; Tp0[2] = (s0) ? -T_operand_left.r20 : T_operand_left.r20; end
+      2'd1: begin Tp0[0] = (s0) ? -T_operand_left.r01 : T_operand_left.r01; Tp0[1] = (s0) ? -T_operand_left.r11 : T_operand_left.r11; Tp0[2] = (s0) ? -T_operand_left.r21 : T_operand_left.r21; end
+      default: begin Tp0[0] = (s0) ? -T_operand_left.r02 : T_operand_left.r02; Tp0[1] = (s0) ? -T_operand_left.r12 : T_operand_left.r12; Tp0[2] = (s0) ? -T_operand_left.r22 : T_operand_left.r22; end
     endcase
     case (idx1)
-      2'd0: begin
-        Tp1[0] = (s1) ? -T_operand_left.r00 : T_operand_left.r00;
-        Tp1[1] = (s1) ? -T_operand_left.r10 : T_operand_left.r10;
-        Tp1[2] = (s1) ? -T_operand_left.r20 : T_operand_left.r20;
-      end
-      2'd1: begin
-        Tp1[0] = (s1) ? -T_operand_left.r01 : T_operand_left.r01;
-        Tp1[1] = (s1) ? -T_operand_left.r11 : T_operand_left.r11;
-        Tp1[2] = (s1) ? -T_operand_left.r21 : T_operand_left.r21;
-      end
-      default: begin
-        Tp1[0] = (s1) ? -T_operand_left.r02 : T_operand_left.r02;
-        Tp1[1] = (s1) ? -T_operand_left.r12 : T_operand_left.r12;
-        Tp1[2] = (s1) ? -T_operand_left.r22 : T_operand_left.r22;
-      end
+      2'd0: begin Tp1[0] = (s1) ? -T_operand_left.r00 : T_operand_left.r00; Tp1[1] = (s1) ? -T_operand_left.r10 : T_operand_left.r10; Tp1[2] = (s1) ? -T_operand_left.r20 : T_operand_left.r20; end
+      2'd1: begin Tp1[0] = (s1) ? -T_operand_left.r01 : T_operand_left.r01; Tp1[1] = (s1) ? -T_operand_left.r11 : T_operand_left.r11; Tp1[2] = (s1) ? -T_operand_left.r21 : T_operand_left.r21; end
+      default: begin Tp1[0] = (s1) ? -T_operand_left.r02 : T_operand_left.r02; Tp1[1] = (s1) ? -T_operand_left.r12 : T_operand_left.r12; Tp1[2] = (s1) ? -T_operand_left.r22 : T_operand_left.r22; end
     endcase
     case (idx2)
-      2'd0: begin
-        Tp2[0] = (s2) ? -T_operand_left.r00 : T_operand_left.r00;
-        Tp2[1] = (s2) ? -T_operand_left.r10 : T_operand_left.r10;
-        Tp2[2] = (s2) ? -T_operand_left.r20 : T_operand_left.r20;
-      end
-      2'd1: begin
-        Tp2[0] = (s2) ? -T_operand_left.r01 : T_operand_left.r01;
-        Tp2[1] = (s2) ? -T_operand_left.r11 : T_operand_left.r11;
-        Tp2[2] = (s2) ? -T_operand_left.r21 : T_operand_left.r21;
-      end
-      default: begin
-        Tp2[0] = (s2) ? -T_operand_left.r02 : T_operand_left.r02;
-        Tp2[1] = (s2) ? -T_operand_left.r12 : T_operand_left.r12;
-        Tp2[2] = (s2) ? -T_operand_left.r22 : T_operand_left.r22;
-      end
+      2'd0: begin Tp2[0] = (s2) ? -T_operand_left.r00 : T_operand_left.r00; Tp2[1] = (s2) ? -T_operand_left.r10 : T_operand_left.r10; Tp2[2] = (s2) ? -T_operand_left.r20 : T_operand_left.r20; end
+      2'd1: begin Tp2[0] = (s2) ? -T_operand_left.r01 : T_operand_left.r01; Tp2[1] = (s2) ? -T_operand_left.r11 : T_operand_left.r11; Tp2[2] = (s2) ? -T_operand_left.r21 : T_operand_left.r21; end
+      default: begin Tp2[0] = (s2) ? -T_operand_left.r02 : T_operand_left.r02; Tp2[1] = (s2) ? -T_operand_left.r12 : T_operand_left.r12; Tp2[2] = (s2) ? -T_operand_left.r22 : T_operand_left.r22; end
     endcase
   end
 
   // 3. Local Translation Preprocessing
   always_comb begin
-    // tp_m = sign_{idx_m} * t_local_{idx_m}
     tp_x = (idx0 == 2'd0) ? cons_param.tx : (idx0 == 2'd1) ? cons_param.ty : cons_param.tz;
     if (s0) tp_x = -tp_x;
     tp_y = (idx1 == 2'd0) ? cons_param.tx : (idx1 == 2'd1) ? cons_param.ty : cons_param.tz;
@@ -609,58 +505,16 @@ module fk_engine
   always_comb begin
     case (cons_param.axis_type)
       AXIS_X: begin
-        rot_op_cos = {
-          fp32_q1616_t'(Tp1[0]),
-          fp32_q1616_t'(Tp1[1]),
-          fp32_q1616_t'(Tp1[2]),
-          fp32_q1616_t'(Tp2[0]),
-          fp32_q1616_t'(Tp2[1]),
-          fp32_q1616_t'(Tp2[2])
-        };
-        rot_op_sin = {
-          fp32_q1616_t'(Tp2[0]),
-          fp32_q1616_t'(Tp2[1]),
-          fp32_q1616_t'(Tp2[2]),
-          -fp32_q1616_t'(Tp1[0]),
-          -fp32_q1616_t'(Tp1[1]),
-          -fp32_q1616_t'(Tp1[2])
-        };
+        rot_op_cos = {fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2]), fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2])};
+        rot_op_sin = {fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2]), -fp32_q1616_t'(Tp1[0]), -fp32_q1616_t'(Tp1[1]), -fp32_q1616_t'(Tp1[2])};
       end
       AXIS_Y: begin
-        rot_op_cos = {
-          fp32_q1616_t'(Tp0[0]),
-          fp32_q1616_t'(Tp0[1]),
-          fp32_q1616_t'(Tp0[2]),
-          fp32_q1616_t'(Tp2[0]),
-          fp32_q1616_t'(Tp2[1]),
-          fp32_q1616_t'(Tp2[2])
-        };
-        rot_op_sin = {
-          -fp32_q1616_t'(Tp2[0]),
-          -fp32_q1616_t'(Tp2[1]),
-          -fp32_q1616_t'(Tp2[2]),
-          fp32_q1616_t'(Tp0[0]),
-          fp32_q1616_t'(Tp0[1]),
-          fp32_q1616_t'(Tp0[2])
-        };
+        rot_op_cos = {fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2]), fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2])};
+        rot_op_sin = {-fp32_q1616_t'(Tp2[0]), -fp32_q1616_t'(Tp2[1]), -fp32_q1616_t'(Tp2[2]), fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2])};
       end
-      default: begin  // AXIS_Z or FIXED
-        rot_op_cos = {
-          fp32_q1616_t'(Tp0[0]),
-          fp32_q1616_t'(Tp0[1]),
-          fp32_q1616_t'(Tp0[2]),
-          fp32_q1616_t'(Tp1[0]),
-          fp32_q1616_t'(Tp1[1]),
-          fp32_q1616_t'(Tp1[2])
-        };
-        rot_op_sin = {
-          fp32_q1616_t'(Tp1[0]),
-          fp32_q1616_t'(Tp1[1]),
-          fp32_q1616_t'(Tp1[2]),
-          -fp32_q1616_t'(Tp0[0]),
-          -fp32_q1616_t'(Tp0[1]),
-          -fp32_q1616_t'(Tp0[2])
-        };
+      default: begin
+        rot_op_cos = {fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2]), fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2])};
+        rot_op_sin = {fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2]), -fp32_q1616_t'(Tp0[0]), -fp32_q1616_t'(Tp0[1]), -fp32_q1616_t'(Tp0[2])};
       end
     endcase
   end
@@ -689,60 +543,33 @@ module fk_engine
 
   // 7. Translation Result Update
   always_comb begin
-    T_next.tx = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tx[15]}}, T_operand_left.tx}) + 
-                ((trans_prod[0] + trans_prod[1] + trans_prod[2]) >>> 14));
-    T_next.ty = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.ty[15]}}, T_operand_left.ty}) + 
-                ((trans_prod[3] + trans_prod[4] + trans_prod[5]) >>> 14));
-    T_next.tz = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tz[15]}}, T_operand_left.tz}) + 
-                ((trans_prod[6] + trans_prod[7] + trans_prod[8]) >>> 14));
+    T_next.tx = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tx[15]}}, T_operand_left.tx}) + ((trans_prod[0] + trans_prod[1] + trans_prod[2]) >>> 14));
+    T_next.ty = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.ty[15]}}, T_operand_left.ty}) + ((trans_prod[3] + trans_prod[4] + trans_prod[5]) >>> 14));
+    T_next.tz = fp16_q214_t'(fp32_q1616_t'({{16{T_operand_left.tz[15]}}, T_operand_left.tz}) + ((trans_prod[6] + trans_prod[7] + trans_prod[8]) >>> 14));
   end
 
   // 8. Rotation Result Assignment
   always_comb begin
     case (cons_param.axis_type)
       AXIS_X: begin
-        T_next.r00 = Tp0[0];
-        T_next.r10 = Tp0[1];
-        T_next.r20 = Tp0[2];
-        T_next.r01 = rot_res[5];
-        T_next.r11 = rot_res[4];
-        T_next.r21 = rot_res[3];
-        T_next.r02 = rot_res[2];
-        T_next.r12 = rot_res[1];
-        T_next.r22 = rot_res[0];
+        T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
+        T_next.r01 = rot_res[5]; T_next.r11 = rot_res[4]; T_next.r21 = rot_res[3];
+        T_next.r02 = rot_res[2]; T_next.r12 = rot_res[1]; T_next.r22 = rot_res[0];
       end
       AXIS_Y: begin
-        T_next.r00 = rot_res[5];
-        T_next.r10 = rot_res[4];
-        T_next.r20 = rot_res[3];
-        T_next.r01 = Tp1[0];
-        T_next.r11 = Tp1[1];
-        T_next.r21 = Tp1[2];
-        T_next.r02 = rot_res[2];
-        T_next.r12 = rot_res[1];
-        T_next.r22 = rot_res[0];
+        T_next.r00 = rot_res[5]; T_next.r10 = rot_res[4]; T_next.r20 = rot_res[3];
+        T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
+        T_next.r02 = rot_res[2]; T_next.r12 = rot_res[1]; T_next.r22 = rot_res[0];
       end
       AXIS_Z: begin
-        T_next.r00 = rot_res[5];
-        T_next.r10 = rot_res[4];
-        T_next.r20 = rot_res[3];
-        T_next.r01 = rot_res[2];
-        T_next.r11 = rot_res[1];
-        T_next.r21 = rot_res[0];
-        T_next.r02 = Tp2[0];
-        T_next.r12 = Tp2[1];
-        T_next.r22 = Tp2[2];
+        T_next.r00 = rot_res[5]; T_next.r10 = rot_res[4]; T_next.r20 = rot_res[3];
+        T_next.r01 = rot_res[2]; T_next.r11 = rot_res[1]; T_next.r21 = rot_res[0];
+        T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
       end
       default: begin
-        T_next.r00 = Tp0[0];
-        T_next.r10 = Tp0[1];
-        T_next.r20 = Tp0[2];
-        T_next.r01 = Tp1[0];
-        T_next.r11 = Tp1[1];
-        T_next.r21 = Tp1[2];
-        T_next.r02 = Tp2[0];
-        T_next.r12 = Tp2[1];
-        T_next.r22 = Tp2[2];
+        T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
+        T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
+        T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
       end
     endcase
   end

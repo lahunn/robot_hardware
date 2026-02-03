@@ -13,7 +13,7 @@ from sas_config import pack_sas_motion_config_int
 # Constants
 # ------------------------------------------------------------------------------
 CLK_PERIOD_NS = 10
-NUM_CORES = 4
+NUM_CORES = 8
 NUM_MOTIONS = 16
 
 # Motion States
@@ -174,15 +174,15 @@ async def test_single_task_dispatch(dut):
 async def test_batch_dispatch(dut):
     """
     Test 2: Batch scheduling with limited cores.
-    - 4 Cores available.
-    - 6 Tasks pending.
-    - Should issue 4, wait, then issue remaining 2 as cores free up.
+    - 8 Cores available (updated).
+    - 12 Tasks pending.
+    - Should issue 8, wait, then issue remaining as cores free up.
     """
     await setup_dut(dut)
 
-    # 1. Setup Memory with 6 tasks
+    # 1. Setup Memory with 12 tasks
     mem_map = {}
-    for i in range(6):
+    for i in range(12):
         mem_map[i] = pack_sas_motion_config_int(i, 50, [0] * 7, [0] * 7)
     cocotb.start_soon(read_memory_emu(dut, mem_map))
 
@@ -231,7 +231,7 @@ async def test_batch_dispatch(dut):
 
         # At cycle 60, free all
         if cycle == 60:
-            dut.channel_done_i.value = 0xF
+            dut.channel_done_i.value = 0xFF
             # Approximating Contexts...
             # Ideally we track what was assigned to whom.
             # For simpler test, just freeing allows new issues.
@@ -240,11 +240,11 @@ async def test_batch_dispatch(dut):
         if cycle == 61:
             dut.channel_done_i.value = 0
 
-        # Break early if all 6 issued
-        if issued_count >= 6:
+        # Break early if all 12 issued
+        if issued_count >= 12:
             break
 
-    assert issued_count >= 6, f"Expected 6 tasks issued, got {issued_count}"
+    assert issued_count >= 12, f"Expected 12 tasks issued, got {issued_count}"
 
 
 @cocotb.test()
