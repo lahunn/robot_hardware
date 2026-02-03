@@ -28,6 +28,9 @@ module sas_interpolator_channel
   // -------------------------------------------------------------------------
   // S-COPU Interface
   // -------------------------------------------------------------------------
+  input  logic          scopu_done_i, // S-COPU reported batch done
+  input  logic          scopu_coll_i, // S-COPU reported collision
+
   input  logic          core_ready_i,
   output logic          core_valid_o,
   output joint_angles_t core_data_o,
@@ -39,12 +42,32 @@ module sas_interpolator_channel
   // =========================================================================
   typedef enum logic [1:0] {
     ST_IDLE,
-    ST_RUN,   // Interpolate & Stream
-    ST_DONE   // Report completion
+    ST_RUN,        // Interpolate & Stream
+    ST_WAIT_SCOPU, // Wait for hardware pipeline to finish
+    ST_DONE        // Report completion
   } state_e;
 
   state_e state_q, state_d;
   sas_channel_ctx_t ctx;
+
+  logic scopu_done_latched;
+  logic scopu_coll_latched;
+
+  // =========================================================================
+  // Sequential Logic: Feedback Latching
+  // =========================================================================
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      scopu_done_latched <= 1'b0;
+      scopu_coll_latched <= 1'b0;
+    end else if (start_i) begin
+      scopu_done_latched <= 1'b0;
+      scopu_coll_latched <= 1'b0;
+    end else begin
+      if (scopu_done_i) scopu_done_latched <= 1'b1;
+      if (scopu_coll_i) scopu_coll_latched <= 1'b1;
+    end
+  end
 
   // =========================================================================
   // FSM: 1. State Register
@@ -69,7 +92,14 @@ module sas_interpolator_channel
         if (start_i) state_d = ST_RUN;
       end
       ST_RUN: begin
-        if (ctx.current_idx == (ctx.target_count - 16'd1) && core_ready_i) begin
+        if (scopu_coll_i || scopu_coll_latched) begin
+          state_d = ST_DONE; // Early abort on collision
+        end else if (ctx.current_idx == (ctx.target_count - 16'd1) && core_ready_i) begin
+          state_d = ST_WAIT_SCOPU;
+        end
+      end
+      ST_WAIT_SCOPU: begin
+        if (scopu_done_i || scopu_done_latched || scopu_coll_i || scopu_coll_latched) begin
           state_d = ST_DONE;
         end
       end

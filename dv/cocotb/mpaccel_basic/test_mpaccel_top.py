@@ -62,23 +62,23 @@ async def test_sram_access(dut):
     dut._log.info("  SRAM Write Handshakes complete (Routing works)")
 
 @cocotb.test()
-async def test_scopu_mock_access(dut):
-    """Test 3: S-COPU Mock Read"""
+async def test_scopu_access(dut):
+    """Test 3: S-COPU Access (Routing Check)"""
     axi_master = await setup_dut(dut)
 
-    dut._log.info("Test 3: S-COPU Mock Read")
+    dut._log.info("Test 3: S-COPU Access (Routing Check)")
     
-    # Write ignored by mock, Read returns magic constant
+    # Write to SGU Config range (0x1000)
+    # This should trigger a write in s_copu_top[0]
+    await axi_master.write(0x1000, (0xCAFE).to_bytes(4, 'little'))
+    dut._log.info("  AXI Write to S-COPU complete")
+
+    # Read back
+    # Current s_copu_top returns hardwired 0 for cfg_rdata
     rdata = await axi_master.read(0x1000, 4)
     val = int.from_bytes(rdata.data, 'little')
     
-    # Our Mock returns 0x5C090000
-    # Note: mpaccel_top mux logic:
-    # is_csr_access = (cfg_addr[15:12] == 0) => 0x0...
-    # else cfg_rdata_muxed = cfg_rdata_scopu[0]
-    # So 0x1000 falls in 'else'.
-    
-    exp = 0x5C090000
+    exp = 0x0
     assert val == exp, f"SCOPU Read Error: Got 0x{val:x}, Exp 0x{exp:x}"
-    dut._log.info(f"  S-COPU Read OK: 0x{val:x}")
+    dut._log.info(f"  S-COPU Read OK (Default 0): 0x{val:x}")
 

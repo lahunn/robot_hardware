@@ -33,7 +33,6 @@ TEST_DIRS=(
     "predictor/cht_memory_controller"
     "predictor/predictor_subsystem"
     "predictor/spatial_hasher"
-    "quu"
     "sas_interpolator"
     "sas_scheduler"
     "sgu/fk_engine"

@@ -19,18 +19,24 @@
 ../../../../rtl/sgu/local_geom_sram.sv
 ../../../../rtl/sgu/parallel_transform_engine.sv
 ../../../../rtl/sgu/sphere_gen_top.sv
+
 ../../../../rtl/predictor/spatial_hasher.sv
 ../../../../rtl/predictor/prediction_logic.sv
-../../../../rtl/predictor/predictor_subsystem.sv
+../../../../rtl/predictor/predictor_core.sv
+../../../../rtl/predictor/prediction_subsystem.sv
+
 ../../../../rtl/dispatcher/dispatcher_unit.sv
-../../../../rtl/quu/quu.sv
+
+../../../../rtl/quu/quu_node_adapter.sv
+../../../../rtl/quu/global_quu.sv
+
 ../../../../rtl/cdu/intersection_unit.sv
 ../../../../rtl/cdu/cdu_core.sv
 ../../../../rtl/cdu/env_memory_wrapper.sv
 ../../../../rtl/cdu/cdu_cluster_top.sv
 
 // S-COPU Top Level Components
-../../../../rtl/top/cht_memory_controller.sv
+../../../../rtl/cht/cht_memory_subsystem.sv
 ../../../../rtl/top/result_collector.sv
 ../../../../rtl/top/s_copu_top.sv
 

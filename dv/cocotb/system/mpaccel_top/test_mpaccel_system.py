@@ -290,11 +290,11 @@ async def test_csr_sanity(dut):
 
 
 @cocotb.test()
-async def test_full_load_4_cores(dut):
+async def test_full_load_16_motions(dut):
     """
-    Level 2/3: Full System Load (4 Cores).
-    TC2.1: Multi-Core Dispatch.
-    TC3.2: Verify 4 parallel motions via RefModel.
+    Level 2/3: Full System Load (16 Motions).
+    TC2.1: Multi-Core Dispatch with 8 logical channels.
+    TC3.2: Verify 16 parallel motions via RefModel.
     """
     axi = await setup_dut(dut)
 
@@ -311,18 +311,18 @@ async def test_full_load_4_cores(dut):
     await step_config_environment(axi, dut)
     await step_config_geometry(axi, dut, ref_model)
 
-    # 2. Load 4 Motions
-    dut._log.info("Generating 4 Concurrent Motions...")
+    # 2. Load 16 Motions
+    dut._log.info("Generating 16 Concurrent Motions...")
 
     expected_bitmap = 0
 
-    # We will simulate 4 tasks (Motion ID 0 to 3).
-    for i in range(4):
+    # We will simulate 16 tasks (Motion ID 0 to 15).
+    for i in range(16):
         # Generate random start pose
         q_start = [random.uniform(-1.0, 1.0) for _ in range(7)]
         # Small delta movement
-        q_delta = [random.uniform(-0.02, 0.02) for _ in range(7)]
-        count = 10  # 10 steps
+        q_delta = [random.uniform(-0.01, 0.01) for _ in range(7)]
+        count = 8  # 8 steps
 
         # Load into RAM (32 bytes per motion config)
         await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, i, i, count, q_start, q_delta)

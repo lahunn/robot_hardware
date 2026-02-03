@@ -145,7 +145,11 @@ module sas_top
           .core_ready_i(rx_ready_i[i][j]),
           .core_valid_o(rx_valid_o[i][j]),
           .core_data_o (rx_data_o[i][j]),
-          .ctx_o       (ch_ctx[ch_idx])
+          .ctx_o       (ch_ctx[ch_idx]),
+
+          // Feedback from S-COPU
+          .scopu_done_i(done_i[i][j]),
+          .scopu_coll_i(collision_i[i][j])
         );
       end
     end

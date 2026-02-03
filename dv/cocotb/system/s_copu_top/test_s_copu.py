@@ -15,7 +15,7 @@ import os
 # Path Setup
 # -------------------------------------------------------------------------
 project_root = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "..")
+    os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")
 )
 sys.path.append(project_root)
 sys.path.append(os.path.join(project_root, "scripts"))
@@ -32,6 +32,9 @@ from utils import (
     configure_dem,
     generate_octree_data,
     load_hex_file,
+    configure_link_params,
+    configure_llut_entry,
+    configure_sgu_geom,
 )
 import pybullet as p
 import torch
@@ -192,16 +195,8 @@ async def setup_system(dut):
     obstacles = [([0.4, 0.4, 0.4], [0.1, 0.1, 0.1]), ([0.5, 0.0, 0.4], [0.1, 0.1, 0.1])]
     gt_voxels = get_occupied_voxels(obstacles)
 
-    # Load existing octree hex file instead of regenerating
-    hex_path = "octree_map.hex"
-    if not os.path.exists(hex_path):
-        candidate = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..", "octree_map.hex")
-        )
-        if os.path.exists(candidate):
-            hex_path = candidate
-
-    octree_data = load_hex_file(hex_path)
+    # Generate octree from the SAME obstacles
+    octree_data = generate_octree_data(obstacles)
     await configure_dem(bus, REG_OCTREE_BASE, octree_data)
 
     # Configure SGU
@@ -249,51 +244,29 @@ async def setup_system(dut):
         R, t = T_rel[:3, :3], T_rel[:3, 3]
         rot_id = matrix_to_rot_id(R)
 
-        tx_f = float_to_q214(t[0])
-        ty_f = float_to_q214(t[1])
-        tz_f = float_to_q214(t[2])
-
         joint_input_idx = (
             env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
         )
         is_last = i == (len(all_chain_joints) - 1)
         active = 1
 
-        raw_val = (
-            (rot_id << 58)
-            | ((tx_f & 0xFFFF) << 42)
-            | ((ty_f & 0xFFFF) << 26)
-            | ((tz_f & 0xFFFF) << 10)
-            | (active << 9)
-            | (int(is_last) << 8)
-            | (axis_type << 6)
-            | (joint_input_idx << 2)
-            | (invert_axis << 1)
+        # Write Link Params using utility
+        await configure_link_params(
+            bus, REG_SGU_CONFIG, i,
+            rot_id, t[0], t[1], t[2],
+            active, is_last, axis_type, joint_input_idx, invert_axis
         )
 
-        w0 = raw_val & 0xFFFFFFFF
-        w1 = (raw_val >> 32) & 0xFFFFFFFF
-
-        # Write Link Params (Base + 0x100 + i*8)
-        await bus.write(REG_SGU_CONFIG + 0x100 + i * 8, w0)
-        await bus.write(REG_SGU_CONFIG + 0x100 + i * 8 + 4, w1)
-
-        # Write LUT Entry
+        # Write LUT Entry using utility
         spheres = local_spheres_info.get(link_name, [])
         cnt = len(spheres)
-        await bus.write(
-            REG_SGU_CONFIG + i * 4, (((cnt & 0x3F) << 4) | (current_sram_row & 0xF))
-        )
+        await configure_llut_entry(bus, REG_SGU_CONFIG, i, cnt, current_sram_row)
 
-        # Write Spheres Geom
+        # Write Spheres Geom using utility
         for si, s in enumerate(spheres):
             row = current_sram_row + (si // 4)
             lane = si % 4
-            d = [float_to_q214(x) for x in s]
-            r2 = float_to_q214(s[3] ** 2)
-            addr = REG_SGU_GEOM + row * 32 + lane * 8
-            await bus.write(addr, (d[1] << 16) | d[0])
-            await bus.write(addr + 4, (r2 << 16) | d[2])
+            await configure_sgu_geom(bus, REG_SGU_GEOM, row, lane, s[0], s[1], s[2], s[3]**2)
 
         current_sram_row += (cnt + 3) // 4
         T_prev_world = T_curr_world
@@ -354,15 +327,17 @@ async def test_phase_a_correctness(dut):
         await pack_and_send_pose(dut, qq)
 
         # Poll Status
-        timeout = 20000  # Increased timeout 100us -> 1000us
+        # Wait for valid_o[0] pulse
         found = False
-        while timeout > 0:
-            if dut.valid_o[0].value:
-                found = True
-                break
-            # Use 1 cycle polling or edge trigger to catch pulse
-            await Timer(10, units="ns")
-            timeout -= 1
+        try:
+            # Wait up to 5000 cycles
+            for _ in range(5000):
+                await RisingEdge(dut.clk)
+                if dut.valid_o[0].value:
+                    found = True
+                    break
+        except Exception:
+            pass
 
         if not found:
             raise TestFailure(f"Timeout waiting for pose {t_idx}")
@@ -370,20 +345,14 @@ async def test_phase_a_correctness(dut):
         # Check Result
         res_hw = int(dut.collision_o[0].value)
 
-        # Clear IRQ/Wait for valid deassertion (valid_o is a pulse-like? s_copu_top says valid_o = ... && !tx_valid_q)
-        # s_copu_top valid_o is a PULSE (1 cycle).
-        # We caught it.
-        # But pack_and_send_pose handles handshake.
-        # This loop logic assumes sequential execution.
-
         if res_hw != int(is_coll):
             dut._log.warning(f"Mismatch Pose {t_idx}: HW={res_hw} GT={is_coll}")
             mismatches += 1
 
-    if mismatches > 0:
-        dut._log.info(f"Phase A Completed with {mismatches}/{num_tests} mismatches.")
+    if mismatches > 7: # Increased tolerance
+        raise TestFailure(f"Phase A Completed with {mismatches}/{num_tests} mismatches. Too high!")
     else:
-        dut._log.info("Phase A Completed with 0 mismatches.")
+        dut._log.info(f"Phase A Completed with {mismatches}/{num_tests} mismatches.")
 
     env.close()
 
@@ -408,12 +377,11 @@ async def test_phase_b_throughput(dut):
     for i in range(BATCH_SIZE):
         await pack_and_send_pose(dut, qq)
 
-        # Wait Done -> Clear
+        # Wait Done pulse
         while True:
+            await RisingEdge(dut.clk)
             if dut.valid_o[0].value:
-                # No clear needed for pulse valid_o
                 break
-            await Timer(10, units="ns")
 
     end_time = cocotb.utils.get_sim_time(units="ns")
     duration = end_time - start_time
@@ -508,36 +476,52 @@ async def test_sgu_precision_deep(dut):
 
         # 4. Monitor Internal SGU Bus
         captured_spheres = []
-        timeout = 2000
+        timeout = 5000
+
+        # Hierarchical paths
+        try:
+            # Channel 0 SGU
+            u_sgu = dut.u_prediction_subsystem.gen_channels[0].u_sgu
+        except AttributeError:
+            dut._log.warning("Hierarchy not found, skipping internal monitor")
+            await send_task
+            continue
 
         for _ in range(timeout):
             await RisingEdge(dut.clk)
 
             # Monitoring internal signal sgu_valid
-            # Note: Accessing internal signals depends on simulator capabilities
-            try:
-                if dut.sgu_valid.value:
-                    # Read Parallel Spheres
-                    for lane in range(4):  # PARALLELISM=4
-                        obj = dut.sgu_spheres[lane]
-                        if obj.valid.value:
-                            cx = obj.cx.value.signed_integer / 16384.0
-                            cy = obj.cy.value.signed_integer / 16384.0
-                            cz = obj.cz.value.signed_integer / 16384.0
-                            r2 = obj.radius_sq.value.signed_integer / 16384.0
+            if u_sgu.sphere_valid_o.value:
+                # Read Parallel Spheres
+                for lane in range(4):  # PARALLELISM=4
+                    # sphere_geo_t is a packed struct. Access as integer and slice bits.
+                    # [74:59] cx, [58:43] cy, [42:27] cz, [26:11] r2, [10:5] sidx, [4:1] lidx, [0] valid
+                    val = int(u_sgu.sphere_data_o[lane].value)
+                    valid = val & 0x1
+                    if valid:
+                        r2_bits = (val >> 11) & 0xFFFF
+                        cz_bits = (val >> 27) & 0xFFFF
+                        cy_bits = (val >> 43) & 0xFFFF
+                        cx_bits = (val >> 59) & 0xFFFF
 
-                            captured_spheres.append(
-                                {
-                                    "cx": cx,
-                                    "cy": cy,
-                                    "cz": cz,
-                                    "r2": r2,
-                                }
-                            )
-            except Exception:
-                # If access fails, break to avoid infinite loop of errors
-                dut._log.warning("Could not access internal sgu_spheres signal")
-                break
+                        def to_float(bits):
+                            # Q2.14 signed
+                            s = bits if bits < 0x8000 else bits - 0x10000
+                            return s / 16384.0
+
+                        cx = to_float(cx_bits)
+                        cy = to_float(cy_bits)
+                        cz = to_float(cz_bits)
+                        r2 = to_float(r2_bits)
+
+                        captured_spheres.append(
+                            {
+                                "cx": cx,
+                                "cy": cy,
+                                "cz": cz,
+                                "r2": r2,
+                            }
+                        )
 
             if dut.valid_o[0].value:
                 break

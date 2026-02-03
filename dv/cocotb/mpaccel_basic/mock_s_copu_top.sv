@@ -1,5 +1,5 @@
 // Mock s_copu_top module for system integration testing
-// Replaces the complex internal logic with a simple bus responder
+// Updated to match v1.3 Interface (Dual Channel + Global QUU)
 `timescale 1ns / 1ps
 
 module s_copu_top
@@ -8,49 +8,48 @@ module s_copu_top
   input logic clk,
   input logic rst_n,
 
-  input  logic           rx_valid,
-  output logic           rx_ready,
-  input  joint_angles_t  rx_data,
+  // 1. Host Interface (Input Stream) - DUAL CHANNEL
+  input  logic          [1:0] rx_valid,
+  output logic          [1:0] rx_ready,
+  input  joint_angles_t [1:0] rx_data,
 
-  output logic           valid_o,
-  output logic           collision_o,
-  output logic           busy_o,
+  // 2. Host Interface (Output Result) - DUAL CHANNEL
+  output logic [1:0] valid_o,
+  output logic [1:0] collision_o,
+  output logic       busy_o,
 
-  input  logic           scopu_en_i,
-  input  logic           soft_rst_i,
-
-  // Broadcast Configuration
+  // 3. Configuration Interface
+  input  logic        scopu_en_i,
+  input  logic        soft_rst_i,
   input  logic        cfg_en,
   input  logic        cfg_write_en,
   input  logic [31:0] cfg_addr,
   input  logic [31:0] cfg_wdata,
-  output logic [31:0] cfg_rdata
+  output logic [31:0] cfg_rdata,
+
+  // 4. Global QUU Interface
+  output logic            quu_update_req_valid_o,
+  output quu_update_req_t quu_update_req_data_o,
+  input  logic            quu_update_req_ready_i,
+  input  cht_write_req_t  cht_broadcast_i
 );
 
-    // Simple ready handshake
-    assign rx_ready = 1'b1; 
-    assign valid_o = 0;
-    assign collision_o = 0;
+    // Simple ready handshake (Always Ready)
+    assign rx_ready = 2'b11;
+    
+    // Outputs (Always Idle)
+    assign valid_o = 2'b00;
+    assign collision_o = 2'b00;
     assign busy_o = 0;
 
-    // Bus Responder (Address 0x1000 range)
-    // If address matches 0x1xxx, we return a mock value
-    // Let's assume each core has ID.
-    // In top level loop:
-    // This is instantiated multiple times. 
-    // cfg_rdata_scopu[i] is connected.
-    
-    // Simple mock register at offset 0x0
-    // Relative to s_copu base.
-    
-    // Changed to combinatorial read to match AXI Wrapper expectation
+    // QUU Stub
+    assign quu_update_req_valid_o = 0;
+    assign quu_update_req_data_o = '0;
+
+    // Bus Responder
+    // Returns 0 to match real RTL behavior
     always_comb begin
         cfg_rdata = 32'd0;
-        if (cfg_en && !cfg_write_en) begin
-            // Return some ID based on address
-            // If top level logic routes all broadcast, we just answer
-            cfg_rdata = 32'h5C09_0000; // SCOPU Magic
-        end
     end
 
 endmodule

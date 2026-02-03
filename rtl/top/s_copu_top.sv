@@ -247,16 +247,13 @@ module s_copu_top
     .rst_n                (rst_n),
     .soft_rst_n_i         (pipeline_rst_n),
     
-    .all_preds_done_i     (pred_idle[active_channel]),
-    .predictor_idle_i     (pred_idle[active_channel]),
-    
+    .all_preds_done_i     (pred_idle[active_channel]),    
     // Queue Read Interface
     .q_coll_empty_i       (disp_q_coll_empty),
     .q_coll_rdata_i       (disp_q_coll_rdata),
     .q_coll_re_o          (disp_q_coll_re),
     
     .q_noncoll_empty_i    (disp_q_noncoll_empty),
-    .q_noncoll_prog_full_i(1'b0),
     .q_noncoll_rdata_i    (disp_q_noncoll_rdata),
     .q_noncoll_re_o       (disp_q_noncoll_re),
     

@@ -37,12 +37,13 @@ module result_collector
   // =========================================================================
   logic collision_sticky;
   logic batch_active_q;
+  logic started_processing_q;
 
   // =========================================================================
   // Combinational Logic
   // =========================================================================
   always_comb begin
-    irq_done_o = batch_active_q && all_tasks_sent_i && cdu_idle_i;
+    irq_done_o = batch_active_q && started_processing_q && all_tasks_sent_i && cdu_idle_i;
   end
 
   always_comb begin
@@ -69,8 +70,24 @@ module result_collector
       for (int i = 0; i < NUM_CDUS; i++) begin
         if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
           collision_sticky <= 1'b1;
+          // synopsys translate_off
+          $display("[%t] CORE RESULT: CDU Core %d reported COLLISION! Sphere %d at (%d, %d, %d)", 
+                   $time, i, cdu_result_i[i].sphere_idx, 
+                   cdu_result_i[i].cx, cdu_result_i[i].cy, cdu_result_i[i].cz);
+          // synopsys translate_on
         end
       end
+    end
+  end
+
+  // --- started_processing_q ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      started_processing_q <= 1'b0;
+    end else if (batch_start_i) begin
+      started_processing_q <= 1'b0;
+    end else if (!all_tasks_sent_i) begin
+      started_processing_q <= 1'b1;
     end
   end
 

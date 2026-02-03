@@ -70,7 +70,7 @@ package scopu_pkg;
   localparam int QUU_UPDATE_Q_DEPTH = 4;
   localparam int CHT_NUM_BANKS = 8;
   localparam int CHT_BANK_DEPTH = 512;
-  localparam int DEM_DEPTH_PER_CORE = 1024;
+  localparam int DEM_DEPTH_PER_CORE = 2048;
   localparam int DEM_ADDR_W = $clog2(DEM_DEPTH_PER_CORE);
   localparam int OCTREE_DEGREE = 8;
   localparam int FK_INPUT_FIFO_DEPTH = 2;

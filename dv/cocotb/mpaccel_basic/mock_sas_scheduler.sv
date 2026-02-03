@@ -3,6 +3,9 @@
 
 module sas_scheduler
   import sas_pkg::*;
+#(
+  parameter int NUM_CHANNELS = 4
+)
 (
   input logic clk,
   input logic rst_n,
@@ -11,19 +14,19 @@ module sas_scheduler
   input sas_ctrl_reg_t ctrl_reg_i,
 
   // ChannelStatus
-  input logic [SAS_NUM_PHYSICAL_CORES-1:0] channel_busy_i,
-  input logic [SAS_NUM_PHYSICAL_CORES-1:0] channel_done_i,
+  input logic [NUM_CHANNELS-1:0] channel_busy_i,
+  input logic [NUM_CHANNELS-1:0] channel_done_i,
 
   // This input must match the RTL definition (Packed Array)
-  input sas_channel_ctx_t [SAS_NUM_PHYSICAL_CORES-1:0] channel_ctx_i,
+  input sas_channel_ctx_t [NUM_CHANNELS-1:0] channel_ctx_i,
 
   // Metadata RAM Interface
   output logic               [SAS_MOTION_IDX_W-1:0] mem_addr_o,
   input  sas_motion_config_t                        mem_data_i,
 
   // Channel Control Outputs
-  output logic               [SAS_NUM_PHYSICAL_CORES-1:0] channel_start_o,
-  output sas_motion_config_t                              channel_config_o,
+  output logic               [NUM_CHANNELS-1:0] channel_start_o,
+  output sas_motion_config_t                    channel_config_o,
 
   // System Status Outputs
   output logic        sys_busy_o,
@@ -31,7 +34,7 @@ module sas_scheduler
   output logic [15:0] collision_bitmap_o,
   output logic [31:0] motion_status_array_o,
 
-  input logic [SAS_NUM_PHYSICAL_CORES-1:0] core_collision_i
+  input logic [NUM_CHANNELS-1:0] core_collision_i
 );
 
   // Minimal logic: Do nothing, just drive outputs to 0

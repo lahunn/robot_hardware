@@ -2,10 +2,6 @@
 // =============================================================================
 // File: dispatcher_unit.sv
 // Description: Dispatcher Top Level - Task routing and load balancing
-//              - Modified for Double Predictor Architecture (Active Channel Input)
-//              - DOES NOT contain Queues anymore (Queues are in Prediction Subsystem).
-//              - Uses Read-Interface to pull tasks from Active Channel.
-//              - Uses Skid Buffer Architecture for robust back-pressure handling.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -18,8 +14,8 @@ module dispatcher_unit
   input logic soft_rst_n_i,
 
   // Control from Global CSR / Status
-  input  logic all_preds_done_i, // From Prediction Subsystem (Active Idle)
-  input  logic predictor_idle_i, // (Redundant if all_preds_done_i covers it)
+  input  logic all_preds_done_i,  // From Prediction Subsystem (Active Idle)
+  // input  logic predictor_idle_i,  // (Redundant if all_preds_done_i covers it)
   output logic idle_o,
 
   // Queue Read Interfaces (From Prediction Subsystem Active Channel)
@@ -30,7 +26,7 @@ module dispatcher_unit
 
   // Q_NONCOLL
   input  logic      q_noncoll_empty_i,
-  input  logic      q_noncoll_prog_full_i, // unused
+  // input  logic      q_noncoll_prog_full_i,  // unused
   input  cdu_task_t q_noncoll_rdata_i,
   output logic      q_noncoll_re_o,
 
