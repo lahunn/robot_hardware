@@ -20,6 +20,9 @@ module sas_interpolator_channel
   input  logic               core_ready_i,
   output joint_angles_t      core_data_o,
   
+  input  logic               scopu_done_i,
+  input  logic               scopu_coll_i,
+
   // Context feedback
   output sas_channel_ctx_t   ctx_o,
   
