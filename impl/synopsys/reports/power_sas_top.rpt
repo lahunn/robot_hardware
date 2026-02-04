@@ -8,7 +8,7 @@ Report : power
         -analysis_effort low
 Design : sas_top
 Version: T-2022.03-SP2
-Date   : Wed Jan 28 12:07:41 2026
+Date   : Sat Jan 31 00:52:21 2026
 ****************************************
 
 
@@ -39,12 +39,12 @@ Attributes
 i - Including register clock pin internal power
 
 
-  Cell Internal Power  =  15.4824 mW   (97%)
-  Net Switching Power  = 459.3803 uW    (3%)
+  Cell Internal Power  =  44.3415 mW   (98%)
+  Net Switching Power  = 802.6017 uW    (2%)
                          ---------
-Total Dynamic Power    =  15.9418 mW  (100%)
+Total Dynamic Power    =  45.1441 mW  (100%)
 
-Cell Leakage Power     = 564.0665 uW
+Cell Leakage Power     = 565.0044 uW
 
 Information: report_power power group summary does not include estimated clock tree power. (PWR-789)
 
@@ -56,8 +56,8 @@ memory             0.0000            0.0000            0.0000            0.0000 
 black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
 clock_network      0.0000            0.0000            0.0000            0.0000  (   0.00%)  i
 register           0.0000            0.0000            0.0000            0.0000  (   0.00%)
-sequential     1.5413e+04           57.2919        4.1688e+05        1.5887e+04  (  96.25%)
-combinational     69.9536          402.0880        1.4719e+05          619.2269  (   3.75%)
+sequential     4.4233e+04           57.3008        4.1661e+05        4.4707e+04  (  97.81%)
+combinational    108.4880          745.2991        1.4840e+05        1.0022e+03  (   2.19%)
 --------------------------------------------------------------------------------------------------
-Total          1.5483e+04 uW       459.3799 uW     5.6407e+05 nW     1.6506e+04 uW
+Total          4.4342e+04 uW       802.5999 uW     5.6500e+05 nW     4.5710e+04 uW
 1

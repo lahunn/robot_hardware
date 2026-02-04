@@ -8,7 +8,7 @@ Report : power
         -analysis_effort low
 Design : mpaccel_axi_wrapper
 Version: T-2022.03-SP2
-Date   : Wed Jan 28 12:07:41 2026
+Date   : Sat Jan 31 00:52:21 2026
 ****************************************
 
 
@@ -39,12 +39,12 @@ Attributes
 i - Including register clock pin internal power
 
 
-  Cell Internal Power  =  47.8594 uW   (90%)
-  Net Switching Power  =   5.3039 uW   (10%)
+  Cell Internal Power  =  47.8122 uW   (90%)
+  Net Switching Power  =   5.2337 uW   (10%)
                          ---------
-Total Dynamic Power    =  53.1633 uW  (100%)
+Total Dynamic Power    =  53.0458 uW  (100%)
 
-Cell Leakage Power     =  10.9605 uW
+Cell Leakage Power     =  10.9380 uW
 
 Information: report_power power group summary does not include estimated clock tree power. (PWR-789)
 
@@ -56,8 +56,8 @@ memory             0.0000            0.0000            0.0000            0.0000 
 black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
 clock_network      0.0000            0.0000            0.0000            0.0000  (   0.00%)  i
 register           0.0000            0.0000            0.0000            0.0000  (   0.00%)
-sequential        44.0419            2.8651        8.1191e+03           55.0261  (  85.81%)
-combinational      3.8175            2.4388        2.8414e+03            9.0977  (  14.19%)
+sequential        44.2517            2.8877        8.1185e+03           55.2580  (  86.36%)
+combinational      3.5604            2.3459        2.8194e+03            8.7258  (  13.64%)
 --------------------------------------------------------------------------------------------------
-Total             47.8594 uW         5.3039 uW     1.0961e+04 nW        64.1238 uW
+Total             47.8121 uW         5.2337 uW     1.0938e+04 nW        63.9838 uW
 1

@@ -9,12 +9,12 @@ set LIB_DIR               [file normalize "../../../lib/freepdk-45nm"]
 set SRAM_DIR              [file normalize "../../../gen_sram/generated_sram"]
 
 # Set Search Path
-set search_path ". ../scripts ../constraints $LIB_DIR $SRAM_DIR/sram_512x8 $SRAM_DIR/sram_256x24 $search_path"
+set search_path ". ../scripts ../constraints $LIB_DIR $SRAM_DIR/sram_512x8 $SRAM_DIR/sram_256x24 $SRAM_DIR/sram_1024x32 $search_path"
 
 # Library Settings
 set TARGET_LIBRARY_FILES  "stdcells.db"
 # SRAM Libraries (Compiled DBs)
-set SRAM_LIBS             "sram_512x8_TT_1p0V_25C.db sram_256x24_TT_1p0V_25C.db"
+set SRAM_LIBS             "sram_512x8_TT_1p0V_25C.db sram_256x24_TT_1p0V_25C.db sram_1024x32_TT_1p0V_25C.db"
 set LINK_LIBRARY_FILES    "* $TARGET_LIBRARY_FILES $SRAM_LIBS"
 
 # Design Hierarchy

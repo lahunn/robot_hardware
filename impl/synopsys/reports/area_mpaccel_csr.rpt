@@ -3,7 +3,7 @@
 Report : area
 Design : mpaccel_csr
 Version: T-2022.03-SP2
-Date   : Wed Jan 28 12:07:42 2026
+Date   : Sat Jan 31 00:52:21 2026
 ****************************************
 
 Information: Updating design information... (UID-85)
@@ -12,20 +12,20 @@ Library(s) Used:
     NangateOpenCellLibrary (File: /home/icvm/project/s_copu_project/lib/freepdk-45nm/stdcells.db)
 
 Number of ports:                          168
-Number of nets:                           221
-Number of cells:                          120
-Number of combinational cells:             85
+Number of nets:                           223
+Number of cells:                          122
+Number of combinational cells:             87
 Number of sequential cells:                33
 Number of macros/black boxes:               0
-Number of buf/inv:                         33
+Number of buf/inv:                         35
 Number of references:                      14
 
-Combinational area:                 91.238001
-Buf/Inv area:                       18.088000
+Combinational area:                 92.834001
+Buf/Inv area:                       19.684000
 Noncombinational area:             174.230006
 Macro/Black Box area:                0.000000
 Net Interconnect area:      undefined  (Wire load has zero net area)
 
-Total cell area:                   265.468007
+Total cell area:                   267.064007
 Total area:                 undefined
 1

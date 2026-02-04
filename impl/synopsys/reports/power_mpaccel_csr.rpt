@@ -8,7 +8,7 @@ Report : power
         -analysis_effort low
 Design : mpaccel_csr
 Version: T-2022.03-SP2
-Date   : Wed Jan 28 12:07:42 2026
+Date   : Sat Jan 31 00:52:21 2026
 ****************************************
 
 
@@ -39,12 +39,12 @@ Attributes
 i - Including register clock pin internal power
 
 
-  Cell Internal Power  =  18.4903 uW   (97%)
-  Net Switching Power  = 599.8709 nW    (3%)
+  Cell Internal Power  =  15.2903 uW   (74%)
+  Net Switching Power  =   5.3272 uW   (26%)
                          ---------
-Total Dynamic Power    =  19.0902 uW  (100%)
+Total Dynamic Power    =  20.6175 uW  (100%)
 
-Cell Leakage Power     =   4.5535 uW
+Cell Leakage Power     =   4.5760 uW
 
 Information: report_power power group summary does not include estimated clock tree power. (PWR-789)
 
@@ -56,8 +56,8 @@ memory             0.0000            0.0000            0.0000            0.0000 
 black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
 clock_network      0.0000            0.0000            0.0000            0.0000  (   0.00%)  i
 register           0.0000            0.0000            0.0000            0.0000  (   0.00%)
-sequential        17.9546        5.7077e-04        2.6785e+03           20.6336  (  87.27%)
-combinational      0.5357            0.5993        1.8751e+03            3.0101  (  12.73%)
+sequential        14.2815        5.7063e-04        2.6785e+03           16.9606  (  67.32%)
+combinational      1.0087            5.3266        1.8975e+03            8.2329  (  32.68%)
 --------------------------------------------------------------------------------------------------
-Total             18.4903 uW         0.5999 uW     4.5535e+03 nW        23.6437 uW
+Total             15.2903 uW         5.3272 uW     4.5760e+03 nW        25.1935 uW
 1

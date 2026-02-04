@@ -42,6 +42,16 @@ module sram_sp #(
                 .dout0(dout)
             );
         end
+        else if (DATA_WIDTH == 32 && DEPTH == 1024) begin : gen_macro_1024x32
+            sram_1024x32 u_macro (
+                .clk0 (clk),
+                .csb0 (ce_n),
+                .web0 (we_n),
+                .addr0(addr),
+                .din0 (din),
+                .dout0(dout)
+            );
+        end
         else begin : gen_behavioral
             // Fallback if no macro matches (including 16x256 and 16x224 which are better as regs)
             logic [DATA_WIDTH-1:0] mem [DEPTH];
