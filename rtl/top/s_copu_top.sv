@@ -83,14 +83,12 @@ module s_copu_top
   logic        [PARALLELISM-1:0][8:0] active_addr;
   logic        [PARALLELISM-1:0]      active_grant;
   logic        [PARALLELISM-1:0][7:0] active_rdata;
-  logic                               active_stall;
 
   logic        [PARALLELISM-1:0]      shadow_req;
   logic        [PARALLELISM-1:0][2:0] shadow_bank;
   logic        [PARALLELISM-1:0][8:0] shadow_addr;
   logic        [PARALLELISM-1:0]      shadow_grant;
   logic        [PARALLELISM-1:0][7:0] shadow_rdata;
-  logic                               shadow_stall;
 
   // Batch Control
   logic                               batch_running;
@@ -192,14 +190,12 @@ module s_copu_top
     .active_addr_o         (active_addr),
     .active_grant_i        (active_grant),
     .active_rdata_i        (active_rdata),
-    .active_stall_i        (active_stall),
     
     .shadow_req_o          (shadow_req),
     .shadow_bank_o         (shadow_bank),
     .shadow_addr_o         (shadow_addr),
     .shadow_grant_i        (shadow_grant),
     .shadow_rdata_i        (shadow_rdata),
-    .shadow_stall_i        (shadow_stall),
     
     // Config
     .cfg_we_i              (cfg_en && cfg_write_en && (cfg_addr[15:12] == ADDR_BASE_SGU)),
@@ -231,15 +227,13 @@ module s_copu_top
     .active_addr_i   (active_addr),
     .active_grant_o  (active_grant),
     .active_rdata_o  (active_rdata),
-    .active_stall_o  (active_stall),
     
     // Port 3: Shadow CP
     .shadow_req_i    (shadow_req),
     .shadow_bank_i   (shadow_bank),
     .shadow_addr_i   (shadow_addr),
     .shadow_grant_o  (shadow_grant),
-    .shadow_rdata_o  (shadow_rdata),
-    .shadow_stall_o  (shadow_stall)
+    .shadow_rdata_o  (shadow_rdata)
   );
 
   dispatcher_unit u_dispatcher (

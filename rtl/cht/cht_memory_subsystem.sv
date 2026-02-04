@@ -11,16 +11,16 @@
 module cht_memory_subsystem
   import scopu_pkg::*;
 (
-  input  logic                                               clk,
-  input  logic                                               rst_n,
+  input logic clk,
+  input logic rst_n,
 
   // -------------------------------------------------------------------------
   // Port 1: Broadcast Write (Global QUU, Highest Priority, Write-Only)
   // -------------------------------------------------------------------------
-  input  logic                                               broadcast_we_i,
-  input  logic                  [                       2:0] broadcast_bank_i,
-  input  logic                  [$clog2(CHT_BANK_DEPTH)-1:0] broadcast_addr_i,
-  input  logic                  [                       7:0] broadcast_data_i,
+  input logic                              broadcast_we_i,
+  input logic [                       2:0] broadcast_bank_i,
+  input logic [$clog2(CHT_BANK_DEPTH)-1:0] broadcast_addr_i,
+  input logic [                       7:0] broadcast_data_i,
 
   // -------------------------------------------------------------------------
   // Port 2: Active CP (Read Only, High Priority)
@@ -30,7 +30,6 @@ module cht_memory_subsystem
   input  logic [PARALLELISM-1:0][$clog2(CHT_BANK_DEPTH)-1:0] active_addr_i,
   output logic                  [           PARALLELISM-1:0] active_grant_o,
   output logic [PARALLELISM-1:0][                       7:0] active_rdata_o,
-  output logic                                               active_stall_o,
 
   // -------------------------------------------------------------------------
   // Port 3: Shadow CP (Read Only, Low Priority)
@@ -39,8 +38,7 @@ module cht_memory_subsystem
   input  logic [PARALLELISM-1:0][                       2:0] shadow_bank_i,
   input  logic [PARALLELISM-1:0][$clog2(CHT_BANK_DEPTH)-1:0] shadow_addr_i,
   output logic                  [           PARALLELISM-1:0] shadow_grant_o,
-  output logic [PARALLELISM-1:0][                       7:0] shadow_rdata_o,
-  output logic                                               shadow_stall_o
+  output logic [PARALLELISM-1:0][                       7:0] shadow_rdata_o
 );
 
   // =========================================================================
@@ -62,10 +60,10 @@ module cht_memory_subsystem
 
   always_comb begin
     // Default values
-    bank_en    = '0;
-    bank_we    = '0;
-    bank_addr  = '{default: '0};
-    bank_wdata = '{default: 8'd0};
+    bank_en        = '0;
+    bank_we        = '0;
+    bank_addr      = '{default: '0};
+    bank_wdata     = '{default: 8'd0};
 
     active_grant_o = '0;
     shadow_grant_o = '0;
@@ -84,7 +82,7 @@ module cht_memory_subsystem
         // Check if bank is free
         if (!bank_en[active_bank_i[l]]) begin
           bank_en[active_bank_i[l]]   = 1'b1;
-          bank_we[active_bank_i[l]]   = 1'b0; // Read Only
+          bank_we[active_bank_i[l]]   = 1'b0;  // Read Only
           bank_addr[active_bank_i[l]] = active_addr_i[l];
           active_grant_o[l]           = 1'b1;
         end
@@ -97,20 +95,12 @@ module cht_memory_subsystem
         // Check if bank is free
         if (!bank_en[shadow_bank_i[l]]) begin
           bank_en[shadow_bank_i[l]]   = 1'b1;
-          bank_we[shadow_bank_i[l]]   = 1'b0; // Read Only
+          bank_we[shadow_bank_i[l]]   = 1'b0;  // Read Only
           bank_addr[shadow_bank_i[l]] = shadow_addr_i[l];
           shadow_grant_o[l]           = 1'b1;
         end
       end
     end
-  end
-
-  // =========================================================================
-  // Stall Generation
-  // =========================================================================
-  always_comb begin
-    active_stall_o = |(active_req_i & ~active_grant_o);
-    shadow_stall_o = |(shadow_req_i & ~shadow_grant_o);
   end
 
   // =========================================================================

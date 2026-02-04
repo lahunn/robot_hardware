@@ -44,7 +44,6 @@ module prediction_subsystem
   output logic [PARALLELISM-1:0][            8:0] active_addr_o,
   input  logic                  [PARALLELISM-1:0] active_grant_i,
   input  logic [PARALLELISM-1:0][            7:0] active_rdata_i,
-  input  logic                                    active_stall_i,
 
   // Channel 1 Port (Low Prio if Shadow)
   output logic                  [PARALLELISM-1:0] shadow_req_o,
@@ -52,7 +51,6 @@ module prediction_subsystem
   output logic [PARALLELISM-1:0][            8:0] shadow_addr_o,
   input  logic                  [PARALLELISM-1:0] shadow_grant_i,
   input  logic [PARALLELISM-1:0][            7:0] shadow_rdata_i,
-  input  logic                                    shadow_stall_i,
 
   // -------------------------------------------------------------------------
   // 4. Configuration (SGU)
@@ -127,8 +125,8 @@ module prediction_subsystem
   } arb_state_t;
 
   arb_state_t arb_state, arb_state_next;
-  logic active_idx;  // 0 or 1
-
+  logic      active_idx;  // 0 or 1
+  cdu_task_t asym_rdata;
 
 
   // =========================================================================
@@ -202,8 +200,7 @@ module prediction_subsystem
       );
 
       // Q_NONCOLL
-      logic      asym_rvalid;
-      cdu_task_t asym_rdata;
+
 
       sram_asymmetric_fifo #(
         .INPUT_WIDTH(PARALLELISM),
@@ -220,7 +217,7 @@ module prediction_subsystem
         .re_i       (q_noncoll_re[k]),
         .rdata_o    (asym_rdata),
         .empty_o    (q_noncoll_empty[k]),
-        .rvalid_o   (asym_rvalid)
+        .rvalid_o   ()
       );
 
       assign q_noncoll_rdata[k] = asym_rdata;

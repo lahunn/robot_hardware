@@ -114,7 +114,7 @@ module local_geom_sram
     .DEPTH     (DEPTH)
   ) u_geom_mem (
     .clk (clk),
-    .ce_n(1'b0),
+    .ce_n(~(sram_we | read_req_i)),
     .we_n(~sram_we),
     .addr(sram_we ? sram_wr_addr : abs_row_addr),
     .din (asm_buf),
