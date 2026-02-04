@@ -64,6 +64,10 @@ async def test_cdu_cluster_direct(dut):
     # 2. Config Phase
     dut._log.info("Generating Octree Map...")
     
+    # Detect DEM configuration from hardware signals
+    dem_large = (len(dut.cfg_addr_i) == 10)
+    dut._log.info(f"Detected dem_large = {dem_large} (ADDR_W={len(dut.cfg_addr_i)})")
+
     # Define explicit obstacles to match expected test behavior
     # Format: (center_tuple, half_extents_tuple)
     # Core 0: (0.4, 0.4, -0.4) -> Collision
@@ -73,7 +77,7 @@ async def test_cdu_cluster_direct(dut):
         ((-0.45, -0.45, 0.45), (0.1, 0.1, 0.1))    # For Core 2 collision
     ]
     
-    octree_hex_strings = generate_octree_data(example_obstacles)
+    octree_hex_strings = generate_octree_data(example_obstacles, dem_large=dem_large)
     
     # Convert hex strings to integers
     octree_data = [int(x, 16) for x in octree_hex_strings]

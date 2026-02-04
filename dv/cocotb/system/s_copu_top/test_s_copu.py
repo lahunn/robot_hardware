@@ -192,11 +192,18 @@ async def setup_system(dut):
 
     # Config Hardware
     dut._log.info("Configuring Hardware...")
+    
+    # Detect DEM configuration
+    dem_addr_w = len(dut.u_cdu_cluster.cfg_addr_i)
+    
+    dem_large = (dem_addr_w == 10)
+    dut._log.info(f"Detected dem_large = {dem_large} (ADDR_W={dem_addr_w})")
+
     obstacles = [([0.4, 0.4, 0.4], [0.1, 0.1, 0.1]), ([0.5, 0.0, 0.4], [0.1, 0.1, 0.1])]
     gt_voxels = get_occupied_voxels(obstacles)
 
     # Generate octree from the SAME obstacles
-    octree_data = generate_octree_data(obstacles)
+    octree_data = generate_octree_data(obstacles, dem_large=dem_large)
     await configure_dem(bus, REG_OCTREE_BASE, octree_data)
 
     # Configure SGU

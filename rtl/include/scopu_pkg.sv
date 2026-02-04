@@ -5,6 +5,7 @@
 // =============================================================================
 
 `timescale 1ns / 1ps
+`define DEM_LARGE
 
 package scopu_pkg;
 
@@ -19,9 +20,9 @@ package scopu_pkg;
   // 2. Global Parameters
   // -------------------------------------------------------------------------
   localparam int PARALLELISM = 4;  // P lanes
-  localparam int NUM_PRED_CHANNELS = 2; // Double Predictor
+  localparam int NUM_PRED_CHANNELS = 2;  // Double Predictor
   localparam int NUM_CDUS = 4;  // Number of CDU cores per S-COPU instance (Total 16 in system)
-  localparam int NUM_SCOPU_CORES = 4; // Number of S-COPU instances in MPAccel
+  localparam int NUM_SCOPU_CORES = 4;  // Number of S-COPU instances in MPAccel
 
   localparam int MAX_SPHERES = 64;
   localparam int MAX_LINKS = 16;
@@ -70,7 +71,11 @@ package scopu_pkg;
   localparam int QUU_UPDATE_Q_DEPTH = 4;
   localparam int CHT_NUM_BANKS = 8;
   localparam int CHT_BANK_DEPTH = 512;
-  localparam int DEM_DEPTH_PER_CORE = 2048;
+`ifdef DEM_LARGE
+  localparam int DEM_DEPTH_PER_CORE = 1024;
+`else
+  localparam int DEM_DEPTH_PER_CORE = 256;
+`endif
   localparam int DEM_ADDR_W = $clog2(DEM_DEPTH_PER_CORE);
   localparam int OCTREE_DEGREE = 8;
   localparam int FK_INPUT_FIFO_DEPTH = 2;
@@ -185,7 +190,9 @@ package scopu_pkg;
 
   typedef struct packed {
     logic [15:0]              child_status;
+`ifdef DEM_LARGE
     logic [16-DEM_ADDR_W-1:0] _padding;
+`endif
     logic [DEM_ADDR_W-1:0]    child_base_idx;
   } octree_node_t;
 
