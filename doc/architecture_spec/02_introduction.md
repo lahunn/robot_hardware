@@ -8,11 +8,11 @@
 - **架构失配**: 传统的通用处理器 (CPU) 在处理这种海量、随机且非结构化的几何数据时，面临严重的缓存失效 (Cache Miss) 和分支预测失败 (Branch Misprediction) 问题。
 - **能效挑战**: 现有的 GPU 加速方案虽然吞吐量高，但功耗巨大且延迟（Latency）不可控，难以满足嵌入式机器人的实时性与能效要求。
 
-## 2.2 Solution: MPAccel (解决方案)
+## 2.2 Solution: S_MPA (解决方案)
 
-**MPAccel** 是一款专为机器人运动规划设计的 **领域专用架构 (DSA) 加速器**。它采用分层架构，结合了智能调度与专用计算流水线。
+**S_MPA** 是一款专为机器人运动规划设计的 **领域专用架构 (DSA) 加速器**。它采用分层架构，结合了智能调度与专用计算流水线。
 
-MPAccel 的核心组成：
+S_MPA 的核心组成：
 
 1.  **SAS (Spatially Aware Scheduler)**: 利用运动连续性进行任务调度和粗步长预检，最大化计算资源的利用率。
 2.  **S-COPU Kernel Array**: 专用的几何计算核心阵列（默认 4 核），采用 MIMD 架构和近似计算优化（Q2.14 定点数），提供极高的能效比。
@@ -24,14 +24,14 @@ MPAccel 的核心组成：
 
 ## 2.3 High-Level Architecture (顶层架构概览)
 
-MPAccel 作为一个 AXI 从设备挂载于系统总线上，内部包含两个主要子系统：
+S_MPA 作为一个 AXI 从设备挂载于系统总线上，内部包含两个主要子系统：
 
 1.  **Scheduler (SAS)**:
     -   负责接收上位机的 Motion 任务 (Metadata)。
     -   执行多运动粗步长调度 (MCSP)。
     -   生成 Pose 序列并分发给下游的 S-COPU 计算阵列。
 2.  **Kernel Array (S-COPU Instances)**:
-    -   MPAccel 包含 $N$ 个（默认 N=4）并行的 S-COPU 计算核心实例。
+    -   S_MPA 包含 $N$ 个（默认 N=4）并行的 S-COPU 计算核心实例。
     -   每个 S-COPU 实例内部包含：
         -   **Prediction Subsystem (Double-Buffered)**: 集成了 SGU、Predictor 和 Queues 的双通道预测单元。负责几何生成、碰撞预测和任务预取，采用 Ping-Pong 机制掩盖延迟。
         -   **Dispatcher**: 任务分发与负载均衡。

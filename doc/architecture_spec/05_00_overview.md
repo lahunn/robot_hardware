@@ -1,9 +1,9 @@
 # 5. Module Micro-architecture (子模块微架构详解)
 
-MPAccel 的微架构在逻辑上划分为两个主要层级：
+S_MPA 的微架构 in 逻辑上划分为两个主要层级：
 
 1.  **SAS (Spatially Aware Scheduler)**: 顶层调度器，负责多运动任务的管理与粗粒度分发。
-2.  **S-COPU Array (S-COPU Instances)**: 具体的几何计算核心阵列。MPAccel 集成了 $N$ 个（默认为 4，最大支持 16）并行的 S-COPU 实例。
+2.  **S-COPU Array (S-COPU Instances)**: 具体的几何计算核心阵列。S_MPA 集成了 $N$ 个（默认为 4，最大支持 16）并行的 S-COPU 实例。
 
 **每个 S-COPU 实例**内部包含独立的完整流水线：
 -   **Prediction Subsystem**: 双通道预测前端。

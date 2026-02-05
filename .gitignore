@@ -36,4 +36,7 @@ verdiLog/*
 .aider*
 dv/cocotb/*/dump.vcd
 dv/cocotb/*/*/dump.vcd
-impl/synopsys/reports/area_mpaccel_csr.rpt
+impl/synopsys/reports/*.rpt
+impl/synopsys/reports/*.csv
+impl/synopsys/logs/*.log
+impl/synopsys/reports/*.log

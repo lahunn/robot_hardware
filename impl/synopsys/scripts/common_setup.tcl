@@ -45,14 +45,16 @@ set RTL_FILES [list \
     "$RTL_PATH/sgu/sphere_gen_top.sv" \
     "$RTL_PATH/predictor/spatial_hasher.sv" \
     "$RTL_PATH/predictor/prediction_logic.sv" \
-    "$RTL_PATH/predictor/predictor_subsystem.sv" \
+    "$RTL_PATH/predictor/predictor_core.sv" \
+    "$RTL_PATH/predictor/prediction_subsystem.sv" \
     "$RTL_PATH/dispatcher/dispatcher_unit.sv" \
-    "$RTL_PATH/quu/quu.sv" \
+    "$RTL_PATH/quu/quu_node_adapter.sv" \
+    "$RTL_PATH/quu/global_quu.sv" \
     "$RTL_PATH/cdu/intersection_unit.sv" \
     "$RTL_PATH/cdu/env_memory_wrapper.sv" \
     "$RTL_PATH/cdu/cdu_core.sv" \
     "$RTL_PATH/cdu/cdu_cluster_top.sv" \
-    "$RTL_PATH/top/cht_memory_controller.sv" \
+    "$RTL_PATH/cht/cht_memory_subsystem.sv" \
     "$RTL_PATH/top/mpaccel_csr.sv" \
     "$RTL_PATH/top/result_collector.sv" \
     "$RTL_PATH/top/s_copu_top.sv" \

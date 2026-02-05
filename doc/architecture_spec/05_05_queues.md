@@ -8,7 +8,7 @@
 
 这是一个非常明智的简化决策。
 
-参考 *Energy-Efficient Realtime Motion Planning* (MPAccel) 采用 **Distributed Environment Memory (分布式环境存储)** 架构——即每个 CDU（或 CDU 组）拥有自己专属的环境 SRAM 副本，可以带来两个巨大的硬件红利：
+参考 *Energy-Efficient Realtime Motion Planning* (S_MPA) 采用 **Distributed Environment Memory (分布式环境存储)** 架构——即每个 CDU（或 CDU 组）拥有自己专属的环境 SRAM 副本，可以带来两个巨大的硬件红利：
 
 1. **带宽卸载**: 彻底消除了 CDU 运行时对全局环境内存的争抢，消除了访存瓶颈。
 2. **任务包瘦身**: 既然环境就在 CDU 手边，任务包就不再需要携带 32-bit 的庞大指针。
@@ -197,6 +197,10 @@
   - **Path B (Safe)**: `CP_Stall = (CP_Has_Safe_Task && Q_NONCOLL_Full)`
   - **Aggregation**: `Ready_to_SGU = !(Path_A_Stall || Path_B_Stall)`
 - **读取侧 (Arbitration)**:
-  - **Priority 1**: `!empty_coll_o` $\rightarrow$ Read `Q_COLL` (1 Task) $ightarrow$ Dispatch to 1 Core.
-  - **Priority 2**: `!empty_noncoll_o` $ightarrow$ Read `Q_NONCOLL` (4 Tasks) $ightarrow$ Dispatch to N Cores (based on mask).
-  - **Idle**: Both queues empty $ightarrow$ Do nothing.
+  - **Priority 1**: `!empty_coll_o` $\rightarrow$ Read `Q_COLL` (1 Task) $
+ightarrow$ Dispatch to 1 Core.
+  - **Priority 2**: `!empty_noncoll_o` $
+ightarrow$ Read `Q_NONCOLL` (4 Tasks) $
+ightarrow$ Dispatch to N Cores (based on mask).
+  - **Idle**: Both queues empty $
+ightarrow$ Do nothing.

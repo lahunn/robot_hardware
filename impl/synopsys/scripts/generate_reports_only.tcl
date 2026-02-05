@@ -29,9 +29,11 @@ set sub_modules [list \
     "mpaccel_csr" \
     "sphere_gen_top" \
     "predictor_subsystem" \
-    "cht_memory_controller" \
+    "cht_memory_subsystem" \
     "dispatcher_unit" \
     "cdu_cluster_top" \
+    "global_quu" \
+    "quu_node_adapter" \
     "quu" \
     "result_collector" \
 ]

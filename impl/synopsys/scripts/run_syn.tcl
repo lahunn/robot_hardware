@@ -7,6 +7,7 @@ source -echo -verbose ../scripts/dc_setup.tcl
 set srams {
     "sram_512x8" "sram_512x8_TT_1p0V_25C"
     "sram_256x24" "sram_256x24_TT_1p0V_25C"
+    "sram_1024x32" "sram_1024x32_TT_1p0V_25C"
 }
 
 foreach {sram_name lib_name} $srams {
@@ -58,6 +59,14 @@ set sub_modules [list \
     "s_copu_top" \
     "mpaccel_axi_wrapper" \
     "mpaccel_csr" \
+    "sphere_gen_top" \
+    "predictor_subsystem" \
+    "cht_memory_subsystem" \
+    "dispatcher_unit" \
+    "cdu_cluster_top" \
+    "global_quu" \
+    "quu_node_adapter" \
+    "result_collector" \
 ]
 
 foreach mod $sub_modules {
