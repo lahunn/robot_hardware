@@ -55,6 +55,19 @@ module sram_sdp #(
                 .dout1 (dout)
             );
         end
+        else if (DATA_WIDTH == 8 && DEPTH == 512) begin : gen_macro_512x8
+            sram_512x8 u_macro (
+                .clk0  (clk),
+                .csb0  (we_n),
+                .web0  (we_n),
+                .addr0 (waddr),
+                .din0  (din),
+                .clk1  (clk),
+                .csb1  (re_n),
+                .addr1 (raddr),
+                .dout1 (dout)
+            );
+        end
         else begin : gen_behavioral
             logic [DATA_WIDTH-1:0] mem [DEPTH];
             logic [DATA_WIDTH-1:0] dout_reg;

@@ -10,9 +10,9 @@ num_words = 512
 tech_name = "freepdk45"
 
 # --- Ports (1RW) ---
-num_rw_ports = 1
-num_r_ports = 0
-num_w_ports = 0
+num_rw_ports = 0
+num_r_ports = 1
+num_w_ports = 1
 
 # --- Output ---
 output_path = "generated_sram/sram_512x8"

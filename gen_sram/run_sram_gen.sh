@@ -22,10 +22,10 @@ mkdir -p generated_sram/sram_16x224
 mkdir -p generated_sram/sram_1024x112
 
 # 3. Run Generator for CHT (512x8)
-# echo "=========================================="
-# echo "Generating CHT SRAM (512x8)..."
-# echo "=========================================="
-# python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_cht.py
+echo "=========================================="
+echo "Generating CHT SRAM (512x8)..."
+echo "=========================================="
+python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_cht.py
 
 # 4. Run Generator for DEM (256x24)
 # echo ""
@@ -62,7 +62,7 @@ mkdir -p generated_sram/sram_1024x112
 # echo "=========================================="
 # echo "Generating SAS SRAM (1024x112)..."
 # echo "=========================================="
-python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_sas.py
+# python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_sas.py
 
 echo ""
 echo "=========================================="

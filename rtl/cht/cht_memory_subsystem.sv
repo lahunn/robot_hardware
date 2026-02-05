@@ -44,10 +44,12 @@ module cht_memory_subsystem
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  logic [CHT_NUM_BANKS-1:0]                             bank_en;
-  logic [CHT_NUM_BANKS-1:0]                             bank_we;
-  logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_addr;
-  logic [CHT_NUM_BANKS-1:0][                       7:0] bank_wdata;
+  logic [CHT_NUM_BANKS-1:0]                             bank_wr_en_n;
+  logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_wr_addr;
+  logic [CHT_NUM_BANKS-1:0][                       7:0] bank_wr_data;
+
+  logic [CHT_NUM_BANKS-1:0]                             bank_rd_en_n;
+  logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_rd_addr;
   logic [CHT_NUM_BANKS-1:0][                       7:0] bank_rdata;
 
   // Latched Bank Selections for Read Data Muxing
@@ -58,46 +60,48 @@ module cht_memory_subsystem
   // Bank Arbitration Logic
   // =========================================================================
 
+  // --- Write Port Arbitration (Broadcast Write - QUU) ---
+  // Highest priority for updates, but now independent from reads.
   always_comb begin
-    // Default values
-    bank_en        = '0;
-    bank_we        = '0;
-    bank_addr      = '{default: '0};
-    bank_wdata     = '{default: 8'd0};
+    bank_wr_en_n = '{default: 1'b1};
+    bank_wr_addr = '{default: '0};
+    bank_wr_data = '{default: 8'd0};
 
+    if (broadcast_we_i) begin
+      bank_wr_en_n[broadcast_bank_i] = 1'b0;
+      bank_wr_addr[broadcast_bank_i] = broadcast_addr_i;
+      bank_wr_data[broadcast_bank_i] = broadcast_data_i;
+    end
+  end
+
+  // --- Read Port Arbitration (Active CP & Shadow CP) ---
+  // Multiple lanes may conflict on banks; Active CP has priority over Shadow CP.
+  always_comb begin
+    bank_rd_en_n   = '{default: 1'b1};
+    bank_rd_addr   = '{default: '0};
     active_grant_o = '0;
     shadow_grant_o = '0;
 
-    // 1. Process Broadcast Write (Highest Priority)
-    if (broadcast_we_i) begin
-      bank_en[broadcast_bank_i]    = 1'b1;
-      bank_we[broadcast_bank_i]    = 1'b1;
-      bank_addr[broadcast_bank_i]  = broadcast_addr_i;
-      bank_wdata[broadcast_bank_i] = broadcast_data_i;
-    end
-
-    // 2. Process Active CP Requests (High Priority)
+    // 1. Process Active CP Requests (High Priority)
     for (int l = 0; l < PARALLELISM; l++) begin
       if (active_req_i[l]) begin
-        // Check if bank is free
-        if (!bank_en[active_bank_i[l]]) begin
-          bank_en[active_bank_i[l]]   = 1'b1;
-          bank_we[active_bank_i[l]]   = 1'b0;  // Read Only
-          bank_addr[active_bank_i[l]] = active_addr_i[l];
-          active_grant_o[l]           = 1'b1;
+        // Check if read port for this bank is still available
+        if (bank_rd_en_n[active_bank_i[l]]) begin
+          bank_rd_en_n[active_bank_i[l]] = 1'b0;
+          bank_rd_addr[active_bank_i[l]] = active_addr_i[l];
+          active_grant_o[l]              = 1'b1;
         end
       end
     end
 
-    // 3. Process Shadow CP Requests (Low Priority)
+    // 2. Process Shadow CP Requests (Low Priority)
     for (int l = 0; l < PARALLELISM; l++) begin
       if (shadow_req_i[l]) begin
-        // Check if bank is free
-        if (!bank_en[shadow_bank_i[l]]) begin
-          bank_en[shadow_bank_i[l]]   = 1'b1;
-          bank_we[shadow_bank_i[l]]   = 1'b0;  // Read Only
-          bank_addr[shadow_bank_i[l]] = shadow_addr_i[l];
-          shadow_grant_o[l]           = 1'b1;
+        // Check if read port for this bank is still available
+        if (bank_rd_en_n[shadow_bank_i[l]]) begin
+          bank_rd_en_n[shadow_bank_i[l]] = 1'b0;
+          bank_rd_addr[shadow_bank_i[l]] = shadow_addr_i[l];
+          shadow_grant_o[l]              = 1'b1;
         end
       end
     end
@@ -108,16 +112,17 @@ module cht_memory_subsystem
   // =========================================================================
   generate
     for (genvar i = 0; i < CHT_NUM_BANKS; i++) begin : gen_cht_banks
-      sram_sp #(
+      sram_sdp #(
         .DATA_WIDTH(8),
         .DEPTH     (CHT_BANK_DEPTH)
       ) u_bank (
-        .clk (clk),
-        .ce_n(~bank_en[i]),
-        .we_n(~bank_we[i]),
-        .addr(bank_addr[i]),
-        .din (bank_wdata[i]),
-        .dout(bank_rdata[i])
+        .clk  (clk),
+        .we_n (bank_wr_en_n[i]),
+        .waddr(bank_wr_addr[i]),
+        .din  (bank_wr_data[i]),
+        .re_n (bank_rd_en_n[i]),
+        .raddr(bank_rd_addr[i]),
+        .dout (bank_rdata[i])
       );
     end
   endgenerate
