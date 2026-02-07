@@ -20,7 +20,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.
 from math_utils import (
     float_to_q2_14, float_to_q3_13, matrix_to_rot_id, get_matrix
 )
-from dem_config import configure_dem, load_hex_file
+from dem_config import configure_dem, generate_octree_data
 from llut_config import configure_llut_entry
 from sgu_config import configure_sgu_geom, configure_link_params
 from sas_config import configure_sas_motion
@@ -141,22 +141,18 @@ async def step_config_environment(axi, dut):
     """Scenario 1: Config Octree"""
     # Define an obstacle at [0.5, 0.0, 0.5] with size 0.1
     obs_center = [0.5, 0.0, 0.5]
-    obs_size = [0.1, 0.1, 0.1]
-    obstacles = [(obs_center, obs_size)]
-    # Load existing octree hex file instead of regenerating
-    hex_path = "octree_map.hex"
-    if not os.path.exists(hex_path):
-        # try project-level path
-        candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../", "octree_map.hex"))
-        if os.path.exists(candidate):
-            hex_path = candidate
-
-    octree_data = load_hex_file(hex_path)
-    dut._log.info(f"Loaded Octree Size: {len(octree_data)} words from {hex_path}")
+    # Note: generate_octree_data expects half_ext. 
+    # For a total size of 0.1, half_ext is 0.05.
+    obs_half_ext = [0.05, 0.05, 0.05]
+    obstacles = [(obs_center, obs_half_ext)]
+    
+    # Generate octree data directly based on obstacle configuration
+    octree_data = generate_octree_data(obstacles)
+    dut._log.info(f"Generated Octree Size: {len(octree_data)} nodes.")
 
     await configure_dem(axi, ADDR_OCTREE_BASE, octree_data)
     
-    dut._log.info(f"Loaded {len(octree_data)} octree words.")
+    dut._log.info(f"Configured {len(octree_data)} octree words in hardware.")
     return obstacles
 
 
