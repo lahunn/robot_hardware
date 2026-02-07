@@ -8,7 +8,7 @@ import torch
 import numpy as np
 
 # AXI Master
-from cocotbext.axi import AxiLiteBus, AxiLiteMaster
+from cocotbext.axi import AxiBus, AxiMaster
 
 # Add path for models
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../"))
@@ -57,8 +57,8 @@ async def setup_dut(dut):
     await Timer(100, units="ns")
     dut.rst_n.value = 1
 
-    axi = AxiLiteMaster(
-        AxiLiteBus.from_prefix(dut, "s_axi"),
+    axi = AxiMaster(
+        AxiBus.from_prefix(dut, "s_axi"),
         dut.clk,
         dut.rst_n,
         reset_active_level=False,

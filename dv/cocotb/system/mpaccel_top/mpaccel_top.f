@@ -47,6 +47,6 @@
 ../../../../rtl/sas/sas_top.sv
 
 // MPAccel Top Components
-../../../../rtl/top/mpaccel_axi_wrapper.sv
+../../../../rtl/top/axi_full_slave.sv
 ../../../../rtl/top/mpaccel_csr.sv
 ../../../../rtl/top/mpaccel_top.sv

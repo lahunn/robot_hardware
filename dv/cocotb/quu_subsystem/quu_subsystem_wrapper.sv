@@ -117,15 +117,13 @@ module quu_subsystem_wrapper
         .active_addr_i ({9'd0, verify_addr_i[k]}),
         .active_grant_o(dummy_grant),               // Ignored in verification flow usually, assuming no conflict
         .active_rdata_o(active_rdata),
-        .active_stall_o(),
 
         // Port 3: Shadow (Unused)
         .shadow_req_i  (2'd0),
         .shadow_bank_i ('0),
         .shadow_addr_i ('0),
         .shadow_grant_o(),
-        .shadow_rdata_o(),
-        .shadow_stall_o()
+        .shadow_rdata_o()
       );
 
       assign verify_rdata_o[k] = active_rdata[0];

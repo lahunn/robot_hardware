@@ -17,29 +17,41 @@ module mpaccel_top
   input logic rst_n,
 
   // -------------------------------------------------------------------------
-  // AXI4-Lite Slave Interface (Global 64KB)
+  // AXI4-Full Slave Interface (Global 64KB)
   // -------------------------------------------------------------------------
-  input  logic [15:0] s_axi_awaddr,
-  input  logic        s_axi_awvalid,
-  output logic        s_axi_awready,
+  input  logic [      0:0] s_axi_awid,
+  input  logic [     15:0] s_axi_awaddr,
+  input  logic [      7:0] s_axi_awlen,
+  input  logic [      2:0] s_axi_awsize,
+  input  logic [      1:0] s_axi_awburst,
+  input  logic             s_axi_awvalid,
+  output logic             s_axi_awready,
 
-  input  logic [31:0] s_axi_wdata,
-  input  logic [ 3:0] s_axi_wstrb,
-  input  logic        s_axi_wvalid,
-  output logic        s_axi_wready,
+  input  logic [     31:0] s_axi_wdata,
+  input  logic [      3:0] s_axi_wstrb,
+  input  logic             s_axi_wlast,
+  input  logic             s_axi_wvalid,
+  output logic             s_axi_wready,
 
-  output logic [1:0] s_axi_bresp,
-  output logic       s_axi_bvalid,
-  input  logic       s_axi_bready,
+  output logic [      0:0] s_axi_bid,
+  output logic [      1:0] s_axi_bresp,
+  output logic             s_axi_bvalid,
+  input  logic             s_axi_bready,
 
-  input  logic [15:0] s_axi_araddr,
-  input  logic        s_axi_arvalid,
-  output logic        s_axi_arready,
+  input  logic [      0:0] s_axi_arid,
+  input  logic [     15:0] s_axi_araddr,
+  input  logic [      7:0] s_axi_arlen,
+  input  logic [      2:0] s_axi_arsize,
+  input  logic [      1:0] s_axi_arburst,
+  input  logic             s_axi_arvalid,
+  output logic             s_axi_arready,
 
-  output logic [31:0] s_axi_rdata,
-  output logic [ 1:0] s_axi_rresp,
-  output logic        s_axi_rvalid,
-  input  logic        s_axi_rready,
+  output logic [      0:0] s_axi_rid,
+  output logic [     31:0] s_axi_rdata,
+  output logic [      1:0] s_axi_rresp,
+  output logic             s_axi_rlast,
+  output logic             s_axi_rvalid,
+  input  logic             s_axi_rready,
 
   // -------------------------------------------------------------------------
   // Interrupt
@@ -114,32 +126,69 @@ module mpaccel_top
   // Sub-module Instantiations
   // =========================================================================
 
-  // AXI Wrapper
-  mpaccel_axi_wrapper u_axi_wrapper (
-    .clk          (clk),
-    .rst_n        (rst_n),
-    .s_axi_awaddr (s_axi_awaddr),
-    .s_axi_awvalid(s_axi_awvalid),
-    .s_axi_awready(s_axi_awready),
-    .s_axi_wdata  (s_axi_wdata),
-    .s_axi_wstrb  (s_axi_wstrb),
-    .s_axi_wvalid (s_axi_wvalid),
-    .s_axi_wready (s_axi_wready),
-    .s_axi_bresp  (s_axi_bresp),
-    .s_axi_bvalid (s_axi_bvalid),
-    .s_axi_bready (s_axi_bready),
-    .s_axi_araddr (s_axi_araddr),
-    .s_axi_arvalid(s_axi_arvalid),
-    .s_axi_arready(s_axi_arready),
-    .s_axi_rdata  (s_axi_rdata),
-    .s_axi_rresp  (s_axi_rresp),
-    .s_axi_rvalid (s_axi_rvalid),
-    .s_axi_rready (s_axi_rready),
-    .m_cfg_en     (cfg_en),
-    .m_cfg_we     (cfg_we),
-    .m_cfg_addr   (cfg_addr),
-    .m_cfg_wdata  (cfg_wdata),
-    .m_cfg_rdata  (cfg_rdata_muxed)
+  // AXI4-Full Slave
+  axi_full_slave #(
+    .C_S_AXI_ID_WIDTH  (1),
+    .C_S_AXI_DATA_WIDTH(32),
+    .C_S_AXI_ADDR_WIDTH(16)
+  ) u_axi_slave (
+    .S_AXI_ACLK   (clk),
+    .S_AXI_ARESETN (rst_n),
+
+    .S_AXI_AWID    (s_axi_awid),
+    .S_AXI_AWADDR  (s_axi_awaddr),
+    .S_AXI_AWLEN   (s_axi_awlen),
+    .S_AXI_AWSIZE  (s_axi_awsize),
+    .S_AXI_AWBURST (s_axi_awburst),
+    .S_AXI_AWLOCK  (1'b0),
+    .S_AXI_AWCACHE (4'b0),
+    .S_AXI_AWPROT  (3'b0),
+    .S_AXI_AWQOS   (4'b0),
+    .S_AXI_AWREGION(4'b0),
+    .S_AXI_AWUSER  (1'b0),
+    .S_AXI_AWVALID (s_axi_awvalid),
+    .S_AXI_AWREADY (s_axi_awready),
+
+    .S_AXI_WDATA   (s_axi_wdata),
+    .S_AXI_WSTRB   (s_axi_wstrb),
+    .S_AXI_WLAST   (s_axi_wlast),
+    .S_AXI_WUSER   (1'b0),
+    .S_AXI_WVALID  (s_axi_wvalid),
+    .S_AXI_WREADY  (s_axi_wready),
+
+    .S_AXI_BID     (s_axi_bid),
+    .S_AXI_BRESP   (s_axi_bresp),
+    .S_AXI_BUSER   (),
+    .S_AXI_BVALID  (s_axi_bvalid),
+    .S_AXI_BREADY  (s_axi_bready),
+
+    .S_AXI_ARID    (s_axi_arid),
+    .S_AXI_ARADDR  (s_axi_araddr),
+    .S_AXI_ARLEN   (s_axi_arlen),
+    .S_AXI_ARSIZE  (s_axi_arsize),
+    .S_AXI_ARBURST (s_axi_arburst),
+    .S_AXI_ARLOCK  (1'b0),
+    .S_AXI_ARCACHE (4'b0),
+    .S_AXI_ARPROT  (3'b0),
+    .S_AXI_ARQOS   (4'b0),
+    .S_AXI_ARREGION(4'b0),
+    .S_AXI_ARUSER  (1'b0),
+    .S_AXI_ARVALID (s_axi_arvalid),
+    .S_AXI_ARREADY (s_axi_arready),
+
+    .S_AXI_RID     (s_axi_rid),
+    .S_AXI_RDATA   (s_axi_rdata),
+    .S_AXI_RRESP   (s_axi_rresp),
+    .S_AXI_RLAST   (s_axi_rlast),
+    .S_AXI_RUSER   (),
+    .S_AXI_RVALID  (s_axi_rvalid),
+    .S_AXI_RREADY  (s_axi_rready),
+
+    .m_cfg_en      (cfg_en),
+    .m_cfg_we      (cfg_we),
+    .m_cfg_addr    (cfg_addr),
+    .m_cfg_wdata   (cfg_wdata),
+    .m_cfg_rdata   (cfg_rdata_muxed)
   );
 
   // CSR Module

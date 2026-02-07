@@ -9,7 +9,7 @@ TOPLEVEL_LANG ?= verilog
 # Use absolute paths for sources
 VERILOG_SOURCES = $(shell cat axi_wrapper.f)
 
-TOPLEVEL ?= mpaccel_axi_wrapper
+TOPLEVEL ?= axi_full_slave
 MODULE ?= test_axi_wrapper
 
 SIM_BUILD ?= sim_build

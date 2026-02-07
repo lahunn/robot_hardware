@@ -8,6 +8,6 @@ mock_sas_scheduler.sv
 ../../../rtl/sas/sas_metadata_sram.sv
 ../../../rtl/sas/sas_top.sv
 ../../../rtl/quu/global_quu.sv
-../../../rtl/top/mpaccel_axi_wrapper.sv
+../../../rtl/top/axi_full_slave.sv
 ../../../rtl/top/mpaccel_csr.sv
 ../../../rtl/top/mpaccel_top.sv

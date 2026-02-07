@@ -25,7 +25,7 @@ async def configure_dem(bus, base_addr, octree_data):
 
     Args:
         bus: A bus driver object with a .write(addr, data) async method.
-             Supports both AxiLiteMaster (needs bytes) and GenericBusDriver (needs int).
+             Supports both AxiMaster (needs bytes) and GenericBusDriver (needs int).
         base_addr (int): The base address of the DEM in the memory map.
         octree_data (list): List of data words to write. Can be int or hex strings.
     """

@@ -4,7 +4,7 @@ from cocotb.clock import Clock
 import random
 
 # We need cocotbext-axi for AXI Master
-from cocotbext.axi import AxiLiteBus, AxiLiteMaster
+from cocotbext.axi import AxiBus, AxiMaster
 
 async def setup_dut(dut):
     """Helper to setup clock, reset and AXI Master"""
@@ -12,7 +12,7 @@ async def setup_dut(dut):
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
     # 2. Setup AXI Master
     # NOTE: reset_active_level=False is mandatory for rst_n (Active Low)
-    axi_master = AxiLiteMaster(AxiLiteBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst_n, reset_active_level=False)
+    axi_master = AxiMaster(AxiBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst_n, reset_active_level=False)
     
     # 3. Reset
     dut.rst_n.value = 0
