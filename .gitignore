@@ -41,3 +41,4 @@ impl/synopsys/reports/*.csv
 impl/synopsys/logs/*.log
 impl/synopsys/reports/*.log
 trace_generation/*
+data/*
