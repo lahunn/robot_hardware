@@ -1,1 +1,0 @@
-/usr/bin/c++ -fPIC  -O3 -march=native -ffast-math -flto=auto -shared  -o /home/lanh/project/robot_sim/coll_prediction_artifact/trace_generation/core/collision/cpp_collision/cpp_collision.cpython-310-x86_64-linux-gnu.so CMakeFiles/cpp_collision.dir/bindings.cpp.o CMakeFiles/cpp_collision.dir/sphere_collision_checker.cpp.o

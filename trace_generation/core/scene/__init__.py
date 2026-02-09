@@ -1,3 +1,0 @@
-"""
-Scene and obstacle management.
-"""
