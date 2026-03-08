@@ -51,14 +51,16 @@ module prediction_logic
   // Task Construction (CDU Task Format)
   // =========================================================================
   always_comb begin
-    task_o            = '0;
-    task_o.cx         = sphere_i.cx;
-    task_o.cy         = sphere_i.cy;
-    task_o.cz         = sphere_i.cz;
-    task_o.radius_sq  = sphere_i.radius_sq;
-    task_o.sphere_idx = sphere_i.sphere_idx;
-    task_o.link_id    = sphere_i.link_id;
-    task_o.valid      = sphere_i.valid;
+    task_o = '{
+      cx        : sphere_i.cx,
+      cy        : sphere_i.cy,
+      cz        : sphere_i.cz,
+      radius_sq : sphere_i.radius_sq,
+      sphere_idx: sphere_i.sphere_idx,
+      link_id   : sphere_i.link_id,
+      valid     : sphere_i.valid,
+      _padding  : '0
+    };
   end
 
 endmodule

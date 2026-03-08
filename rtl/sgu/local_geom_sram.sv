@@ -3,6 +3,7 @@
 // File: local_geom_sram.sv
 // Description: Wide-word (256-bit) SRAM wrapper for Sphere Geometry
 //              Includes Link Look-Up Table (LLUT) and Assembly Buffer.
+//              Supports conditional instantiation for generic SRAM or Vivado BRAM.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -30,9 +31,9 @@ module local_geom_sram
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  localparam int DATA_WIDTH = PARALLELISM * 64;
-  localparam int DEPTH = MAX_LINKS;
-  localparam int ADDR_WIDTH = $clog2(DEPTH);
+  localparam int DATA_WIDTH = PARALLELISM * 64;  // 256 bits
+  localparam int DEPTH = MAX_LINKS;  // 对应 blk_mem_gen_256wr_sp 的写深度 16
+  localparam int ADDR_WIDTH = $clog2(DEPTH);  // 4 bits
 
   // Link Look-Up Table (LLUT)
   llut_entry_t [     DEPTH-1:0] llut;
@@ -107,8 +108,28 @@ module local_geom_sram
   end
 
   // =========================================================================
-  // SRAM Instantiation
+  // SRAM Instantiation (Macro Controlled)
   // =========================================================================
+
+`ifdef USE_XILINX_BRAM
+
+  // -------------------------------------------------------------------------
+  // Path A: Xilinx Vivado BRAM IP (Single Port)
+  // -------------------------------------------------------------------------
+  blk_mem_gen_256wr_sp u_geom_mem (
+    .clka (clk),
+    .ena  (sram_we | read_req_i),                   // 读写请求任意一个有效时，拉高使能
+    .wea  (sram_we),                                // 高电平写使能
+    .addra(sram_we ? sram_wr_addr : abs_row_addr),  // 4-bit 共享地址线 (写优先或按需切线)
+    .dina (asm_buf),                                // 256-bit 数据输入
+    .douta(rdata_o)                                 // 256-bit 数据输出
+  );
+
+`else
+
+  // -------------------------------------------------------------------------
+  // Path B: Generic SRAM (Active-Low Control)
+  // -------------------------------------------------------------------------
   sram_sp #(
     .DATA_WIDTH(DATA_WIDTH),
     .DEPTH     (DEPTH)
@@ -120,5 +141,7 @@ module local_geom_sram
     .din (asm_buf),
     .dout(rdata_o)
   );
+
+`endif
 
 endmodule

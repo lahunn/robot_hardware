@@ -74,9 +74,10 @@ module global_quu
     for (int k = 0; k < NUM_SCOPU_CORES; k++) begin
       logic [RR_WIDTH-1:0] check_idx;
       check_idx = rr_ptr + RR_WIDTH'(k);
-      if (update_req_valid_i[check_idx] && !grant_valid) begin
+      if (update_req_valid_i[check_idx]) begin
         grant_valid = 1'b1;
         grant_idx   = check_idx;
+        break;
       end
     end
   end

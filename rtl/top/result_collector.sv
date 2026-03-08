@@ -59,6 +59,13 @@ module result_collector
   // =========================================================================
 
   // --- collision_sticky ---
+  logic [NUM_CDUS-1:0] any_collision_v;
+  always_comb begin
+    for (int i = 0; i < NUM_CDUS; i++) begin
+      any_collision_v[i] = cdu_valid_i[i] && cdu_result_i[i].collision;
+    end
+  end
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       collision_sticky <= 1'b0;
@@ -66,17 +73,8 @@ module result_collector
       collision_sticky <= 1'b0;
     end else if (batch_start_i) begin
       collision_sticky <= 1'b0;
-    end else begin
-      for (int i = 0; i < NUM_CDUS; i++) begin
-        if (cdu_valid_i[i] && cdu_result_i[i].collision) begin
-          collision_sticky <= 1'b1;
-          // synopsys translate_off
-          $display("[%t] CORE RESULT: CDU Core %d reported COLLISION! Sphere %d at (%d, %d, %d)", 
-                   $time, i, cdu_result_i[i].sphere_idx, 
-                   cdu_result_i[i].cx, cdu_result_i[i].cy, cdu_result_i[i].cz);
-          // synopsys translate_on
-        end
-      end
+    end else if (|any_collision_v) begin
+      collision_sticky <= 1'b1;
     end
   end
 

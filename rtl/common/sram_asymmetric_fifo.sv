@@ -4,15 +4,21 @@
 // Description: Asymmetric FIFO (N:1) - Parallel Write, Serial Read.
 //              - Writes N items at once.
 //              - Reads 1 item at a time.
-//              - Intended for block RAM or distributed RAM inference.
+//              - Supports conditional instantiation for generic SRAM or Vivado BRAM.
 // =============================================================================
 
 `timescale 1ns / 1ps
 
+// =============================================================================
+// 取消下面这一行的注释，或者在 EDA 工具的编译选项中传入 +define+USE_XILINX_BRAM 
+// 即可切换为调用 Vivado BRAM IP。否则默认调用通用 sram_sdp。
+// =============================================================================
+// `define USE_XILINX_BRAM 
+
 module sram_asymmetric_fifo #(
   parameter int INPUT_WIDTH = 4,
   parameter int DATA_WIDTH  = 80,
-  parameter int DEPTH       = 64,
+  parameter int DEPTH       = 64, // 对应 320w_80r_sdp 内部的 WRITE_DEPTH_A
   parameter int PROG_FULL_THRESH = 8
 ) (
   input  logic                        clk,
@@ -35,121 +41,124 @@ module sram_asymmetric_fifo #(
   // =========================================================================
   // Internal Signal Definitions & Parameters
   // =========================================================================
-  localparam int ROW_ADDR_W = $clog2(DEPTH);
-  localparam int COL_ADDR_W = $clog2(INPUT_WIDTH);
   localparam int TOTAL_ITEMS = DEPTH * INPUT_WIDTH;
   localparam int ITEM_ADDR_W = $clog2(TOTAL_ITEMS);
-  localparam int SRAM_DATA_WIDTH = INPUT_WIDTH * DATA_WIDTH;
+  localparam int COL_ADDR_W  = $clog2(INPUT_WIDTH);
 
   logic [ITEM_ADDR_W:0] wr_ptr;
   logic [ITEM_ADDR_W:0] rd_ptr;
   logic [ITEM_ADDR_W:0] wr_ptr_next;
   logic [ITEM_ADDR_W:0] rd_ptr_next;
+  logic [ITEM_ADDR_W:0] occupied;
 
-  logic [SRAM_DATA_WIDTH-1:0] sram_dout;
-  logic                       sram_we_n;
-  logic                       sram_re_n;
-  logic [ROW_ADDR_W-1:0]      sram_waddr;
-  logic [ROW_ADDR_W-1:0]      sram_raddr;
-
-  logic [COL_ADDR_W-1:0]      col_sel_d;
-  logic [ITEM_ADDR_W:0]       occupied;
+  // 统一的读写控制信号 (高电平有效)
+  logic sram_we;
+  logic sram_re;
 
   // =========================================================================
-  // Combinational Assignments
+  // Combinational Assignments & Pointers
   // =========================================================================
   
-  always_comb begin
-    wr_ptr_next = wr_ptr + ITEM_ADDR_W'(INPUT_WIDTH);
-  end
+  always_comb wr_ptr_next = wr_ptr + ITEM_ADDR_W'(INPUT_WIDTH);
+  always_comb rd_ptr_next = rd_ptr + 1'b1;
 
-  always_comb begin
-    rd_ptr_next = rd_ptr + 1'b1;
-  end
+  always_comb sram_we = (we_i && !full_o);
+  always_comb sram_re = (re_i && !empty_o);
 
-  always_comb begin
-    sram_we_n = ~(we_i && !full_o);
-  end
+  always_comb empty_o = (wr_ptr == rd_ptr);
+  always_comb occupied = wr_ptr - rd_ptr;
 
-  always_comb begin
-    sram_re_n = ~(re_i && !empty_o);
-  end
-
-  always_comb begin
-    sram_waddr = wr_ptr[ITEM_ADDR_W-1:COL_ADDR_W];
-  end
-
-  always_comb begin
-    sram_raddr = rd_ptr[ITEM_ADDR_W-1:COL_ADDR_W];
-  end
-
-  always_comb begin
-    empty_o = (wr_ptr == rd_ptr);
-  end
-
-  always_comb begin
-    occupied = wr_ptr - rd_ptr;
-  end
-
-  always_comb begin
-    full_o = ((ITEM_ADDR_W+1)'(TOTAL_ITEMS) - (ITEM_ADDR_W+1)'(occupied)) < (ITEM_ADDR_W+1)'(INPUT_WIDTH);
-  end
-
-  always_comb begin
-    prog_full_o = ((ITEM_ADDR_W+1)'(TOTAL_ITEMS) - (ITEM_ADDR_W+1)'(occupied)) < (ITEM_ADDR_W+1)'(PROG_FULL_THRESH * INPUT_WIDTH);
-  end
-
-  always_comb begin
-    rdata_o = sram_dout[col_sel_d * DATA_WIDTH +: DATA_WIDTH];
-  end
+  always_comb full_o = ((ITEM_ADDR_W+1)'(TOTAL_ITEMS) - (ITEM_ADDR_W+1)'(occupied)) < (ITEM_ADDR_W+1)'(INPUT_WIDTH);
+  always_comb prog_full_o = ((ITEM_ADDR_W+1)'(TOTAL_ITEMS) - (ITEM_ADDR_W+1)'(occupied)) < (ITEM_ADDR_W+1)'(PROG_FULL_THRESH * INPUT_WIDTH);
 
   // =========================================================================
-  // Sequential Logic (One variable per block)
+  // Sequential Logic
   // =========================================================================
 
   // --- wr_ptr ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n)             wr_ptr <= '0;
-    else if (flush_i)       wr_ptr <= '0;
-    else if (we_i && !full_o) wr_ptr <= wr_ptr_next;
+    if (!rst_n)               wr_ptr <= '0;
+    else if (flush_i)         wr_ptr <= '0;
+    else if (sram_we)         wr_ptr <= wr_ptr_next;
   end
 
   // --- rd_ptr ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n)             rd_ptr <= '0;
-    else if (flush_i)       rd_ptr <= '0;
-    else if (re_i && !empty_o) rd_ptr <= rd_ptr_next;
+    if (!rst_n)               rd_ptr <= '0;
+    else if (flush_i)         rd_ptr <= '0;
+    else if (sram_re)         rd_ptr <= rd_ptr_next;
   end
 
   // --- rvalid_o ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n)             rvalid_o <= 1'b0;
-    else if (flush_i)       rvalid_o <= 1'b0;
-    else if (re_i && !empty_o) rvalid_o <= 1'b1;
-    else                    rvalid_o <= 1'b0;
+    if (!rst_n)               rvalid_o <= 1'b0;
+    else if (flush_i)         rvalid_o <= 1'b0;
+    else if (sram_re)         rvalid_o <= 1'b1;
+    else                      rvalid_o <= 1'b0;
   end
 
-  // --- col_sel_d ---
+  // =========================================================================
+  // SRAM Instantiation (Macro Controlled)
+  // =========================================================================
+
+`ifdef USE_XILINX_BRAM
+
+  // -------------------------------------------------------------------------
+  // Path A: Xilinx Vivado BRAM IP (Asymmetric)
+  // -------------------------------------------------------------------------
+  blk_mem_gen_320w_80r_sdp u_blk_mem (
+    .clka  (clk),                                    
+    .ena   (1'b1),                                   
+    .wea   (sram_we),                                
+    .addra (wr_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),       // 6-bit
+    .dina  (wdata_i),                                // 320-bit
+    
+    .clkb  (clk),                                    
+    .enb   (sram_re),                                
+    .addrb (rd_ptr[ITEM_ADDR_W-1:0]),                // 8-bit
+    .doutb (rdata_o)                                 // 80-bit 自动切片输出
+  );
+
+`else
+
+  // -------------------------------------------------------------------------
+  // Path B: Generic SRAM & Manual Multiplexing Logic
+  // -------------------------------------------------------------------------
+  localparam int SRAM_DATA_WIDTH = INPUT_WIDTH * DATA_WIDTH;
+  
+  logic [SRAM_DATA_WIDTH-1:0] sram_dout;
+  logic [COL_ADDR_W-1:0]      col_sel_d;
+  logic                       sram_we_n;
+  logic                       sram_re_n;
+
+  // 通用 SRAM 接口转换为低电平有效
+  always_comb sram_we_n = ~sram_we;
+  always_comb sram_re_n = ~sram_re;
+
+  // 数据截取逻辑：根据打拍后的列地址选择数据
+  always_comb begin
+    rdata_o = sram_dout[col_sel_d * DATA_WIDTH +: DATA_WIDTH];
+  end
+
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n)             col_sel_d <= '0;
-    else if (flush_i)       col_sel_d <= '0;
-    else if (re_i && !empty_o) col_sel_d <= rd_ptr[COL_ADDR_W-1:0];
+    if (!rst_n)               col_sel_d <= '0;
+    else if (flush_i)         col_sel_d <= '0;
+    else if (sram_re)         col_sel_d <= rd_ptr[COL_ADDR_W-1:0];
   end
 
-  // =========================================================================
-  // SRAM Instantiation
-  // =========================================================================
   sram_sdp #(
     .DATA_WIDTH(SRAM_DATA_WIDTH),
     .DEPTH     (DEPTH)
   ) u_sram (
     .clk  (clk),
     .we_n (sram_we_n),
-    .waddr(sram_waddr),
+    .waddr(wr_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),
     .din  (wdata_i),
     .re_n (sram_re_n),
-    .raddr(sram_raddr),
+    .raddr(rd_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),
     .dout (sram_dout)
   );
+
+`endif
 
 endmodule

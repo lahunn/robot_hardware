@@ -126,7 +126,6 @@ module prediction_subsystem
 
   arb_state_t arb_state, arb_state_next;
   logic      active_idx;  // 0 or 1
-  cdu_task_t asym_rdata;
 
 
   // =========================================================================
@@ -200,8 +199,6 @@ module prediction_subsystem
       );
 
       // Q_NONCOLL
-
-
       sram_asymmetric_fifo #(
         .INPUT_WIDTH(PARALLELISM),
         .DATA_WIDTH ($bits(cdu_task_t)),
@@ -215,12 +212,10 @@ module prediction_subsystem
         .full_o     (q_noncoll_full[k]),
         .prog_full_o(),
         .re_i       (q_noncoll_re[k]),
-        .rdata_o    (asym_rdata),
+        .rdata_o    (q_noncoll_rdata[k]),
         .empty_o    (q_noncoll_empty[k]),
         .rvalid_o   ()
       );
-
-      assign q_noncoll_rdata[k] = asym_rdata;
     end
   endgenerate
 

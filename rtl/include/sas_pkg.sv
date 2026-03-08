@@ -12,7 +12,7 @@ package sas_pkg;
   // -------------------------------------------------------------------------
   // 1. SAS Constants
   // -------------------------------------------------------------------------
-  localparam int SAS_NUM_PHYSICAL_CORES = 4;  // N = 4 Physical S-COPU instances (Dual Channel -> 8 Logical)
+  localparam int SAS_NUM_PHYSICAL_CORES = NUM_SCOPU_CORES;  // N = 4 Physical S-COPU instances (Dual Channel -> 8 Logical)
   localparam int SAS_NUM_LOGICAL_MOTIONS = 16;  // M = 16 Logical Motion Slots
 
   localparam int SAS_CORE_IDX_W = $clog2(SAS_NUM_PHYSICAL_CORES);

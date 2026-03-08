@@ -1,4 +1,4 @@
-# scopu_project.prj
+# mpaccel_project.prj
 # Spyglass Project File
 
 # Set Design Name
@@ -8,16 +8,17 @@ set_option top mpaccel_top
 set_option enableSV09 yes
 
 # Increase synthesis threshold for large arrays (fixes SYNTH_5273)
-# Raised to accommodate large behavioral SRAM arrays (e.g. 20480 bits)
 set_option mthresh 32768
 
 # Set Include Directory
 set_option m_incdir ../../rtl/include
 
-# Read RTL
+# Read RTL (Order matters: Packages first)
 read_file -type verilog ../../rtl/include/scopu_pkg.sv
 read_file -type verilog ../../rtl/include/fixed_point_pkg.sv
 read_file -type verilog ../../rtl/include/sas_pkg.sv
+
+# Common & Models
 read_file -type verilog ../../rtl/common/sram_models/sram_1r1w_async.sv
 read_file -type verilog ../../rtl/common/sram_models/sram_sdp.sv
 read_file -type verilog ../../rtl/common/sram_models/sram_sp.sv
@@ -26,29 +27,45 @@ read_file -type verilog ../../rtl/common/arbiter_rr.sv
 read_file -type verilog ../../rtl/common/fifo.sv
 read_file -type verilog ../../rtl/common/skid_buffer.sv
 read_file -type verilog ../../rtl/common/sram_asymmetric_fifo.sv
+
+# SAS Subsystem
 read_file -type verilog ../../rtl/sas/sas_interpolator_channel.sv
 read_file -type verilog ../../rtl/sas/sas_metadata_sram.sv
 read_file -type verilog ../../rtl/sas/sas_scheduler.sv
 read_file -type verilog ../../rtl/sas/sas_top.sv
+
+# SGU (Geometry)
 read_file -type verilog ../../rtl/sgu/sin_cos_poly.sv
 read_file -type verilog ../../rtl/sgu/local_geom_sram.sv
 read_file -type verilog ../../rtl/sgu/parallel_transform_engine.sv
 read_file -type verilog ../../rtl/sgu/fk_engine.sv
 read_file -type verilog ../../rtl/sgu/sphere_gen_top.sv
+
+# Predictor Subsystem
 read_file -type verilog ../../rtl/predictor/spatial_hasher.sv
 read_file -type verilog ../../rtl/predictor/prediction_logic.sv
-read_file -type verilog ../../rtl/predictor/predictor_subsystem.sv
-read_file -type verilog ../../rtl/dispatcher/dispatcher_unit.sv
-read_file -type verilog ../../rtl/quu/quu.sv
+read_file -type verilog ../../rtl/predictor/predictor_core.sv
+read_file -type verilog ../../rtl/predictor/prediction_subsystem.sv
+
+# QUU & CHT
+read_file -type verilog ../../rtl/quu/quu_node_adapter.sv
+read_file -type verilog ../../rtl/quu/global_quu.sv
+read_file -type verilog ../../rtl/cht/cht_memory_subsystem.sv
+
+# CDU Cluster
 read_file -type verilog ../../rtl/cdu/intersection_unit.sv
 read_file -type verilog ../../rtl/cdu/env_memory_wrapper.sv
 read_file -type verilog ../../rtl/cdu/cdu_core.sv
 read_file -type verilog ../../rtl/cdu/cdu_cluster_top.sv
-read_file -type verilog ../../rtl/top/cht_memory_controller.sv
+
+# Dispatcher
+read_file -type verilog ../../rtl/dispatcher/dispatcher_unit.sv
+
+# Top Level & Wrappers
+read_file -type verilog ../../rtl/top/axi_full_slave.sv
 read_file -type verilog ../../rtl/top/mpaccel_csr.sv
 read_file -type verilog ../../rtl/top/result_collector.sv
 read_file -type verilog ../../rtl/top/s_copu_top.sv
-read_file -type verilog ../../rtl/top/mpaccel_axi_wrapper.sv
 read_file -type verilog ../../rtl/top/mpaccel_top.sv
 
 # Rule Selection

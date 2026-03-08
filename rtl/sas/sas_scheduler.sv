@@ -85,8 +85,14 @@ module sas_scheduler
   // Status Aggregation
   logic                 any_active;
   logic                 any_pending;
-  logic          [ 3:0] finished_id;
-  logic          [ 3:0] coll_id;
+
+  // ID Mapping: Map physical channels to logical motion IDs
+  logic [3:0] channel_logical_ids [NUM_CHANNELS];
+  always_comb begin
+    for (int c = 0; c < NUM_CHANNELS; c++) begin
+      channel_logical_ids[c] = channel_ctx_i[c].logical_id;
+    end
+  end
 
   // =========================================================================
   // FSM: 1. State Register
@@ -145,16 +151,14 @@ module sas_scheduler
   // motion_state_d (Next State Logic)
   always_comb begin
     for (int i = 0; i < 16; i++) motion_state_d[i] = motion_state_q[i];
-    finished_id = 4'd0;
 
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       for (int i = 0; i < 16; i++) motion_state_d[i] = M_PENDING;
     end else begin
       for (int c = 0; c < NUM_CHANNELS; c++) begin
         if (channel_done_i[c]) begin
-          finished_id = channel_ctx_i[c].logical_id;
-          if (32'(finished_id) < 16) begin
-            motion_state_d[finished_id] = M_DONE;
+          if (32'(channel_logical_ids[c]) < 16) begin
+            motion_state_d[channel_logical_ids[c]] = M_DONE;
           end
         end
       end
@@ -179,16 +183,14 @@ module sas_scheduler
   // collision_bitmap_d (Next State Logic)
   always_comb begin
     collision_bitmap_d = collision_bitmap_q;
-    coll_id            = 4'd0;
 
     if (state_q == ST_IDLE && ctrl_reg_i.start) begin
       collision_bitmap_d = '0;
     end else begin
       for (int c = 0; c < NUM_CHANNELS; c++) begin
         if (core_collision_i[c]) begin
-          coll_id = channel_ctx_i[c].logical_id;
-          if (32'(coll_id) < 16 && motion_state_q[coll_id] == M_ACTIVE) begin
-            collision_bitmap_d[coll_id] = 1'b1;
+          if (32'(channel_logical_ids[c]) < 16 && motion_state_q[channel_logical_ids[c]] == M_ACTIVE) begin
+            collision_bitmap_d[channel_logical_ids[c]] = 1'b1;
           end
         end
       end
@@ -265,9 +267,10 @@ module sas_scheduler
     found_core      = 1'b0;
     target_core_idx = '0;
     for (int c = 0; c < NUM_CHANNELS; c++) begin
-      if (!channel_busy_i[c] && !found_core) begin
-        target_core_idx = c[$clog2(NUM_CHANNELS)-1:0];
+      if (!channel_busy_i[c]) begin
+        target_core_idx = ($clog2(NUM_CHANNELS))'(c);
         found_core      = 1'b1;
+        break;
       end
     end
   end
@@ -277,9 +280,10 @@ module sas_scheduler
     found_pending   = 1'b0;
     target_scan_idx = 4'd0;
     for (int i = 0; i < 16; i++) begin
-      if (motion_state_q[i] == M_PENDING && !found_pending) begin
-        target_scan_idx = i[3:0];
+      if (motion_state_q[i] == M_PENDING) begin
+        target_scan_idx = 4'(i);
         found_pending   = 1'b1;
+        break;
       end
     end
   end
@@ -295,3 +299,4 @@ module sas_scheduler
   end
 
 endmodule
+

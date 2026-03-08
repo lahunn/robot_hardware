@@ -65,25 +65,30 @@ module mpaccel_csr
   // =========================================================================
   // Register Write Logic (reg_ctrl)
   // =========================================================================
+  
+  sas_ctrl_reg_t next_ctrl;
+
+  always_comb begin
+    next_ctrl = reg_ctrl;
+
+    // 1. Self-clearing start bit & soft reset
+    if (reg_ctrl.start)    next_ctrl.start    = 1'b0;
+    if (reg_ctrl.soft_rst) next_ctrl.soft_rst = 1'b0;
+
+    // 2. Host Write Override
+    if (cfg_en && cfg_we && (cfg_addr[11:0] == CSR_OFFSET_CTRL)) begin
+      next_ctrl = sas_ctrl_reg_t'(cfg_wdata);
+    end
+  end
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      reg_ctrl           <= '0;
-      reg_ctrl.step_size <= 5'd1;
+      reg_ctrl <= '{
+        step_size: 5'd1,
+        default  : '0
+      };
     end else begin
-      // Self-clearing start bit
-      if (reg_ctrl.start) begin
-        reg_ctrl.start <= 1'b0;
-      end
-      // Self-clearing soft reset
-      if (reg_ctrl.soft_rst) begin
-        reg_ctrl.soft_rst <= 1'b0;
-      end
-
-      if (cfg_en && cfg_we) begin
-        if (cfg_addr[11:0] == CSR_OFFSET_CTRL) begin
-          reg_ctrl <= cfg_wdata;
-        end
-      end
+      reg_ctrl <= next_ctrl;
     end
   end
 
@@ -93,10 +98,12 @@ module mpaccel_csr
 
   // --- reg_status ---
   always_comb begin
-    reg_status            = '0;
-    reg_status.busy       = sys_busy_i;
-    reg_status.done       = sys_done_i;
-    reg_status.irq_active = irq_o;
+    reg_status = '{
+      busy      : sys_busy_i,
+      done      : sys_done_i,
+      irq_active: irq_o,
+      _rsvd     : '0
+    };
   end
 
   // --- irq_o ---

@@ -135,7 +135,7 @@ module predictor_core
     sel_idx = '0;
     for (int k = 0; k < PARALLELISM; k++) begin
       if (current_serializer_mask[k]) begin
-        sel_idx = k[$clog2(PARALLELISM)-1:0];
+        sel_idx = ($clog2(PARALLELISM))'(k);
         break;
       end
     end
@@ -258,6 +258,18 @@ module predictor_core
   // Stage 3: Routing & Serializer FSM
   // =========================================================================
 
+  // =========================================================================
+  // Helper Logic
+  // =========================================================================
+
+  // Helper function to count set bits (workaround for Vivado $countones bug)
+  function automatic logic [3:0] count_ones(input [PARALLELISM-1:0] mask);
+    count_ones = '0;
+    for (int k = 0; k < PARALLELISM; k++) begin
+      if (mask[k]) count_ones = count_ones + 1'b1;
+    end
+  endfunction
+
   // --- FSM: 1. State Register ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -275,10 +287,10 @@ module predictor_core
     if (!q_coll_full_i) begin
       case (state)
         PASS: begin
-          if ($countones(coll_mask_wire) > 1) next_state = REPLAY;
+          if (count_ones(coll_mask_wire) > 1) next_state = REPLAY;
         end
         REPLAY: begin
-          if ($countones(next_remaining_coll_mask) <= 1) next_state = PASS;
+          if (count_ones(next_remaining_coll_mask) <= 1) next_state = PASS;
         end
       endcase
     end
@@ -296,7 +308,7 @@ module predictor_core
     if (!q_coll_full_i) begin
       case (state)
         PASS: begin
-          if ($countones(coll_mask_wire) > 1) next_remaining_coll_mask = coll_mask_wire & ~(PARALLELISM'(1) << sel_idx);
+          if (count_ones(coll_mask_wire) > 1) next_remaining_coll_mask = coll_mask_wire & ~(PARALLELISM'(1) << sel_idx);
           else next_remaining_coll_mask = '0;
         end
         REPLAY: begin

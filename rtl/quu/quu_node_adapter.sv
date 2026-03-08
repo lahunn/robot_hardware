@@ -74,14 +74,15 @@ module quu_node_adapter
       sphere_geo_t hasher_sphere_i;
 
       always_comb begin
-        hasher_sphere_i            = '0;
-        hasher_sphere_i.cx         = cdu_result_i[i].cx;
-        hasher_sphere_i.cy         = cdu_result_i[i].cy;
-        hasher_sphere_i.cz         = cdu_result_i[i].cz;
-        hasher_sphere_i.radius_sq  = '0;
-        hasher_sphere_i.sphere_idx = '0;
-        hasher_sphere_i.link_id    = '0;
-        hasher_sphere_i.valid      = 1'b1;
+        hasher_sphere_i = '{
+          cx        : cdu_result_i[i].cx,
+          cy        : cdu_result_i[i].cy,
+          cz        : cdu_result_i[i].cz,
+          radius_sq : '0,
+          sphere_idx: '0,
+          link_id   : '0,
+          valid     : 1'b1
+        };
       end
 
       spatial_hasher u_hasher (
@@ -145,9 +146,10 @@ module quu_node_adapter
     for (int k = 0; k < NUM_CDUS; k++) begin
       logic [RR_WIDTH-1:0] check_idx;
       check_idx = rr_ptr + RR_WIDTH'(k);
-      if (!fifo_empty[check_idx] && !grant_valid) begin
+      if (!fifo_empty[check_idx]) begin
         grant_valid = 1'b1;
         grant_idx   = check_idx;
+        break;
       end
     end
   end
