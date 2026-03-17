@@ -44,3 +44,4 @@ trace_generation/*
 data/*
 gen_sram/*
 impl/synopsys/logs/*
+readme.pdf
