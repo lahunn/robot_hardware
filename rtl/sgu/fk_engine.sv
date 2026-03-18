@@ -78,6 +78,7 @@ module fk_engine
   // Pipeline Delay Signals
   logic          [                   4:0][LINK_IDX_W-1:0] pipe_link_idx;
   logic          [                   4:0]                 pipe_valid;
+  logic          [                   4:0]                 pipe_is_first;
   link_param_t   [                   4:0]                 pipe_param;  // Pipeline parameters
 
   // Permutation Helpers
@@ -101,6 +102,7 @@ module fk_engine
   link_param_t                    cons_param;
   ctrl_decoded_t                  cons_decoded;
   logic                           cons_valid;
+  logic                           cons_is_first;
   logic          [LINK_IDX_W-1:0] cons_link_idx;
   pose_t                          T_acc;
   logic                           acc_valid;
@@ -109,6 +111,9 @@ module fk_engine
   fp16_q214_t s_comb, c_comb;
   pose_t T_operand_left;
   pose_t T_next;
+  logic axis_is_x, axis_is_y, axis_is_z;
+  logic axis_mul_is_x, axis_mul_is_y, axis_mul_is_z;
+  logic axis_out_is_x, axis_out_is_y, axis_out_is_z;
 
   // Multiplier Shared Signals
   logic [1:0] idx0, idx1, idx2;
@@ -229,6 +234,39 @@ module fk_engine
     return d;
   endfunction
 
+  task automatic select_signed_col(
+    input pose_t         t_in,
+    input logic [1:0]    idx_in,
+    input logic          sign_in,
+    output fp16_q214_t   col0,
+    output fp16_q214_t   col1,
+    output fp16_q214_t   col2
+  );
+    case (idx_in)
+      2'd0: begin
+        col0 = t_in.r00;
+        col1 = t_in.r10;
+        col2 = t_in.r20;
+      end
+      2'd1: begin
+        col0 = t_in.r01;
+        col1 = t_in.r11;
+        col2 = t_in.r21;
+      end
+      default: begin
+        col0 = t_in.r02;
+        col1 = t_in.r12;
+        col2 = t_in.r22;
+      end
+    endcase
+
+    if (sign_in) begin
+      col0 = -col0;
+      col1 = -col1;
+      col2 = -col2;
+    end
+  endtask
+
   // =========================================================================
   // Combinational Assignments
   // =========================================================================
@@ -246,6 +284,7 @@ module fk_engine
 
   always_comb begin
     cons_valid    = pipe_valid[4];
+    cons_is_first = pipe_is_first[4];
     cons_link_idx = pipe_link_idx[4];
     cons_param    = pipe_param[4];
     cons_decoded  = pipe_decoded[4];
@@ -254,6 +293,24 @@ module fk_engine
   always_comb begin
     s_comb = trig_s_out;
     c_comb = trig_c_out;
+  end
+
+  always_comb begin
+    axis_is_x = (cons_param.axis_type == AXIS_X);
+    axis_is_y = (cons_param.axis_type == AXIS_Y);
+    axis_is_z = (cons_param.axis_type == AXIS_Z);
+  end
+
+  always_comb begin
+    axis_mul_is_x = axis_is_x;
+    axis_mul_is_y = axis_is_y;
+    axis_mul_is_z = axis_is_z;
+  end
+
+  always_comb begin
+    axis_out_is_x = axis_is_x;
+    axis_out_is_y = axis_is_y;
+    axis_out_is_z = axis_is_z;
   end
 
   always_comb begin
@@ -424,16 +481,19 @@ module fk_engine
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       pipe_valid    <= 5'd0;
+      pipe_is_first <= 5'd0;
       pipe_link_idx <= '0;
       pipe_param    <= '{default: '0};
       pipe_decoded  <= '{default: '0};
     end else if (!soft_rst_n_i) begin
       pipe_valid    <= 5'd0;
+      pipe_is_first <= 5'd0;
       pipe_link_idx <= '0;
       pipe_param    <= '{default: '0};
       pipe_decoded  <= '{default: '0};
     end else if (!pipe_stall) begin
       pipe_valid      <= {pipe_valid[3:0], trig_accept};
+      pipe_is_first   <= {pipe_is_first[3:0], (fetched_link_idx == LINK_IDX_W'(0))};
       pipe_link_idx   <= {pipe_link_idx[3:0], fetched_link_idx};
       pipe_param[0]   <= fetched_param;
       pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
@@ -457,7 +517,7 @@ module fk_engine
   end
 
   always_comb begin
-    if (cons_link_idx == LINK_IDX_W'(0))
+    if (cons_is_first)
       T_operand_left = '{r00: ONE, r11: ONE, r22: ONE, link_id: '0, _padding: '0, default: ZERO};
     else T_operand_left = T_acc;
   end
@@ -474,21 +534,9 @@ module fk_engine
 
   // 2. Intermediate T' columns
   always_comb begin
-    case (idx0)
-      2'd0: begin Tp0[0] = (s0) ? -T_operand_left.r00 : T_operand_left.r00; Tp0[1] = (s0) ? -T_operand_left.r10 : T_operand_left.r10; Tp0[2] = (s0) ? -T_operand_left.r20 : T_operand_left.r20; end
-      2'd1: begin Tp0[0] = (s0) ? -T_operand_left.r01 : T_operand_left.r01; Tp0[1] = (s0) ? -T_operand_left.r11 : T_operand_left.r11; Tp0[2] = (s0) ? -T_operand_left.r21 : T_operand_left.r21; end
-      default: begin Tp0[0] = (s0) ? -T_operand_left.r02 : T_operand_left.r02; Tp0[1] = (s0) ? -T_operand_left.r12 : T_operand_left.r12; Tp0[2] = (s0) ? -T_operand_left.r22 : T_operand_left.r22; end
-    endcase
-    case (idx1)
-      2'd0: begin Tp1[0] = (s1) ? -T_operand_left.r00 : T_operand_left.r00; Tp1[1] = (s1) ? -T_operand_left.r10 : T_operand_left.r10; Tp1[2] = (s1) ? -T_operand_left.r20 : T_operand_left.r20; end
-      2'd1: begin Tp1[0] = (s1) ? -T_operand_left.r01 : T_operand_left.r01; Tp1[1] = (s1) ? -T_operand_left.r11 : T_operand_left.r11; Tp1[2] = (s1) ? -T_operand_left.r21 : T_operand_left.r21; end
-      default: begin Tp1[0] = (s1) ? -T_operand_left.r02 : T_operand_left.r02; Tp1[1] = (s1) ? -T_operand_left.r12 : T_operand_left.r12; Tp1[2] = (s1) ? -T_operand_left.r22 : T_operand_left.r22; end
-    endcase
-    case (idx2)
-      2'd0: begin Tp2[0] = (s2) ? -T_operand_left.r00 : T_operand_left.r00; Tp2[1] = (s2) ? -T_operand_left.r10 : T_operand_left.r10; Tp2[2] = (s2) ? -T_operand_left.r20 : T_operand_left.r20; end
-      2'd1: begin Tp2[0] = (s2) ? -T_operand_left.r01 : T_operand_left.r01; Tp2[1] = (s2) ? -T_operand_left.r11 : T_operand_left.r11; Tp2[2] = (s2) ? -T_operand_left.r21 : T_operand_left.r21; end
-      default: begin Tp2[0] = (s2) ? -T_operand_left.r02 : T_operand_left.r02; Tp2[1] = (s2) ? -T_operand_left.r12 : T_operand_left.r12; Tp2[2] = (s2) ? -T_operand_left.r22 : T_operand_left.r22; end
-    endcase
+    select_signed_col(T_operand_left, idx0, s0, Tp0[0], Tp0[1], Tp0[2]);
+    select_signed_col(T_operand_left, idx1, s1, Tp1[0], Tp1[1], Tp1[2]);
+    select_signed_col(T_operand_left, idx2, s2, Tp2[0], Tp2[1], Tp2[2]);
   end
 
   // 3. Local Translation Preprocessing
@@ -503,20 +551,16 @@ module fk_engine
 
   // 4. Operand Selection for 12 Rotation Multipliers
   always_comb begin
-    case (cons_param.axis_type)
-      AXIS_X: begin
-        rot_op_cos = {fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2]), fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2])};
-        rot_op_sin = {fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2]), -fp32_q1616_t'(Tp1[0]), -fp32_q1616_t'(Tp1[1]), -fp32_q1616_t'(Tp1[2])};
-      end
-      AXIS_Y: begin
-        rot_op_cos = {fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2]), fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2])};
-        rot_op_sin = {-fp32_q1616_t'(Tp2[0]), -fp32_q1616_t'(Tp2[1]), -fp32_q1616_t'(Tp2[2]), fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2])};
-      end
-      default: begin
-        rot_op_cos = {fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2]), fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2])};
-        rot_op_sin = {fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2]), -fp32_q1616_t'(Tp0[0]), -fp32_q1616_t'(Tp0[1]), -fp32_q1616_t'(Tp0[2])};
-      end
-    endcase
+    if (axis_mul_is_x) begin
+      rot_op_cos = {fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2]), fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2])};
+      rot_op_sin = {fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2]), -fp32_q1616_t'(Tp1[0]), -fp32_q1616_t'(Tp1[1]), -fp32_q1616_t'(Tp1[2])};
+    end else if (axis_mul_is_y) begin
+      rot_op_cos = {fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2]), fp32_q1616_t'(Tp2[0]), fp32_q1616_t'(Tp2[1]), fp32_q1616_t'(Tp2[2])};
+      rot_op_sin = {-fp32_q1616_t'(Tp2[0]), -fp32_q1616_t'(Tp2[1]), -fp32_q1616_t'(Tp2[2]), fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2])};
+    end else begin
+      rot_op_cos = {fp32_q1616_t'(Tp0[0]), fp32_q1616_t'(Tp0[1]), fp32_q1616_t'(Tp0[2]), fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2])};
+      rot_op_sin = {fp32_q1616_t'(Tp1[0]), fp32_q1616_t'(Tp1[1]), fp32_q1616_t'(Tp1[2]), -fp32_q1616_t'(Tp0[0]), -fp32_q1616_t'(Tp0[1]), -fp32_q1616_t'(Tp0[2])};
+    end
   end
 
   // 5. Rotation Multipliers (12 DSPs)
@@ -550,28 +594,23 @@ module fk_engine
 
   // 8. Rotation Result Assignment
   always_comb begin
-    case (cons_param.axis_type)
-      AXIS_X: begin
-        T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
-        T_next.r01 = rot_res[5]; T_next.r11 = rot_res[4]; T_next.r21 = rot_res[3];
-        T_next.r02 = rot_res[2]; T_next.r12 = rot_res[1]; T_next.r22 = rot_res[0];
-      end
-      AXIS_Y: begin
-        T_next.r00 = rot_res[5]; T_next.r10 = rot_res[4]; T_next.r20 = rot_res[3];
-        T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
-        T_next.r02 = rot_res[2]; T_next.r12 = rot_res[1]; T_next.r22 = rot_res[0];
-      end
-      AXIS_Z: begin
-        T_next.r00 = rot_res[5]; T_next.r10 = rot_res[4]; T_next.r20 = rot_res[3];
-        T_next.r01 = rot_res[2]; T_next.r11 = rot_res[1]; T_next.r21 = rot_res[0];
-        T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
-      end
-      default: begin
-        T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
-        T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
-        T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
-      end
-    endcase
+    if (axis_out_is_x) begin
+      T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
+      T_next.r01 = rot_res[5]; T_next.r11 = rot_res[4]; T_next.r21 = rot_res[3];
+      T_next.r02 = rot_res[2]; T_next.r12 = rot_res[1]; T_next.r22 = rot_res[0];
+    end else if (axis_out_is_y) begin
+      T_next.r00 = rot_res[5]; T_next.r10 = rot_res[4]; T_next.r20 = rot_res[3];
+      T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
+      T_next.r02 = rot_res[2]; T_next.r12 = rot_res[1]; T_next.r22 = rot_res[0];
+    end else if (axis_out_is_z) begin
+      T_next.r00 = rot_res[5]; T_next.r10 = rot_res[4]; T_next.r20 = rot_res[3];
+      T_next.r01 = rot_res[2]; T_next.r11 = rot_res[1]; T_next.r21 = rot_res[0];
+      T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
+    end else begin
+      T_next.r00 = Tp0[0]; T_next.r10 = Tp0[1]; T_next.r20 = Tp0[2];
+      T_next.r01 = Tp1[0]; T_next.r11 = Tp1[1]; T_next.r21 = Tp1[2];
+      T_next.r02 = Tp2[0]; T_next.r12 = Tp2[1]; T_next.r22 = Tp2[2];
+    end
   end
 
   always_comb begin

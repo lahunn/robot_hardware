@@ -48,10 +48,22 @@ ADDR_SAS_RAM_BASE = 0x4000
 MOTION_ID_0 = 0x0000
 START_BIT = 1
 SOFT_RST_BIT = 31
+RANDOM_SEED = 20260317
+
+
+def init_test_seed(dut):
+    random.seed(RANDOM_SEED)
+    np.random.seed(RANDOM_SEED)
+    try:
+        torch.manual_seed(RANDOM_SEED)
+    except Exception:
+        pass
+    dut._log.info(f"Test seed initialized: {RANDOM_SEED}")
 
 
 async def setup_dut(dut):
     """Setup Clock, Reset, AXI"""
+    init_test_seed(dut)
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
     dut.rst_n.value = 0
     await Timer(100, units="ns")
@@ -64,6 +76,22 @@ async def setup_dut(dut):
         reset_active_level=False,
     )
     return axi
+
+
+async def clear_all_sas_motion_slots(axi, dut):
+    """Clear all 16 SAS motion slots to avoid cross-test residue."""
+    zero_pose = [0.0] * 7
+    for idx in range(16):
+        await configure_sas_motion(
+            axi,
+            ADDR_SAS_RAM_BASE,
+            idx,
+            idx,
+            0,
+            zero_pose,
+            zero_pose,
+        )
+    dut._log.info("Cleared all 16 SAS motion slots.")
 
 
 async def config_scopu_geometry(axi, env, analyzer):
@@ -306,6 +334,7 @@ async def test_full_load_16_motions(dut):
     # 1. Config Environment & Geometry (Reuse steps)
     await step_config_environment(axi, dut)
     await step_config_geometry(axi, dut, ref_model)
+    await clear_all_sas_motion_slots(axi, dut)
 
     # 2. Load 16 Motions
     dut._log.info("Generating 16 Concurrent Motions...")
@@ -368,6 +397,9 @@ async def test_full_system_flow(dut):
 
     # Step 2: Config Robot Geometry
     await step_config_geometry(axi, dut, ref_model)
+
+    # Clear stale motion slots from previous tests/runs
+    await clear_all_sas_motion_slots(axi, dut)
 
     # Step 3: Load Motions & Predict
     expected_bitmap = await step_load_motions(axi, dut, ref_model)

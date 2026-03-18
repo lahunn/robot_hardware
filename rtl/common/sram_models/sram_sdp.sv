@@ -59,7 +59,6 @@ module sram_sdp #(
             sram_512x8 u_macro (
                 .clk0  (clk),
                 .csb0  (we_n),
-                .web0  (we_n),
                 .addr0 (waddr),
                 .din0  (din),
                 .clk1  (clk),

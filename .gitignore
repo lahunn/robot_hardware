@@ -42,3 +42,5 @@ impl/synopsys/logs/*.log
 impl/synopsys/reports/*.log
 trace_generation/*
 data/*
+gen_sram/*
+impl/synopsys/logs/*

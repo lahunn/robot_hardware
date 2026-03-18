@@ -23,7 +23,7 @@ module sram_sp #(
 `ifdef USE_SRAM_MACROS
     generate
         if (DATA_WIDTH == 8 && DEPTH == 512) begin : gen_macro_512x8
-            sram_512x8 u_macro (
+            sram_512x8_sp u_macro (
                 .clk0 (clk),
                 .csb0 (ce_n),
                 .web0 (we_n),

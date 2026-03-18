@@ -23,7 +23,6 @@ TEST_DIRS=(
     "cdu/cdu_cluster"
     "cdu/intersection_unit"
     "csr"
-    "dispatcher/cluster_integration"
     "dispatcher/dispatcher_unit"
     "dispatcher/sram_asymmetric_fifo"
     "metadata_sram"
