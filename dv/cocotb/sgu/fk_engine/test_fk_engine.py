@@ -115,6 +115,9 @@ async def run_fk_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=0
     await configure_iiwa(dut, env)
     
     golden_queue = Queue()
+    # pose_t low bits are: _padding[3:0] + link_id[LINK_IDX_W-1:0]
+    # Derive dynamic offsets to stay aligned with scopu_pkg changes.
+    pose_low_ctrl_w = 4 + len(dut.link_id_o)
     
     # --- Producer Task ---
     async def producer():
@@ -170,10 +173,13 @@ async def run_fk_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=0
                     await RisingEdge(dut.clk)
                 
                 raw = int(dut.pose_data_o.value)
-                # Unpack TX, TY, TZ (matches previous unpack logic)
-                tx = q2_14_to_float((raw >> 40) & 0xFFFF)
-                ty = q2_14_to_float((raw >> 24) & 0xFFFF)
-                tz = q2_14_to_float((raw >> 8) & 0xFFFF)
+                # Unpack TX, TY, TZ from pose_t using dynamic low control width.
+                tz_lsb = pose_low_ctrl_w
+                ty_lsb = tz_lsb + 16
+                tx_lsb = ty_lsb + 16
+                tx = q2_14_to_float((raw >> tx_lsb) & 0xFFFF)
+                ty = q2_14_to_float((raw >> ty_lsb) & 0xFFFF)
+                tz = q2_14_to_float((raw >> tz_lsb) & 0xFFFF)
                 rtl_pos = np.array([tx, ty, tz])
                 
                 golden_pos = expected_links[l_idx]

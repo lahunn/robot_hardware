@@ -133,7 +133,7 @@ module fk_engine
   // =========================================================================
   // Helper Functions
   // =========================================================================
-  function automatic link_param_t unpack_link_config(input logic [63:0] raw);
+  function automatic link_param_t unpack_link_config(input logic [LINK_PARAM_WIDTH-1:0] raw);
     return link_param_t'(raw);
   endfunction
 

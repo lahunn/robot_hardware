@@ -1,5 +1,6 @@
 import sys
 import os
+import re
 
 # Ensure we can import from the same directory
 try:
@@ -10,6 +11,40 @@ except ImportError:
     # Fallback/Hack for now if sibling import fails
     sys.path.append(os.path.dirname(__file__))
     from math_utils import float_to_q2_14
+
+
+def _clog2(value):
+    if value <= 1:
+        return 1
+    return (value - 1).bit_length()
+
+
+def _load_max_links():
+    max_links = 8
+    link_idx_w = None
+    pkg_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "..", "rtl", "include", "scopu_pkg.sv")
+    )
+
+    try:
+        with open(pkg_path, "r", encoding="utf-8") as f:
+            text = f.read()
+
+        m = re.search(r"localparam\s+int\s+MAX_LINKS\s*=\s*(\d+)\s*;", text)
+        w = re.search(r"localparam\s+int\s+LINK_IDX_W\s*=\s*\$clog2\(MAX_LINKS\)\s*;", text)
+        if m:
+            max_links = int(m.group(1))
+        if w:
+            link_idx_w = _clog2(max(1, max_links))
+    except OSError:
+        pass
+
+    return max_links, link_idx_w
+
+
+_MAX_LINKS, _LINK_IDX_W_CFG = _load_max_links()
+_LINK_IDX_W = _LINK_IDX_W_CFG if _LINK_IDX_W_CFG is not None else _clog2(max(1, _MAX_LINKS))
+_JOINT_IDX_MASK = (1 << _LINK_IDX_W) - 1
 
 def pack_sphere_geom(x, y, z, r2):
     """
@@ -36,15 +71,15 @@ def pack_link_params(rot_id, tx, ty, tz, active, is_last, axis_type, joint_idx, 
     """
     Packs Link Parameters into two 32-bit words (64-bit total).
     Matches SV struct link_param_t:
-    [63:62] _padding
-    [61:57] rot_id
-    [56:41] tx (Q2.14)
-    [40:25] ty (Q2.14)
-    [24:9]  tz (Q2.14)
-    [8]     active
-    [7]     is_last
-    [6:5]   axis_type
-    [4:1]   joint_input_idx
+    [63:61] _padding
+    [60:56] rot_id
+    [55:40] tx (Q2.14)
+    [39:24] ty (Q2.14)
+    [23:8]  tz (Q2.14)
+    [7]     active
+    [6]     is_last
+    [5:4]   axis_type
+    [3:1]   joint_input_idx  (for current MAX_LINKS=8, LINK_IDX_W=3)
     [0]     invert_axis
     """
     tx_f = float_to_q2_14(tx)
@@ -52,14 +87,14 @@ def pack_link_params(rot_id, tx, ty, tz, active, is_last, axis_type, joint_idx, 
     tz_f = float_to_q2_14(tz)
     
     raw_val = (
-        ((rot_id & 0x1F) << 57) |
-        ((tx_f & 0xFFFF) << 41) |
-        ((ty_f & 0xFFFF) << 25) |
-        ((tz_f & 0xFFFF) << 9) |
-        (int(active) << 8) |
-        (int(is_last) << 7) |
-        ((axis_type & 0x3) << 5) |
-        ((joint_idx & 0xF) << 1) |
+        ((rot_id & 0x1F) << 56) |
+        ((tx_f & 0xFFFF) << 40) |
+        ((ty_f & 0xFFFF) << 24) |
+        ((tz_f & 0xFFFF) << 8) |
+        (int(active) << 7) |
+        (int(is_last) << 6) |
+        ((axis_type & 0x3) << 4) |
+        ((joint_idx & _JOINT_IDX_MASK) << 1) |
         (int(invert_axis) << 0)
     )
     

@@ -22,10 +22,10 @@ module local_geom_sram
   // Read Port (Wide for SGU)
   input logic                  read_req_i,
   input logic [LINK_IDX_W-1:0] link_id_i,   // Current Link
-  input logic [           5:0] row_idx_i,   // Relative row index for this link (0, 1, 2...)
+  input logic [ LLUT_ROW_W-1:0] row_idx_i,  // Relative row index for this link (0, 1, 2...)
 
   output logic [PARALLELISM*64-1:0] rdata_o,  // 4 Spheres (64-bit each)
-  output logic [               5:0] count_o   // Total sphere count for this link (from LLUT)
+  output logic [  LLUT_COUNT_W-1:0] count_o   // Total sphere count for this link (from LLUT)
 );
 
   // =========================================================================
@@ -33,7 +33,7 @@ module local_geom_sram
   // =========================================================================
   localparam int DATA_WIDTH = PARALLELISM * 64;  // 256 bits
   localparam int DEPTH = MAX_LINKS;  // 对应 blk_mem_gen_256wr_sp 的写深度 16
-  localparam int ADDR_WIDTH = $clog2(DEPTH);  // 4 bits
+  localparam int ADDR_WIDTH = LLUT_ROW_W;
 
   // Link Look-Up Table (LLUT)
   llut_entry_t [     DEPTH-1:0] llut;
@@ -103,7 +103,7 @@ module local_geom_sram
     if (!rst_n) begin
       for (int i = 0; i < DEPTH; i++) llut[i] <= '0;
     end else if (cfg_we_i && cfg_addr_i < SGU_REG_OFFSET_URDF) begin
-      llut[cfg_addr_i[5:2]] <= llut_entry_t'(cfg_wdata_i[9:0]);
+      llut[cfg_addr_i[5:2]] <= llut_entry_t'(cfg_wdata_i[$bits(llut_entry_t)-1:0]);
     end
   end
 

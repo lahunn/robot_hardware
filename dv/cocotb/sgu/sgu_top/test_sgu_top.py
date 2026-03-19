@@ -34,8 +34,8 @@ from math_utils import (
     get_matrix,
     matrix_to_rot_id,
 )
-from llut_config import configure_llut_entry_via_port
-from sgu_config import configure_link_params_via_port, configure_sgu_geom_via_port
+from llut_config import configure_llut_entry_via_port, _MAX_SPHERES
+from sgu_config import configure_link_params_via_port, configure_sgu_geom_via_port, _LINK_IDX_W
 
 
 # -----------------------------------------------------------------------------
@@ -176,6 +176,13 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
     # Configure
     total_expected = await configure_sgu_iiwa(dut, env, analyzer)
 
+    # Derive per-lane layout from packed output bus width to avoid relying on
+    # simulator-specific packed-struct field handles.
+    sphere_bus_w = len(dut.sphere_data_o)
+    lane_w = sphere_bus_w // 4
+    sphere_idx_w = _MAX_SPHERES.bit_length() - 1 if _MAX_SPHERES > 1 else 1
+    low_ctrl_w = 1 + _LINK_IDX_W + sphere_idx_w
+
     golden_queue = Queue()
 
     # --- Producer ---
@@ -236,14 +243,17 @@ async def run_sgu_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=
                 if dut.sphere_valid_o.value == 1:
                     data = int(dut.sphere_data_o.value)
                     for lane in range(4):
-                        lane_val = (data >> (lane * 75)) & ((1 << 75) - 1)
+                        lane_val = (data >> (lane * lane_w)) & ((1 << lane_w) - 1)
                         is_valid = lane_val & 1
 
                         if is_valid:
                             # Matches scopu_pkg pack order
-                            cx = q2_14_to_float((lane_val >> 59) & 0xFFFF)
-                            cy = q2_14_to_float((lane_val >> 43) & 0xFFFF)
-                            cz = q2_14_to_float((lane_val >> 27) & 0xFFFF)
+                            cz_lsb = low_ctrl_w + 16
+                            cy_lsb = low_ctrl_w + 32
+                            cx_lsb = low_ctrl_w + 48
+                            cx = q2_14_to_float((lane_val >> cx_lsb) & 0xFFFF)
+                            cy = q2_14_to_float((lane_val >> cy_lsb) & 0xFFFF)
+                            cz = q2_14_to_float((lane_val >> cz_lsb) & 0xFFFF)
                             collected_spheres.append(np.array([cx, cy, cz]))
                             # dut._log.info(f"  > Got Sphere {len(collected_spheres)}: ({cx:.2f}, {cy:.2f}, {cz:.2f})")
 

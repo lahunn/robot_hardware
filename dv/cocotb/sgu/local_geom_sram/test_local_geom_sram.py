@@ -58,17 +58,14 @@ class LocalGeomSRAMTester:
         self.dut.read_req_i.value = 1
         self.dut.link_id_i.value = link_id
         self.dut.row_idx_i.value = row_idx
+        # Keep request high for 2 cycles to ride through potential tail write cycle
+        # on the single-port SRAM wrapper.
+        await RisingEdge(self.dut.clk)
         await RisingEdge(self.dut.clk)
         self.dut.read_req_i.value = 0
         
-        # Wait for SRAM output. 
-        # Note: If a write just happened, sram_we stays high for 1 cycle, blocking the read addr.
-        # We need:
-        # Cycle 1 (above): sram_we=1 (Write occurs), Addr=WriteAddr
-        # Cycle 2: sram_we=0, Addr=ReadAddr (SRAM samples ReadAddr)
-        # Cycle 3: Data valid at output
+        # Wait one more cycle for SRAM output to become valid.
         await RisingEdge(self.dut.clk)
-        await RisingEdge(self.dut.clk) # Extra wait for SRAM latency/pipeline flush
 
         raw_data = int(self.dut.rdata_o.value)
         count = int(self.dut.count_o.value)

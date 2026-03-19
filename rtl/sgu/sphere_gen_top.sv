@@ -47,15 +47,15 @@ module sphere_gen_top
   // Local Geometry SRAM Interface
   logic                           sram_read_req;
   logic        [  LINK_IDX_W-1:0] sram_link_id;
-  logic        [             5:0] sram_row_idx;
+  logic        [ LLUT_ROW_W-1:0] sram_row_idx;
   logic        [ SRAM_DATA_W-1:0] sram_rdata;
-  logic        [             5:0] sram_count;
+  logic        [LLUT_COUNT_W-1:0] sram_count;
   logic                           sram_req_q;
   logic        [ PARALLELISM-1:0] mask_q;
   logic        [SPHERE_IDX_W-1:0] base_idx_q;
 
   // Flow Control
-  logic        [             5:0] current_row;
+  logic        [ LLUT_ROW_W-1:0] current_row;
   logic        [SPHERE_IDX_W-1:0] global_sphere_cnt;
   logic                           ack_pending;
   logic                           ptrans_ready;
@@ -116,8 +116,8 @@ module sphere_gen_top
       if (ack_pending) begin
         current_row <= '0;
       end else if (sram_read_req) begin
-        if (current_row != ((sram_count - 6'd1) >> $clog2(PARALLELISM))) begin
-          current_row <= current_row + 6'd1;
+        if (current_row != LLUT_ROW_W'((sram_count - LLUT_COUNT_W'(1)) >> $clog2(PARALLELISM))) begin
+          current_row <= current_row + LLUT_ROW_W'(1);
         end
       end else if (fk_pose_valid && fk_pose_ready) begin
         current_row <= '0;
@@ -134,7 +134,7 @@ module sphere_gen_top
     end else if (ptrans_ready) begin
       if (ack_pending) begin
         ack_pending <= 1'b0;
-      end else if (sram_read_req && (current_row == ((sram_count - 6'd1) >> $clog2(PARALLELISM)))) begin
+      end else if (sram_read_req && (current_row == LLUT_ROW_W'((sram_count - LLUT_COUNT_W'(1)) >> $clog2(PARALLELISM)))) begin
         ack_pending <= 1'b1;
       end
     end
@@ -147,9 +147,9 @@ module sphere_gen_top
     end else if (!soft_rst_n_i) begin
       base_idx_q <= '0;
     end else if (ptrans_ready) begin
-      if ((sram_read_req && fk_link_id == 4'd0 && current_row == '0) ||
-          (fk_pose_valid && fk_pose_ready && fk_link_id == 4'd0 && sram_count == 0)) begin
-        if (sram_read_req) base_idx_q <= '0;
+      if ((sram_read_req && fk_link_id == 0 && current_row == 0) ||
+          (fk_pose_valid && fk_pose_ready && fk_link_id == 0 && sram_count == 0)) begin
+        if (sram_read_req) base_idx_q <= 0;
       end else if (sram_read_req) begin
         base_idx_q <= global_sphere_cnt;
       end
@@ -163,10 +163,10 @@ module sphere_gen_top
     end else if (!soft_rst_n_i) begin
       global_sphere_cnt <= '0;
     end else if (ptrans_ready) begin
-      if ((sram_read_req && fk_link_id == 4'd0 && current_row == '0) ||
-          (fk_pose_valid && fk_pose_ready && fk_link_id == 4'd0 && sram_count == 0)) begin
+      if ((sram_read_req && fk_link_id == 0 && current_row == 0) ||
+          (fk_pose_valid && fk_pose_ready && fk_link_id == 0 && sram_count == 0)) begin
         if (sram_read_req) global_sphere_cnt <= SPHERE_IDX_W'(PARALLELISM);
-        else global_sphere_cnt <= '0;
+        else global_sphere_cnt <= 0;
       end else if (sram_read_req) begin
         global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(PARALLELISM);
       end

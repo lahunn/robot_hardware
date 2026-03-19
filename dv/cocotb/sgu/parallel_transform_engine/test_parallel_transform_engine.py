@@ -16,6 +16,16 @@ from utils import float_to_q2_14, q2_14_to_float
 class PTEngineTester:
     def __init__(self, dut):
         self.dut = dut
+        self.pose_w = len(dut.pose_i)
+        # pose_t width = 12*16 (R+T) + LINK_IDX_W + 4 padding
+        self.link_idx_w = self.pose_w - 196
+
+        self.spheres_w = len(dut.spheres_o)
+        self.lane_w = self.spheres_w // 4
+        # sphere_geo_t width per lane = 2 padding + 4*16 + SPHERE_IDX_W + LINK_IDX_W + 1
+        self.sphere_idx_w = self.lane_w - 67 - self.link_idx_w
+        self.low_ctrl_w = 1 + self.link_idx_w + self.sphere_idx_w
+
         self.dut.valid_i.value = 0
         self.dut.ready_i.value = 1
         self.dut.pose_i.value = 0
@@ -40,7 +50,7 @@ class PTEngineTester:
         # t is 3
         for i in range(3):
             p = (p << 16) | float_to_q2_14(t[i])
-        p = (p << 4) | (link_id & 0xF)
+        p = (p << self.link_idx_w) | (link_id & ((1 << self.link_idx_w) - 1))
         p = (p << 4) | 0  # padding
         return p
 
@@ -60,15 +70,21 @@ class PTEngineTester:
 
     def unpack_sphere_geo(self, val):
         # sphere_geo_t: {cx, cy, cz, r2, sphere_idx, link_id, valid}
-        # Bit widths: 16, 16, 16, 16, 6, 4, 1 = 75 bits
         res = {}
         res["valid"] = val & 0x1
-        res["link_id"] = (val >> 1) & 0xF
-        res["sphere_idx"] = (val >> 5) & 0x3F
-        res["r2"] = q2_14_to_float((val >> 11) & 0xFFFF)
-        res["cz"] = q2_14_to_float((val >> 27) & 0xFFFF)
-        res["cy"] = q2_14_to_float((val >> 43) & 0xFFFF)
-        res["cx"] = q2_14_to_float((val >> 59) & 0xFFFF)
+        link_lsb = 1
+        sphere_lsb = link_lsb + self.link_idx_w
+        r2_lsb = sphere_lsb + self.sphere_idx_w
+        cz_lsb = r2_lsb + 16
+        cy_lsb = cz_lsb + 16
+        cx_lsb = cy_lsb + 16
+
+        res["link_id"] = (val >> link_lsb) & ((1 << self.link_idx_w) - 1)
+        res["sphere_idx"] = (val >> sphere_lsb) & ((1 << self.sphere_idx_w) - 1)
+        res["r2"] = q2_14_to_float((val >> r2_lsb) & 0xFFFF)
+        res["cz"] = q2_14_to_float((val >> cz_lsb) & 0xFFFF)
+        res["cy"] = q2_14_to_float((val >> cy_lsb) & 0xFFFF)
+        res["cx"] = q2_14_to_float((val >> cx_lsb) & 0xFFFF)
         return res
 
 
@@ -91,7 +107,7 @@ async def test_pt_engine_random(dut):
             # Normalize R to be semi-realistic rotation or just random data
             # For testing math, random is fine as long as within Q2.14 range
             t = np.random.uniform(-1, 1, 3)
-            link_id = random.randint(0, 15)
+            link_id = random.randint(0, (1 << tester.link_idx_w) - 1)
 
             spheres = []
             for i in range(4):
@@ -105,7 +121,7 @@ async def test_pt_engine_random(dut):
                 )
 
             mask = random.randint(1, 15)
-            base_idx = random.randint(0, 60)
+            base_idx = random.randint(0, (1 << tester.sphere_idx_w) - 4)
 
             # 2. Drive Inputs
             tester.dut.pose_i.value = tester.pack_pose(R, t, link_id)
@@ -152,7 +168,7 @@ async def test_pt_engine_random(dut):
 
             raw_out = int(dut.spheres_o.value)
             for i in range(4):
-                lane_val = (raw_out >> (i * 75)) & ((1 << 75) - 1)
+                lane_val = (raw_out >> (i * tester.lane_w)) & ((1 << tester.lane_w) - 1)
                 actual = tester.unpack_sphere_geo(lane_val)
 
                 if exp[i]["valid"]:

@@ -37,9 +37,9 @@ module quu_node_adapter
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  
+
   // LFSR & Lane processing
-  logic            [15:0]      lfsr;
+  logic            [        15:0]      lfsr;
   logic            [NUM_CDUS-1:0][2:0] lane_bank_calc;
   logic            [NUM_CDUS-1:0][8:0] lane_addr_calc;
   logic            [NUM_CDUS-1:0]      lane_write_en;
@@ -54,10 +54,10 @@ module quu_node_adapter
 
   // Arbiter (Local Round-Robin to merge N CDU lanes to 1 Output Stream)
   localparam int RR_WIDTH = $clog2(NUM_CDUS);
-  logic            [RR_WIDTH-1:0] rr_ptr;
-  logic            [RR_WIDTH-1:0] grant_idx;
-  logic                           grant_valid;
-  
+  logic [RR_WIDTH-1:0] rr_ptr;
+  logic [RR_WIDTH-1:0] grant_idx;
+  logic                grant_valid;
+
   // =========================================================================
   // 1. Input Processing: LFSR & Filter
   // =========================================================================
@@ -75,22 +75,23 @@ module quu_node_adapter
 
       always_comb begin
         hasher_sphere_i = '{
-          cx        : cdu_result_i[i].cx,
-          cy        : cdu_result_i[i].cy,
-          cz        : cdu_result_i[i].cz,
-          radius_sq : '0,
-          sphere_idx: '0,
-          link_id   : '0,
-          valid     : 1'b1
+            _padding   : '0,
+            cx        : cdu_result_i[i].cx,
+            cy        : cdu_result_i[i].cy,
+            cz        : cdu_result_i[i].cz,
+            radius_sq : '0,
+            sphere_idx: '0,
+            link_id   : '0,
+            valid     : 1'b1
         };
       end
 
       spatial_hasher u_hasher (
-        .sphere_i(hasher_sphere_i),
-        .bank_id_o(lane_bank_calc[i]),
+        .sphere_i  (hasher_sphere_i),
+        .bank_id_o (lane_bank_calc[i]),
         .row_addr_o(lane_addr_calc[i])
       );
-      
+
       // Filter Logic:
       // Keep if Collision OR (Random < Threshold)
       always_comb begin
@@ -115,7 +116,7 @@ module quu_node_adapter
       always_comb begin
         lane_ready_o[i] = !fifo_full[i];
       end
-      
+
       sync_fifo #(
         .WIDTH($bits(quu_update_req_t)),
         .DEPTH(QUU_UPDATE_Q_DEPTH)

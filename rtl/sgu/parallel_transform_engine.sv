@@ -225,7 +225,7 @@ module parallel_transform_engine
           spheres_o[i].cy         <= res_y[i];
           spheres_o[i].cz         <= res_z[i];
           spheres_o[i].radius_sq  <= r2_s2[i];
-          spheres_o[i].sphere_idx <= base_idx_s2 + 6'(i);
+          spheres_o[i].sphere_idx <= base_idx_s2 + SPHERE_IDX_W'(i);
           spheres_o[i].link_id    <= pose_s2.link_id;
           spheres_o[i].valid      <= 1'b1;
         end else begin
