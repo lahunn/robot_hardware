@@ -45,3 +45,5 @@ data/*
 gen_sram/*
 impl/synopsys/logs/*
 readme.pdf
+impl/synopsys_16COPU_4CDU/*
+.venv/*

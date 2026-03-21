@@ -11,7 +11,7 @@ WORK_DIR = work
 REPORT_DIR = reports
 SCRIPT_DIR = scripts
 
-.PHONY: syn power gui clean setup gen_sub_area
+.PHONY: syn power gui clean setup gen_sub_area export_gls
 
 setup:
 	mkdir -p $(WORK_DIR) $(LOG_DIR) ../$(REPORT_DIR)
@@ -24,6 +24,9 @@ gen_sub_area: setup
 
 power: setup
 	cd $(WORK_DIR) && $(DC_SHELL) -f ../$(SCRIPT_DIR)/power_analysis.tcl | tee ../$(LOG_DIR)/power.log
+
+export_gls: setup
+	cd $(WORK_DIR) && $(DC_SHELL) -f ../$(SCRIPT_DIR)/export_verilator_netlist.tcl | tee ../$(LOG_DIR)/export_gls.log
 
 gui: setup
 	cd $(WORK_DIR) && design_vision &

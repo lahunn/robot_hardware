@@ -39,19 +39,30 @@ check_design > ../reports/check_design.rpt
 # 3. Apply Constraints
 source ../constraints/mpaccel.sdc
 
+# Sprint mode: prioritize setup timing closure for this synthesis run
+set_cost_priority -delay
+set_max_area 0
+
 # 4. Compile
-compile_ultra -gate_clock -no_autoungroup
+compile_ultra -gate_clock -timing_high_effort_script -retime
+compile_ultra -incremental -timing_high_effort_script -retime
+compile_ultra -incremental -timing_high_effort_script -retime
 
 # 5. Write Outputs
 change_names -hierarchy -rules verilog
+set verilogout_no_tri true
+set verilogout_show_unconnected_pins false
+set verilogout_equation false
 set bus_naming_style {%s[%d]}
-set_app_var verilogout_no_tri true
-write -format verilog -hierarchy -output ../work/${DESIGN_NAME}.v
+write_file -format verilog -hierarchy -output ../work/${DESIGN_NAME}.v
 write_file -format ddc     -hierarchy -output ../work/${DESIGN_NAME}.ddc
 write_sdf ../work/${DESIGN_NAME}.sdf
 
 # 6. Reports
 report_timing > ../reports/timing.rpt
+report_timing -delay max -max_paths 10 > ../reports/timing_top10.rpt
+report_timing -path full -delay max -max_paths 20 -nworst 3 -transition_time -capacitance > ../reports/timing_sprint_top20.rpt
+report_qor > ../reports/qor.rpt
 report_area -hierarchy -nosplit > ../reports/area.rpt
 report_power -hierarchy -nosplit > ../reports/power.rpt
 report_constraint -all_violators > ../reports/violators.rpt
