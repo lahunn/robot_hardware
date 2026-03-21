@@ -120,7 +120,7 @@ module local_geom_sram
     .clka (clk),
     .ena  (sram_we | read_req_i),                   // 读写请求任意一个有效时，拉高使能
     .wea  (sram_we),                                // 高电平写使能
-    .addra(sram_we ? sram_wr_addr : abs_row_addr),  // 4-bit 共享地址线 (写优先或按需切线)
+    .addra(sram_we ? sram_wr_addr : abs_row_addr),  // 3-bit 共享地址线 (写优先或按需切线)
     .dina (asm_buf),                                // 256-bit 数据输入
     .douta(rdata_o)                                 // 256-bit 数据输出
   );

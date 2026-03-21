@@ -43,7 +43,10 @@ source ../constraints/mpaccel.sdc
 compile_ultra -gate_clock -no_autoungroup
 
 # 5. Write Outputs
-write_file -format verilog -hierarchy -output ../work/${DESIGN_NAME}.v
+change_names -hierarchy -rules verilog
+set bus_naming_style {%s[%d]}
+set_app_var verilogout_no_tri true
+write -format verilog -hierarchy -output ../work/${DESIGN_NAME}.v
 write_file -format ddc     -hierarchy -output ../work/${DESIGN_NAME}.ddc
 write_sdf ../work/${DESIGN_NAME}.sdf
 

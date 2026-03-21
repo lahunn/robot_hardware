@@ -22,8 +22,8 @@ package scopu_pkg;
   // -------------------------------------------------------------------------
   localparam int PARALLELISM = 4;  // P lanes
   localparam int NUM_PRED_CHANNELS = 2;  // Double Predictor
-  localparam int NUM_CDUS = 4;  // Number of CDU cores per S-COPU instance (Total 16 in system)
-  localparam int NUM_SCOPU_CORES = 16;  // Number of S-COPU instances in MPAccel
+  localparam int NUM_CDUS = 8;  // Number of CDU cores per S-COPU instance (Total 16 in system)
+  localparam int NUM_SCOPU_CORES = 4;  // Number of S-COPU instances in MPAccel
 
   localparam int MAX_SPHERES = 32;
   localparam int MAX_LINKS = 8;
@@ -146,7 +146,7 @@ package scopu_pkg;
 
   typedef struct packed {
     logic [LLUT_COUNT_W-1:0] count;
-    logic [LLUT_ROW_W-1:0] start_row;
+    logic [LLUT_ROW_W-1:0]   start_row;
   } llut_entry_t;
 
   typedef struct packed {
@@ -166,7 +166,7 @@ package scopu_pkg;
   } pose_t;
 
   typedef struct packed {
-    logic [1:0]            _padding;
+    logic [1:0]              _padding;
     fp16_q214_t              cx;
     fp16_q214_t              cy;
     fp16_q214_t              cz;
