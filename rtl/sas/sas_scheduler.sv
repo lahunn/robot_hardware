@@ -201,7 +201,7 @@ module sas_scheduler
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       sys_done_q <= 1'b0;
-    end else if (ctrl_reg_i.start || ctrl_reg_i.soft_rst) begin
+    end else if (ctrl_reg_i.start || ctrl_reg_i.soft_rst || ctrl_reg_i.irq_clear) begin
       sys_done_q <= 1'b0;
     end else if (state_q == ST_SCAN && state_d == ST_IDLE) begin
       sys_done_q <= 1'b1;

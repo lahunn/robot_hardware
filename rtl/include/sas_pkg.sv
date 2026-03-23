@@ -38,7 +38,8 @@ package sas_pkg;
   // Control Register (REG_CTRL at 0x00)
   typedef struct packed {
     logic        soft_rst;   // [31] Global Soft Reset
-    logic [22:0] _rsvd;      // [30:8]
+    logic        irq_clear;  // [30] Interrupt Clear
+    logic [21:0] _rsvd;      // [29:8]
     logic [4:0]  step_size;  // [7:3] Step Size for Intra-motion sampling
     logic [1:0]  mode;       // [2:1] 00:Feasibility, 01:Connectivity, 10:Complete
     logic        start;      // [0]   Start Trigger

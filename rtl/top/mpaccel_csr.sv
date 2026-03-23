@@ -71,9 +71,10 @@ module mpaccel_csr
   always_comb begin
     next_ctrl = reg_ctrl;
 
-    // 1. Self-clearing start bit & soft reset
-    if (reg_ctrl.start)    next_ctrl.start    = 1'b0;
-    if (reg_ctrl.soft_rst) next_ctrl.soft_rst = 1'b0;
+    // 1. Self-clearing start bit, soft reset & irq_clear
+    if (reg_ctrl.start)     next_ctrl.start     = 1'b0;
+    if (reg_ctrl.soft_rst)  next_ctrl.soft_rst  = 1'b0;
+    if (reg_ctrl.irq_clear) next_ctrl.irq_clear = 1'b0;
 
     // 2. Host Write Override
     if (cfg_en && cfg_we && (cfg_addr[11:0] == CSR_OFFSET_CTRL)) begin
