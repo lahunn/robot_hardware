@@ -32,7 +32,7 @@ async def test_driver_verification(dut):
     axi_master = AxiMaster(
         AxiBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst_n, reset_active_level=False
     )
-    hal_sim = CocotbHALAdapter(axi_master)
+    hal_sim = CocotbHALAdapter(axi_master, dut=dut)
     driver = MPAccelDriver(hal=hal_sim)
 
     dut._log.info("Driver Initialized with cocotb HAL Adapter.")
@@ -61,10 +61,17 @@ async def test_driver_verification(dut):
     dut._log.info("Robot configuration loaded.")
 
     # 4. Step 2: Load Environment (CDU Config)
-    # Load a single occupied root node
-    octree = [{"status": [2] * 8, "base_idx": 0}]
-    await driver.update_environment(octree)
+    # Driver expects obstacles as (center, half_ext) tuples.
+    obstacles = [([0.5, 0.0, 0.5], [0.05, 0.05, 0.05])]
+    await driver.update_environment(obstacles)
     dut._log.info("Environment octree loaded.")
+
+    # Clear all 16 SAS motion slots to avoid stale metadata blocking sys_done.
+    for slot in range(16):
+        base_addr = 0x4000 + slot * 32
+        for word_idx in range(8):
+            await hal_sim.write(base_addr + word_idx * 4, 0)
+    dut._log.info("Cleared all SAS motion slots.")
 
     # 5. Step 3: Run Collision Check (SAS Batching)
     # Test task: Move from zero pose to 0.1 rad
