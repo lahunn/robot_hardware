@@ -64,9 +64,12 @@ def init_test_seed(dut):
 async def setup_dut(dut):
     """Setup Clock, Reset, AXI"""
     init_test_seed(dut)
-    cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
+    cocotb.start_soon(Clock(dut.clk, 2.5, units="ns").start())
     dut.rst_n.value = 0
     await Timer(100, units="ns")
+    # GLS: release reset away from clock edge to reduce transient X/Z.
+    await RisingEdge(dut.clk)
+    await Timer(1, units="ns")
     dut.rst_n.value = 1
 
     axi = AxiMaster(
@@ -75,6 +78,10 @@ async def setup_dut(dut):
         dut.rst_n,
         reset_active_level=False,
     )
+
+    # Give gate-level netlist a few cycles to settle before first AXI access.
+    for _ in range(5):
+        await RisingEdge(dut.clk)
     return axi
 
 

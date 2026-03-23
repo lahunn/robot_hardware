@@ -18,6 +18,7 @@ if { ![file exists $ddc_file] } {
 read_file -format ddc $ddc_file
 current_design $DESIGN_NAME
 link
+apply_design_dependent_dc_options
 
 echo "Successfully loaded synthesized design: $DESIGN_NAME"
 

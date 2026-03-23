@@ -1,22 +1,16 @@
-# Makefile
+# Makefile (simulator selector)
+# Usage:
+#   make                             # default Verilator flow
+#   make SIMULATOR=verilator         # explicitly use Verilator flow
+#   make SIMULATOR=vcs vcs_gls       # VCS GLS with VPD dump
+#   make SIMULATOR=vcs vcs_gls_saif  # VCS GLS + SAIF generation
 
-# Defaults
-SIM ?= verilator
-TOPLEVEL_LANG ?= verilog
+SIMULATOR ?= verilator
 
-# Source Files
-F ?= mpaccel_top.f
-VERILOG_SOURCES = $(shell grep -v '^\s*//' $(F) | grep -v '^\s*$$')
-
-# Top Module
-TOPLEVEL = mpaccel_top
-
-# Test Module
-MODULE ?= test_mpaccel_system
-
-# Enable Waveform Generation (VCD)
-EXTRA_ARGS += --trace --trace-structs
-
-include $(shell cocotb-config --makefiles)/Makefile.sim
-#   - sgu_top
-#   - s_copu_top
+ifeq ($(SIMULATOR),verilator)
+include Makefile.verilator
+else ifeq ($(SIMULATOR),vcs)
+include Makefile.vcs
+else
+$(error Unsupported SIMULATOR='$(SIMULATOR)'. Use 'verilator' or 'vcs')
+endif

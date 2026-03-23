@@ -35,6 +35,7 @@ current_design $DESIGN_NAME
 # 2. Check & Link
 link
 check_design > ../reports/check_design.rpt
+apply_design_dependent_dc_options
 
 # 3. Apply Constraints
 source ../constraints/mpaccel.sdc

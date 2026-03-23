@@ -11,4 +11,4 @@
 ../../../../gen_sram/generated_sram/sram_256x24/sram_256x24.v
 
 // Synthesized gate-level netlist (top: mpaccel_top)
-../../../../impl/synopsys/work/mpaccel_top.v
+../../../../impl/synopsys/work/mpaccel_top_gls.v

@@ -1,7 +1,7 @@
 # s_copu.sdc
 # Timing constraints for S-COPU
 
-set CLK_PERIOD 5.0
+set CLK_PERIOD 2.5
 set CLK_NAME "clk"
 
 create_clock -name $CLK_NAME -period $CLK_PERIOD [get_ports clk]

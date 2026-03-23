@@ -1,8 +1,8 @@
 // System Level Verification Filelist (Real RTL)
 
 // Packages
-../../../../rtl/include/fixed_point_pkg.sv
 ../../../../rtl/include/scopu_pkg.sv
+../../../../rtl/include/fixed_point_pkg.sv
 ../../../../rtl/include/sas_pkg.sv
 
 // Common IPs

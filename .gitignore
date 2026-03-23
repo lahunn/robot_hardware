@@ -47,3 +47,6 @@ impl/synopsys/logs/*
 readme.pdf
 impl/synopsys_16COPU_4CDU/*
 .venv/*
+impl/synopsys_4COPU_4CDU/*
+dv/cocotb/system/mpaccel_top/fsdb2vcdLog/*.log
+dv/cocotb/system/mpaccel_top/*.log
