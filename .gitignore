@@ -48,8 +48,8 @@ readme.pdf
 impl/synopsys_16COPU_4CDU/*
 .venv/*
 logfiles_BIT_link/link_info_2000.pkl
-pynq_test/README.md
-pynq_test/test_mpaccel_ip.py
 impl/synopsys_4COPU_4CDU/*
 dv/cocotb/system/mpaccel_top/fsdb2vcdLog/*.log
 dv/cocotb/system/mpaccel_top/*.log
+doc/6_【正点原子】MPSoC-P15之PYNQ开发指南_V1.0.pdf
+problems/*

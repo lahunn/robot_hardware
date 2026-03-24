@@ -1,35 +1,40 @@
 import numpy as np
-import math
 import asyncio
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Tuple
 from .config import *
 from .hal import MPAccelHAL
 
 class MPAccelDriver:
     def __init__(self, hal: MPAccelHAL):
+        """
+        Main driver for the MPAccel hardware.
+        Args:
+            hal: Hardware Abstraction Layer (PynqHALAdapter or CocotbHALAdapter)
+        """
         self.hal = hal
         self.queued_tasks = []
-        # 硬件互斥锁：确保 AXI 总线和硬件核心在配置与运行期间不被干扰
+        # Mutex to ensure atomic access to the AXI bus and hardware pipeline
         self.hw_lock = asyncio.Lock()
 
     async def init_robot(self, robot_config: Dict[str, Any]):
         """
-        Configures the robot geometry (SGU and LLUT).
+        Configures the robot geometry (LLUT, URDF parameters, and local spheres).
         """
         async with self.hw_lock:
             links = robot_config.get("links", [])
-            current_sgu_geom_row = 0
+            current_geom_row = 0
 
-            for i, link in enumerate(links):
+            for i, link in enumerate(links[:MAX_LINKS]):
                 spheres = link.get("spheres", [])
                 cnt = len(spheres)
                 is_last = (i == len(links) - 1)
                 
-                # 1. LLUT Entry
-                llut_val = pack_llut_entry(cnt, current_sgu_geom_row)
-                await self.hal.write(ADDR_SGU_CONFIG + i * 4, llut_val)
+                # 1. Config LLUT (Lookup Table for sphere counts and start rows)
+                llut_val = pack_llut_entry(cnt, current_geom_row)
+                addr_llut = ADDR_SGU_BASE + OFF_SGU_LLUT + i * 4
+                await self.hal.write(addr_llut, llut_val)
 
-                # 2. Link Parameters
+                # 2. Link URDF Parameters (tx, ty, tz, rotation, etc.)
                 w0, w1 = pack_link_params(
                     rot_id=link.get("rot_id", 0),
                     tx=link["t"][0], ty=link["t"][1], tz=link["t"][2],
@@ -37,119 +42,118 @@ class MPAccelDriver:
                     is_last=is_last,
                     axis_type=link.get("axis_type", 0),
                     joint_idx=link.get("joint_idx", 0),
-                    invert_axis=link.get("invert_axis", 0)
+                    invert_axis=link.get("invert_axis", False)
                 )
-                link_param_base = ADDR_SGU_CONFIG + 0x100 + i * 8
-                await self.hal.write(link_param_base, w0)
-                await self.hal.write(link_param_base + 4, w1)
+                addr_urdf = ADDR_SGU_BASE + OFF_SGU_URDF + i * 8
+                await self.hal.write(addr_urdf, w0)
+                await self.hal.write(addr_urdf + 4, w1)
 
-                # 3. Sphere Geometries
-                for si, s in enumerate(spheres):
-                    row = current_sgu_geom_row + (si // 4)
+                # 3. Sphere Geometries (Local coordinates relative to link)
+                # SGU_GEOM uses 32-byte rows (one row per 4 spheres)
+                for si, s in enumerate(spheres[:MAX_SPHERES]):
+                    row = current_geom_row + (si // 4)
                     lane = si % 4
                     sw0, sw1 = pack_sphere_geom(s[0], s[1], s[2], s[3])
-                    addr = ADDR_SGU_GEOM + row * 32 + lane * 8
-                    await self.hal.write(addr, sw0)
-                    await self.hal.write(addr + 4, sw1)
+                    # addr = row_base + lane_offset
+                    addr_geom = ADDR_SGU_BASE + OFF_SGU_GEOM + row * 32 + lane * 8
+                    await self.hal.write(addr_geom, sw0)
+                    await self.hal.write(addr_geom + 4, sw1)
                 
-                current_sgu_geom_row += (cnt + 3) // 4
+                # Update current_geom_row based on packed rows
+                current_geom_row += (cnt + 3) // 4
 
-    async def update_environment(self, obstacles: List[Any]):
+    async def update_environment(self, obstacles: List[Tuple[np.ndarray, np.ndarray]]):
         """
-        Configures the Octree Environment (DEM).
+        Initializes the linear octree environment in the CDU cores.
         """
         async with self.hw_lock:
             octree_data = generate_octree_data(obstacles)
             for i, val in enumerate(octree_data):
-                await self.hal.write(ADDR_OCTREE_BASE + i * 4, val)
+                # Write to the Octree memory base
+                await self.hal.write(ADDR_CDU_BASE + i * 4, val)
 
     def add_edge_task(self, state_start: np.ndarray, state_end: np.ndarray, eps: float = 0.05):
         """
-        Adds an edge feasibility task to the Python-side queue.
-        This is a lightweight O(1) operation, intended for explicit batching in algorithms like BIT*.
+        Adds a motion segment task to the local queue.
+        Calculates required interpolation steps based on epsilon.
         """
         diff = state_end - state_start
         dist = np.linalg.norm(diff)
         steps = max(1, int(dist / eps))
+        # Step delta per hardware tick
         delta = diff / steps
         
-        task = {
-            "start": state_start,
-            "delta": delta,
+        self.queued_tasks.append({
+            "start": state_start.tolist(),
+            "delta": delta.tolist(),
             "count": steps
-        }
-        self.queued_tasks.append(task)
+        })
 
     async def execute_batch(self) -> List[bool]:
         """
-        Explicitly triggers hardware execution for the current task queue.
-        Protected by hardware mutex.
+        Submits up to 16 tasks to hardware SAS RAM and triggers execution.
+        Returns a list of booleans: True if collision-free, False if collision detected.
         """
         async with self.hw_lock:
-            return await self._execute_batch_internal()
+            if not self.queued_tasks:
+                return []
 
-    async def _execute_batch_internal(self) -> List[bool]:
-        """
-        Internal implementation of batch execution. Assumes hw_lock is already held.
-        """
-        if not self.queued_tasks:
-            return []
+            # SAS supports up to 16 logical motions in one batch
+            num_tasks = min(len(self.queued_tasks), 16)
+            tasks_to_run = self.queued_tasks[:num_tasks]
+            self.queued_tasks = self.queued_tasks[num_tasks:]
 
-        num_tasks = min(len(self.queued_tasks), 16)
-        tasks_to_run = self.queued_tasks[:num_tasks]
-        self.queued_tasks = self.queued_tasks[num_tasks:]
+            # 1. Upload task metadata to SAS RAM
+            for i, task in enumerate(tasks_to_run):
+                # Returns 8 32-bit words
+                words = pack_sas_motion_config(
+                    motion_id=i,
+                    pose_count=task["count"],
+                    start_pose=task["start"],
+                    step_delta=task["delta"]
+                )
+                base_addr = ADDR_SAS_BASE + i * 32
+                for word_idx, val in enumerate(words):
+                    await self.hal.write(base_addr + word_idx * 4, val)
 
-        # 1. Write Tasks to SAS RAM
-        for i, task in enumerate(tasks_to_run):
-            packed_config = pack_sas_motion_config(
-                motion_id=i,
-                pose_count=task["count"],
-                start_pose=task["start"],
-                step_delta=task["delta"]
-            )
-            base_addr = ADDR_SAS_RAM_BASE + i * 32
-            for word_idx in range(8):
-                word_val = (packed_config >> (word_idx * 32)) & 0xFFFFFFFF
-                await self.hal.write(base_addr + word_idx * 4, word_val)
+            # 2. Trigger start (Bit 0 of REG_CTRL)
+            # Preserve current configuration (mode, step_size)
+            ctrl_current = await self.hal.read(ADDR_CSR_BASE + OFF_CTRL)
+            await self.hal.write(ADDR_CSR_BASE + OFF_CTRL, ctrl_current | 1)
 
-        # 2. Start Hardware
-        await self.hal.write(ADDR_CSR_CTRL, 1)
+            # 3. Wait for Hardware Interrupt
+            # Typical motion planning takes < 100ms
+            await self.hal.wait_for_irq(timeout=1000000)
 
-        # 3. Wait for IRQ
-        await self.hal.wait_for_irq()
-
-        # 4. Read Results
-        collision_map = await self.hal.read(ADDR_COLLISION_MAP)
-        
-        results = []
-        for i in range(num_tasks):
-            collided = (collision_map >> i) & 0x1
-            results.append(not bool(collided)) 
+            # 4. Read Collision Bitmap
+            # 1 = Collision found for motion i
+            collision_bitmap = await self.hal.read(ADDR_CSR_BASE + OFF_COLLISION_MAP)
             
-        # Reset CTRL
-        await self.hal.write(ADDR_CSR_CTRL, 0)
-        return results
-
-    async def _edge_fp(self, state_start: np.ndarray, state_end: np.ndarray, eps: float = 0.05) -> bool:
-        """
-        Atomic sequential edge check. 
-        Intended for algorithms that need immediate results (like serial RRT).
-        """
-        async with self.hw_lock:
-            # Note: This will also flush any previously 'orphaned' tasks in the queue
-            idx = len(self.queued_tasks)
-            self.add_edge_task(state_start, state_end, eps)
-            
-            # Flush queue until we reach our task
-            while idx >= 16:
-                await self._execute_batch_internal()
-                idx -= 16
+            results = []
+            for i in range(num_tasks):
+                collided = (collision_bitmap >> i) & 0x1
+                results.append(not bool(collided))
                 
-            results = await self._execute_batch_internal()
-            return results[idx]
+            return results
 
-    async def _state_fp(self, state: np.ndarray) -> bool:
+    async def check_edge_immediate(self, start: np.ndarray, end: np.ndarray, eps: float = 0.05) -> bool:
         """
-        Atomic sequential state check.
+        Helper for serial algorithms (like RRT) that need immediate results.
+        Flushes previous tasks and executes the requested edge immediately.
         """
-        return await self._edge_fp(state, state, eps=1.0)
+        # Save previous queue
+        old_queue = self.queued_tasks
+        self.queued_tasks = []
+        
+        self.add_edge_task(start, end, eps)
+        # Handle cases where the edge might be split into multiple 16-task batches (unlikely but safe)
+        final_ok = True
+        while self.queued_tasks:
+            batch_res = await self.execute_batch()
+            if not all(batch_res):
+                final_ok = False
+                break
+        
+        # Restore old queue
+        self.queued_tasks = old_queue
+        return final_ok

@@ -381,6 +381,60 @@ async def test_full_load_16_motions(dut):
 
 
 @cocotb.test()
+async def test_interrupt_assertion(dut):
+    """
+    TC: Verify if the interrupt signal is properly asserted high after detection completes.
+    """
+    axi = await setup_dut(dut)
+    if SCopuRefModel is None:
+        dut._log.warning("RefModel not found, skipping.")
+        return
+
+    ref_model = SCopuRefModel("iiwa", device="cuda:0")
+    if not ref_model.enabled:
+        dut._log.warning("RefModel disabled (PyBullet/Curobo init failed), skipping.")
+        return
+
+    # 1. Config Environment & Geometry
+    await step_config_environment(axi, dut)
+    await step_config_geometry(axi, dut, ref_model)
+    await clear_all_sas_motion_slots(axi, dut)
+
+    # 2. Load a simple motion
+    q_start = [0.0] * 7
+    q_delta = [0.0] * 7
+    count = 1
+    await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, 0, 0, count, q_start, q_delta)
+
+    # 3. Start System
+    dut._log.info("Starting system to test interrupt...")
+    await axi.write(ADDR_CSR_CTRL, (1).to_bytes(4, "little"))
+
+    # 4. Wait for IRQ
+    timeout = 100000
+    irq_fired = False
+    for _ in range(timeout):
+      await RisingEdge(dut.clk)
+      if dut.irq_o.value == 1:
+         irq_fired = True
+         break
+    assert irq_fired, "Interrupt signal (irq_o) was not asserted after detection completed!"
+    dut._log.info("Interrupt signal (irq_o) successfully asserted high!")
+
+    # 5. Clear IRQ
+    dut._log.info("Testing interrupt clear (irq_clear bit)...")
+    # Write 1 to bit 30 (irq_clear)
+    await axi.write(ADDR_CSR_CTRL, (1 << 30).to_bytes(4, "little"))
+    
+    # Wait a few cycles for the clear to propagate
+    for _ in range(5):
+        await RisingEdge(dut.clk)
+        
+    assert dut.irq_o.value == 0, "Interrupt signal (irq_o) was not cleared after writing irq_clear!"
+    dut._log.info("Interrupt signal (irq_o) successfully cleared!")
+
+
+@cocotb.test()
 async def test_full_system_flow(dut):
     """
     Level 3: End-to-End System Test using Real RTL.
@@ -412,4 +466,12 @@ async def test_full_system_flow(dut):
     expected_bitmap = await step_load_motions(axi, dut, ref_model)
 
     # Step 4: Run & Check
+
     await step_run_and_check(axi, dut, expected_bitmap)
+
+    
+
+    
+
+
+    
