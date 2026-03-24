@@ -152,25 +152,33 @@ def pack_sas_motion_config(motion_id: int, pose_count: int,
 def generate_octree_data(obstacles: List[Tuple[np.ndarray, np.ndarray]]) -> List[int]:
     """
     Generates a linear octree from obstacles.
-    octree_node_t: [31:16] child_status, [15:10] rsvd, [9:0] child_base_idx
+    octree_node_t: [31:16] child_status (8 x 2-bit), [15:10] rsvd, [9:0] child_base_idx
     """
     res = OCTREE_GRID_RES
     grid = np.zeros((res, res, res), dtype=bool)
     
     def coord_to_idx(val):
-        idx = int((val + 1.0) / WORLD_SIZE * res)
+        # Correct mapping: -1.0 -> 0, 1.0 -> 64 (res)
+        # We use WORLD_SIZE=2.0 centered at 0
+        idx = int((val + 1.0) / 2.0 * res)
         return np.clip(idx, 0, res - 1)
 
+    # 1. Rasterize obstacles into the occupancy grid
     for center, half_ext in obstacles:
         ix_min, ix_max = coord_to_idx(center[0]-half_ext[0]), coord_to_idx(center[0]+half_ext[0])
         iy_min, iy_max = coord_to_idx(center[1]-half_ext[1]), coord_to_idx(center[1]+half_ext[1])
         iz_min, iz_max = coord_to_idx(center[2]-half_ext[2]), coord_to_idx(center[2]+half_ext[2])
         grid[ix_min:ix_max+1, iy_min:iy_max+1, iz_min:iz_max+1] = True
 
+    # 2. Build Linear Octree (Breadth-First Search)
+    # Each node in queue: ((x_range), (y_range), (z_range), level)
     queue = [((0, res), (0, res), (0, res), 0)]
-    addr_ptr = 1
     mem_image = []
     idx = 0
+    
+    # Track the current address pointer in the DEM RAM
+    # Root is at index 0, children start at index 1
+    child_ptr = 1
     
     while idx < len(queue):
         xr, yr, zr, level = queue[idx]
@@ -180,9 +188,9 @@ def generate_octree_data(obstacles: List[Tuple[np.ndarray, np.ndarray]]) -> List
         children_to_add = []
         
         mid_x, mid_y, mid_z = (xr[0]+xr[1])//2, (yr[0]+yr[1])//2, (zr[0]+zr[1])//2
-        slices = [xr, yr, zr]
-        mids = [mid_x, mid_y, mid_z]
         
+        # S-COPU hardware expected child order (k=0..7):
+        # xi = k[0], yi = k[1], zi = k[2]
         for k in range(8):
             xi, yi, zi = k&1, (k>>1)&1, (k>>2)&1
             x_s = (xr[0], mid_x) if xi==0 else (mid_x, xr[1])
@@ -191,19 +199,26 @@ def generate_octree_data(obstacles: List[Tuple[np.ndarray, np.ndarray]]) -> List
             
             block = grid[x_s[0]:x_s[1], y_s[0]:y_s[1], z_s[0]:z_s[1]]
             
-            if not np.any(block): status = 0 # Empty
-            elif np.all(block) or level + 1 == MAX_OCTREE_LEVEL: status = 2 # Full
+            if not np.any(block): 
+                status = 0 # Empty
+            elif np.all(block) or (level + 1 >= MAX_OCTREE_LEVEL): 
+                status = 2 # Full
             else:
                 status = 1 # Mixed
                 children_to_add.append((x_s, y_s, z_s, level + 1))
             
-            child_status |= status << (k * 2)
+            # Pack status: 2 bits per child
+            child_status |= (status << (k * 2))
             
-        base_idx = addr_ptr if children_to_add else 0
-        addr_ptr += len(children_to_add)
+        # If there are Mixed children, they will be stored sequentially starting at child_ptr
+        base_idx = child_ptr if children_to_add else 0
+        child_ptr += len(children_to_add)
+        
+        # Add mixed children to the processing queue
         queue.extend(children_to_add)
         
-        # octree_node_t: [31:16] status, [15:10] rsvd, [9:0] base
+        # Pack into hardware word (octree_node_t)
+        # [31:16] status, [15:10] padding, [9:0] base_idx
         val = (child_status << 16) | (base_idx & 0x3FF)
         mem_image.append(val)
         

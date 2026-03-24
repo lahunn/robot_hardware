@@ -5,6 +5,56 @@ from .config import *
 from .hal import MPAccelHAL
 
 class MPAccelDriver:
+    @staticmethod
+    def get_default_iiwa_config() -> Dict[str, Any]:
+        """
+        Returns a fixed 7-DOF IIWA robot configuration for the hardware accelerator.
+        These parameters match the hardware representation extracted during DV verification.
+        """
+        links = [
+            {
+                "name": "iiwa7_link_0", "rot_id": 0, "t": [0.0, 0.0, 0.0],
+                "active": True, "is_last": False, "axis_type": 3, "joint_idx": 0, "invert_axis": 0,
+                "spheres": []
+            },
+            {
+                "name": "iiwa7_link_1", "rot_id": 0, "t": [0.0, 0.0, 0.15],
+                "active": True, "is_last": False, "axis_type": 2, "joint_idx": 0, "invert_axis": 0,
+                "spheres": [[0.0, 0.0, 0.0, 0.007225], [0.0, -0.05, 0.10, 0.005625], [0.0, -0.05, 0.18, 0.007225]]
+            },
+            {
+                "name": "iiwa7_link_2", "rot_id": 12, "t": [0.0, 0.0, 0.19],
+                "active": True, "is_last": False, "axis_type": 2, "joint_idx": 1, "invert_axis": 0,
+                "spheres": [[0.0, 0.0, 0.0, 0.007225], [0.0, 0.02, 0.06, 0.005625], [0.0, 0.10, 0.03, 0.005625], [0.0, 0.18, 0.0, 0.007225]]
+            },
+            {
+                "name": "iiwa7_link_3", "rot_id": 12, "t": [0.0, 0.21, 0.0],
+                "active": True, "is_last": False, "axis_type": 2, "joint_idx": 2, "invert_axis": 0,
+                "spheres": [[0.0, 0.0, 0.08, 0.007225], [0.0, 0.06, 0.16, 0.005625], [0.0, 0.05, 0.22, 0.005625]]
+            },
+            {
+                "name": "iiwa7_link_4", "rot_id": 1, "t": [0.0, 0.0, 0.19],
+                "active": True, "is_last": False, "axis_type": 2, "joint_idx": 3, "invert_axis": 0,
+                "spheres": [[0.0, 0.0, 0.0, 0.007225], [0.0, 0.0, 0.05, 0.005625], [0.0, 0.07, 0.05, 0.004225], [0.0, 0.11, 0.03, 0.004225], [0.0, 0.15, 0.01, 0.005625]]
+            },
+            {
+                "name": "iiwa7_link_5", "rot_id": 12, "t": [0.0, 0.21, 0.0],
+                "active": True, "is_last": False, "axis_type": 2, "joint_idx": 4, "invert_axis": 0,
+                "spheres": [[0.0, 0.0, 0.02, 0.007225], [0.0, 0.03, 0.07, 0.004225], [0.0, 0.08, 0.13, 0.003025]]
+            },
+            {
+                "name": "iiwa7_link_6", "rot_id": 1, "t": [0.0, 0.0607, 0.19],
+                "active": True, "is_last": False, "axis_type": 2, "joint_idx": 5, "invert_axis": 0,
+                "spheres": [[0.0, 0.0, 0.0, 0.004225], [0.0, 0.0, 0.05, 0.007225], [0.0, -0.04, 0.075, 0.004225], [0.0, 0.085, 0.06, 0.0049]]
+            },
+            {
+                "name": "iiwa7_link_7", "rot_id": 12, "t": [0.0, 0.081, 0.0607],
+                "active": True, "is_last": True, "axis_type": 2, "joint_idx": 6, "invert_axis": 0,
+                "spheres": []
+            }
+        ]
+        return {"links": links}
+
     def __init__(self, hal: MPAccelHAL):
         """
         Main driver for the MPAccel hardware.
@@ -40,9 +90,9 @@ class MPAccelDriver:
                     tx=link["t"][0], ty=link["t"][1], tz=link["t"][2],
                     active=link.get("active", True),
                     is_last=is_last,
-                    axis_type=link.get("axis_type", 0),
+                    axis_type=link.get("axis_type", 3), # Default to fixed axis
                     joint_idx=link.get("joint_idx", 0),
-                    invert_axis=link.get("invert_axis", False)
+                    invert_axis=bool(link.get("invert_axis", 0))
                 )
                 addr_urdf = ADDR_SGU_BASE + OFF_SGU_URDF + i * 8
                 await self.hal.write(addr_urdf, w0)
@@ -131,7 +181,9 @@ class MPAccelDriver:
             
             results = []
             for i in range(num_tasks):
+                # 1 means hardware DETECTED collision
                 collided = (collision_bitmap >> i) & 0x1
+                # Return True if FREE (not collided), False if COLLIDED
                 results.append(not bool(collided))
                 
             return results

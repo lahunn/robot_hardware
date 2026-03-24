@@ -21,21 +21,29 @@ async def run_simple_test():
     driver = MPAccelDriver(hal)
 
     # 2. Load Problem (G1, Index 0)
-    pm = ProblemManager(str(REPO_ROOT / "problems/G1/problems.pkl"))
+    pm = ProblemManager(str(REPO_ROOT / "problems/G5/problems.pkl"))
     prob = pm.init_new_problem(0)
     obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]
     
-    # 3. Robot Config (7-DOF)
-    robot_config = {"links": [{"rot_id": 0, "t": [0.2, 0, 0], "active": True, "joint_idx": i, 
-                               "spheres": [[0,0,0, 0.05**2]]} for i in range(7)]}
+    # 3. Robot Config (7-DOF IIWA from Driver)
+    robot_config = MPAccelDriver.get_default_iiwa_config()
     
     # 4. Setup Env and Planner
     env = MPAccelEnv(driver, robot_config, obstacles)
     await env.init_hardware()
     env.set_problem(np.array(prob['start']), np.array(prob['goal']))
 
+    print("\n--- DEBUG: Checking Start and Goal States ---")
+    start_free, _, _ = await env._state_fp_probe(np.array(prob['start']))
+    goal_free, _, _ = await env._state_fp_probe(np.array(prob['goal']))
+    print(f"[DEBUG] Start state free? {start_free}")
+    print(f"[DEBUG] Goal state free?  {goal_free}")
+    if not start_free or not goal_free:
+        print("[WARNING] Start or Goal is in collision! Planner will inevitably fail.")
+    print("---------------------------------------------\n")
+
     print(f"[INFO] Planning Start...")
-    planner = BITStar(env, batch_size=100, T=1000)
+    planner = BITStar(env, batch_size=50, T=100)
     
     t0 = time.perf_counter()
     res = await planner.plan(pathLengthLimit=float('inf'), dump_log=False)

@@ -19,45 +19,6 @@ from trace_generation_board.algorithm_evaluation.algorithm.bit_star import BITSt
 from trace_generation_board.algorithm_evaluation.environment.mpaccel_env import MPAccelEnv
 from trace_generation_board.utils.problem import ProblemManager
 
-def get_robot_config():
-    """
-    Returns a 7-DOF robot configuration (e.g., IIWA) for the hardware accelerator.
-    """
-    # Simplified IIWA-like configuration
-    # tx, ty, tz are relative offsets between joints.
-    # spheres are relative to the link coordinate system.
-    links = [
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.15], "active": True, "joint_idx": 0,
-            "spheres": [[0.0, 0.0, 0.0, 0.08**2], [0.0, 0.0, 0.07, 0.07**2]]
-        },
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.20], "active": True, "joint_idx": 1,
-            "spheres": [[0.0, 0.0, 0.0, 0.08**2], [0.0, 0.02, 0.1, 0.07**2]]
-        },
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.20], "active": True, "joint_idx": 2,
-            "spheres": [[0.0, 0.0, 0.0, 0.08**2], [0.0, 0.0, 0.1, 0.07**2]]
-        },
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.20], "active": True, "joint_idx": 3,
-            "spheres": [[0.0, 0.0, 0.0, 0.08**2], [0.0, 0.0, 0.1, 0.07**2]]
-        },
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.20], "active": True, "joint_idx": 4,
-            "spheres": [[0.0, 0.0, 0.0, 0.08**2], [0.0, 0.0, 0.1, 0.07**2]]
-        },
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.20], "active": True, "joint_idx": 5,
-            "spheres": [[0.0, 0.0, 0.0, 0.07**2], [0.0, 0.0, 0.05, 0.06**2]]
-        },
-        {
-            "rot_id": 0, "t": [0.0, 0.0, 0.10], "active": True, "joint_idx": 6,
-            "spheres": [[0.0, 0.0, 0.0, 0.05**2]]
-        }
-    ]
-    return {"links": links}
-
 async def run_batch_test(args):
     from pynq import Overlay
     
@@ -82,7 +43,7 @@ async def run_batch_test(args):
     num_to_test = min(args.num, len(pm.problems))
     print(f"[INFO] Starting batch test: {num_to_test} problems from {args.difficulty}")
 
-    robot_config = get_robot_config()
+    robot_config = MPAccelDriver.get_default_iiwa_config()
     stats = {
         "success": 0,
         "total_time": 0.0,
