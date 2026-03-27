@@ -125,7 +125,7 @@ async def step_config_environment(axi, dut):
     dut._log.info(f"Detected dem_large = {dem_large} (ADDR_W={dem_addr_w})")
 
     # Determine number of obstacles
-    num_obstacles = random.randint(5, 10) if dem_large else 3
+    num_obstacles = random.randint(5, 8)
     dut._log.info(f"Generating {num_obstacles} random obstacles...")
 
     # Generate random obstacles
@@ -174,16 +174,15 @@ async def test_cdu_performance(dut):
     await step_config_environment(axi, dut)
     await config_scopu_geometry(axi, ref_model.env, ref_model.analyzer)
 
-    # 2. Setup Workload
-    num_motions = 16
-    steps_per_motion = 20
-    
+    # 2. Setup Workload（扩展任务数量）
+    num_motions = 64   # 原16，提升到64
+    steps_per_motion = 50  # 原20，提升到100
+
     dut._log.info(f"Setting up workload: {num_motions} motions x {steps_per_motion} steps.")
 
     for i in range(num_motions):
         q_start = [random.uniform(-1.0, 1.0) for _ in range(7)]
         q_delta = [0.01] * 7 # Small delta
-        
         # Configure motion in SAS
         await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, i, i, steps_per_motion, q_start, q_delta)
 
@@ -193,64 +192,103 @@ async def test_cdu_performance(dut):
     # Snapshot simulation time before start
     start_time_ns = cocotb.utils.get_sim_time(units='ns')
     
-    # Task Counter Monitor
-    class CDUTaskMonitor:
-        def __init__(self, dut):
+    # CDU多核任务周期统计监控器
+    class CDUPerfMonitor:
+        def __init__(self, dut, n_cores, clk_period_ns):
             self.dut = dut
-            self.total_tasks = 0
+            self.n_cores = n_cores
+            self.clk_period_ns = clk_period_ns
             self.active = True
-            
+            # 每个core维护一个任务队列，key为任务序号，值为下发cycle
+            self.active_tasks = [{} for _ in range(n_cores)]
+            self.latencies = []  # (core, cycles)
+            self.total_tasks = 0
+
         async def start(self):
-            # Physical Cores (S-COPU instances)
-            n_cores = 4 
+            task_seq = [0 for _ in range(self.n_cores)]  # 每个core的任务序号
             while self.active:
                 await RisingEdge(self.dut.clk)
                 if self.dut.rst_n.value == 0:
                     continue
-                
-                for i in range(n_cores):
-                    # Hierarchy: mpaccel_top -> gen_scopu_cluster[i].u_core -> u_cdu_cluster
-                    # Handshake occurs when valid and ready are high for a specific core in the cluster
+                for i in range(self.n_cores):
                     try:
                         u_cluster = self.dut.gen_scopu_cluster[i].u_core.u_cdu_cluster
                         v = u_cluster.cdu_valid_i.value.integer
                         r = u_cluster.cdu_ready_o.value.integer
-                        handshakes = v & r
-                        # Count number of bits set (each bit is a task accepted by a CDU core)
-                        self.total_tasks += bin(handshakes).count('1')
+                        handshake = v & r
+                        # 假设每bit代表一个lane/子任务
+                        for lane in range(4):
+                            if (handshake >> lane) & 1:
+                                # 记录下发cycle
+                                cycle = cocotb.utils.get_sim_time('ns') // self.clk_period_ns
+                                seq = task_seq[i]
+                                self.active_tasks[i][seq] = cycle
+                                task_seq[i] += 1
+                                self.total_tasks += 1
+                        # 检查结果输出
+                        valid_mask = u_cluster.result_valid_o.value.integer
+                        for lane in range(4):
+                            if (valid_mask >> lane) & 1:
+                                # 结果输出，配对最近的未完成任务
+                                seq = min(self.active_tasks[i].keys()) if self.active_tasks[i] else None
+                                if seq is not None:
+                                    start_cycle = self.active_tasks[i].pop(seq)
+                                    end_cycle = cocotb.utils.get_sim_time('ns') // self.clk_period_ns
+                                    latency = end_cycle - start_cycle
+                                    self.latencies.append((i, latency))
                     except Exception:
-                        pass # Hierarchy might be optimized out or different in mock
+                        pass
 
-    monitor = CDUTaskMonitor(dut)
+    n_cores = 4
+    monitor = CDUPerfMonitor(dut, n_cores, CLK_PERIOD_NS)
     cocotb.start_soon(monitor.start())
 
     # Start System
     await axi.write(ADDR_CSR_CTRL, (1).to_bytes(4, "little"))
 
     # Wait for IRQ
-    await RisingEdge(dut.irq_o) 
-    
-    # Stop monitor and capture final stats
+    await RisingEdge(dut.irq_o)
+
+    # 停止监控，统计所有CDU任务的周期分布
     monitor.active = False
     end_time_ns = cocotb.utils.get_sim_time(units='ns')
-    
     duration_ns = end_time_ns - start_time_ns
     total_cycles = duration_ns / CLK_PERIOD_NS
-    total_checks = monitor.total_tasks # Actual CDU tasks (sphere-octree tests)
-    
-    if total_checks > 0:
-        avg_cycles_per_check = total_cycles / total_checks
-    else:
-        avg_cycles_per_check = 0
-
+    total_checks = monitor.total_tasks
+    latencies = [lat for _, lat in monitor.latencies]
+    avg_cycles_per_check = np.mean(latencies) if latencies else 0
     dut._log.info("-" * 40)
-    dut._log.info("PERFORMANCE RESULTS")
+    dut._log.info("PERFORMANCE RESULTS (Per CDU Task)")
     dut._log.info("-" * 40)
     dut._log.info(f"CDU Tasks Executed : {total_checks}")
     dut._log.info(f"Total Cycles       : {total_cycles:.2f}")
     dut._log.info(f"Duration (ns)      : {duration_ns}")
     dut._log.info(f"Avg Cycles/CDU Task: {avg_cycles_per_check:.2f}")
+    if latencies:
+        dut._log.info(f"Min/Max Cycles/CDU : {min(latencies)}/{max(latencies)}")
     dut._log.info("-" * 40)
+
+    # 导出为Excel（.xls）文件，按Cycles和出现次数两列
+    try:
+        import xlwt
+        from collections import Counter
+        wb = xlwt.Workbook()
+        ws = wb.add_sheet('CDU_Cycles')
+        ws.write(0, 0, 'Cycles')
+        ws.write(0, 1, 'Count')
+        # 统计每种周期数出现次数
+        cycles_list = [lat for _, lat in monitor.latencies]
+        counter = Counter(cycles_list)
+        for row, (cycles, count) in enumerate(sorted(counter.items()), 1):
+            ws.write(row, 0, cycles)
+            ws.write(row, 1, count)
+        out_path = os.path.join(PROJECT_ROOT, 'cdu_cycles.xls')
+        wb.save(out_path)
+        dut._log.info(f"CDU周期统计已导出到: {out_path}")
+    except ImportError:
+        dut._log.warning("未安装xlwt库，无法导出Excel文件。请使用 pip install xlwt 安装。")
+    except Exception as e:
+        dut._log.warning(f"导出Excel失败: {e}")
 
     # Pass condition
     assert total_checks > 0, "No CDU tasks were executed! Check Predictor/CHT configuration."
