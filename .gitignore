@@ -51,6 +51,13 @@ logfiles_BIT_link/link_info_2000.pkl
 impl/synopsys_4COPU_4CDU/*
 dv/cocotb/system/mpaccel_top/fsdb2vcdLog/*.log
 dv/cocotb/system/mpaccel_top/*.log
+impl/synopsys/reports_copy_fixed_fk/*
+impl/synopsys_4COPU_8CDU/*
+dv/cocotb/system/mpaccel_top/verdiLog/*
+.gitignore
+dv/cocotb/system/mpaccel_top/novas.conf
+dv/cocotb/system/mpaccel_top/novas.rc
+dv/cocotb/system/mpaccel_top/inter.fsdb
 doc/6_【正点原子】MPSoC-P15之PYNQ开发指南_V1.0.pdf
 problems/*
 conductor/debug_plan.md
