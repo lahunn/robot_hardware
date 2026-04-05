@@ -11,7 +11,7 @@
 `timescale 1ns / 1ps
 
 module fk_engine
-  import scopu_pkg::*, fixed_point_pkg::*;
+  import scopu_pkg::*, fixed_point_pkg::*, robot_params_pkg::*;
 (
   input  logic                           clk,
   input  logic                           rst_n,
@@ -27,9 +27,11 @@ module fk_engine
   // -------------------------------------------------------------------------
   // Configuration Interface
   // -------------------------------------------------------------------------
+  /* verilator lint_off UNUSEDSIGNAL */
   input  logic                           cfg_we_i,
   input  logic          [          11:0] cfg_addr_i,
   input  logic          [          31:0] cfg_wdata_i,
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // -------------------------------------------------------------------------
   // Output Interface (To Parallel Transform Engine)
@@ -47,30 +49,20 @@ module fk_engine
   // =========================================================================
   localparam fp16_q214_t ZERO = 16'sd0;
   localparam fp16_q214_t ONE = 16'sh4000;  // Q2.14 1.0
-  localparam int LINK_PARAM_WIDTH = $bits(link_param_t);
   
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-
-  // Config Assembly Buffer (64-bit for compressed struct)
-  logic          [                  31:0]                 asm_buf;
-  logic          [        LINK_IDX_W-1:0]                 sram_wr_addr;
-  logic                                                   sram_we_n;  // Active low
-  logic          [  LINK_PARAM_WIDTH-1:0]                 sram_wdata;
-  logic                                                   word_sel;  // 0 or 1
-
-  // SRAM Interface
-  logic                                                   sram_re_n;  // Active low
-  logic          [  LINK_PARAM_WIDTH-1:0]                 sram_rdata;
-  logic          [        LINK_IDX_W-1:0]                 sram_addr;
-  logic                                                   sram_ce_n;
-
   // Serializer Signals
   logic          [        LINK_IDX_W-1:0]                 link_cnt;
+  logic          [        LINK_IDX_W-1:0]                 param_req_idx;
+  logic          [        LINK_IDX_W-1:0]                 param_req_idx_d;
+  logic                                                   param_req_fire;
+  logic                                                   param_req_fire_d;
   logic          [        LINK_IDX_W-1:0]                 fetched_link_idx;
   logic                                                   ser_busy;
   logic                                                   pipe_stall;
+  logic                                                   fetched_param_valid;
   link_param_t                                            fetched_param;  // Latched output from Sync Read
   logic          [                  15:0]                 trig_theta_in;
   logic                                                   trig_accept;
@@ -129,13 +121,6 @@ module fk_engine
   // Output Register Signals
   logic        [LINK_IDX_W-1:0] out_link_id_reg;
   logic                         out_last_link_reg;
-
-  // =========================================================================
-  // Helper Functions
-  // =========================================================================
-  function automatic link_param_t unpack_link_config(input logic [LINK_PARAM_WIDTH-1:0] raw);
-    return link_param_t'(raw);
-  endfunction
 
   // Helper to decode Rotation ID into Permutation
   function automatic perm_row_t [2:0] decode_perm(input logic [4:0] rid);
@@ -279,7 +264,23 @@ module fk_engine
   end
 
   always_comb begin
-    trig_accept = ser_busy && trig_ready_out && !pipe_stall;
+    trig_accept = ser_busy && fetched_param_valid && trig_ready_out && !pipe_stall;
+  end
+
+  always_comb begin
+    param_req_fire = ((!ser_busy) && valid_i) || (ser_busy && trig_accept);
+  end
+
+  always_comb begin
+    param_req_idx = '0;
+    if (!ser_busy) begin
+      param_req_idx = '0;
+    end else if (fetched_param.is_last) begin
+      if (valid_i) param_req_idx = '0;
+      else param_req_idx = '0;
+    end else begin
+      param_req_idx = link_cnt;
+    end
   end
 
   always_comb begin
@@ -337,87 +338,47 @@ module fk_engine
     is_idle_o = !ser_busy && !acc_valid;
   end
 
-  always_comb begin
-    sram_re_n = !((!ser_busy) || trig_accept);
-  end
-
-  always_comb begin
-    if (!sram_we_n) sram_addr = sram_wr_addr;
-    else if (ser_busy && fetched_param.is_last) sram_addr = '0;
-    else sram_addr = link_cnt;
-  end
-
-  always_comb begin
-    sram_ce_n = sram_we_n && sram_re_n;
-  end
-
-  always_comb begin
-    fetched_param = unpack_link_config(sram_rdata);
-  end
-
-  always_comb begin
-    word_sel = cfg_addr_i[2];
-  end
-
   // =========================================================================
-  // Sequential Logic: Config Memory Write
+  // Fixed Parameter Fetch (1-cycle latency model)
   // =========================================================================
-
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      sram_we_n <= 1'b1;
-    end else begin
-      sram_we_n <= 1'b1;
-      if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-        if (word_sel == 1'b1) sram_we_n <= 1'b0;
-      end
+      param_req_idx_d  <= '0;
+      param_req_fire_d <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      param_req_idx_d  <= '0;
+      param_req_fire_d <= 1'b0;
+    end else if (!pipe_stall) begin
+      param_req_idx_d  <= param_req_idx;
+      param_req_fire_d <= param_req_fire;
     end
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      sram_wr_addr <= '0;
-    end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      if (word_sel == 1'b1) sram_wr_addr <= LINK_IDX_W'((cfg_addr_i - 12'h100) >> 3);
-    end
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      sram_wdata <= '0;
-    end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      if (word_sel == 1'b1) sram_wdata <= {cfg_wdata_i, asm_buf[31:0]};
-    end
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      asm_buf <= '0;
-    end else if (cfg_we_i && (cfg_addr_i >= 12'h100) && (cfg_addr_i < 12'h500)) begin
-      if (word_sel == 1'b0) asm_buf[31:0] <= cfg_wdata_i;
+      fetched_param       <= '0;
+      fetched_param_valid <= 1'b0;
+      fetched_link_idx    <= '0;
+    end else if (!soft_rst_n_i) begin
+      fetched_param       <= '0;
+      fetched_param_valid <= 1'b0;
+      fetched_link_idx    <= '0;
+    end else if (!pipe_stall) begin
+      fetched_param       <= FIXED_LINK_PARAMS[param_req_idx_d];
+      fetched_param_valid <= param_req_fire_d;
+      fetched_link_idx    <= param_req_idx_d;
     end
   end
 
   // =========================================================================
   // Sub-modules
   // =========================================================================
-  sram_sp #(
-    .DATA_WIDTH(LINK_PARAM_WIDTH),
-    .DEPTH     (MAX_LINKS)
-  ) u_urdf_mem (
-    .clk (clk),
-    .ce_n(sram_ce_n),
-    .we_n(sram_we_n),
-    .addr(sram_addr),
-    .din (sram_wdata),
-    .dout(sram_rdata)
-  );
 
   sin_cos_poly u_trig (
     .clk         (clk),
     .rst_n       (rst_n),
     .soft_rst_n_i(soft_rst_n_i),
-    .valid_i     (ser_busy),
+    .valid_i     (ser_busy && fetched_param_valid),
     .ready_o     (trig_ready_out),
     .theta_i     (trig_theta_in),
     .valid_o     (),
@@ -429,15 +390,6 @@ module fk_engine
   // =========================================================================
   // Serializer & Pipeline Logic
   // =========================================================================
-
-  always_ff @(posedge clk) begin
-    if (!ser_busy) begin
-      fetched_link_idx <= link_cnt;
-    end else if (trig_accept) begin
-      if (fetched_param.is_last && valid_i) fetched_link_idx <= '0;
-      else fetched_link_idx <= link_cnt;
-    end
-  end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -510,7 +462,7 @@ module fk_engine
 
   always_comb begin
     trig_theta_in = 16'd0;
-    if (ser_busy && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
+    if (ser_busy && fetched_param_valid && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
       if (fetched_param.invert_axis) trig_theta_in = -signed'(angles_i.angles[fetched_param.joint_idx]);
       else trig_theta_in = angles_i.angles[fetched_param.joint_idx];
     end
@@ -662,7 +614,7 @@ module fk_engine
     end else if (!soft_rst_n_i) begin
       out_last_link_reg <= 1'b0;
     end else if (cons_valid && !pipe_stall) begin
-      out_last_link_reg <= cons_param.is_last || (cons_link_idx == LINK_IDX_W'(MAX_LINKS - 1));
+      out_last_link_reg <= cons_param.is_last || (cons_link_idx == LINK_IDX_W'(FIXED_LINK_COUNT - 1));
     end
   end
 

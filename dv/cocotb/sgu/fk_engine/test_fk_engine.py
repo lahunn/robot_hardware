@@ -167,9 +167,17 @@ async def run_fk_test(dut, mode="single", num_poses=10, min_delay=0, max_delay=0
         dut._log.info("Starting Consumer...")
         for p_idx in range(num_poses):
             expected_links = await golden_queue.get()
+
+            # In burst mode pose_valid_o can stay high continuously.
+            # Use link_id_o==0 as the start-of-pose marker instead of waiting
+            # for a valid low-high transition.
+            while True:
+                if dut.pose_valid_o.value and int(dut.link_id_o.value) == 0:
+                    break
+                await RisingEdge(dut.clk)
             
             for l_idx in range(7):
-                while not dut.pose_valid_o.value:
+                while not (dut.pose_valid_o.value and int(dut.link_id_o.value) == l_idx):
                     await RisingEdge(dut.clk)
                 
                 raw = int(dut.pose_data_o.value)

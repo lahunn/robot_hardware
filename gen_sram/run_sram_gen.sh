@@ -14,7 +14,7 @@ if [ -d "${OPENRAM_DIR}/miniconda" ]; then
 fi
 
 # 2. Create Output Directories
-mkdir -p generated_sram/sram_512x8
+mkdir -p generated_sram/sram_512x1
 mkdir -p generated_sram/sram_512x8_sp
 mkdir -p generated_sram/sram_256x24
 mkdir -p generated_sram/sram_16x256
@@ -22,18 +22,18 @@ mkdir -p generated_sram/sram_64x320
 mkdir -p generated_sram/sram_16x224
 mkdir -p generated_sram/sram_1024x112
 
-# 3. Run Generator for CHT (512x8)
-# echo "=========================================="
-# echo "Generating CHT SRAM (512x8)..."
-# echo "=========================================="
-# python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_cht.py
+# 3. Run Generator for CHT (512x1)
+echo "=========================================="
+echo "Generating CHT SRAM (512x1)..."
+echo "=========================================="
+python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_cht.py
 
 # 4. Run Generator for QUU (512x8, 1RW)
-echo ""
-echo "=========================================="
-echo "Generating QUU SRAM (512x8, 1RW)..."
-echo "=========================================="
-python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_quu.py
+# echo ""
+# echo "=========================================="
+# echo "Generating QUU SRAM (512x8, 1RW)..."
+# echo "=========================================="
+# python3 "${OPENRAM_DIR}/sram_compiler.py" sram_config_quu.py
 
 # 5. Run Generator for DEM (256x24)
 # echo ""
@@ -76,7 +76,7 @@ echo ""
 echo "=========================================="
 echo "Generation Complete."
 echo "Results in:"
-echo "  - generated_sram/sram_512x8"
+echo "  - generated_sram/sram_512x1"
 echo "  - generated_sram/sram_512x8_sp"
 echo "  - generated_sram/sram_256x24"
 # echo "  - generated_sram/sram_16x256 (Skipped)"

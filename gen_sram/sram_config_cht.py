@@ -3,7 +3,7 @@
 # Technology: FreePDK45
 
 # --- SRAM Specs ---
-word_size = 8
+word_size = 1
 num_words = 512
 
 # --- Technology ---
@@ -15,8 +15,8 @@ num_r_ports = 1
 num_w_ports = 1
 
 # --- Output ---
-output_path = "generated_sram/sram_512x8"
-output_name = "sram_512x8"
+output_path = "generated_sram/sram_512x1"
+output_name = "sram_512x1"
 
 # --- Verification & Optimization ---
 # Disable DRC/LVS for speed/compatibility in this environment

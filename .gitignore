@@ -66,3 +66,4 @@ dv/cocotb/system/mpaccel_top/simtime_regroup_table.md
 dv/cocotb/system/mpaccel_top/simtime_regroup_table.csv
 .vscode/settings.json
 trace_generation_simplified/*
+rtl_const/*
