@@ -74,6 +74,7 @@ package scopu_pkg;
   localparam int QUU_UPDATE_Q_DEPTH = 4;
   localparam int CHT_NUM_BANKS = 8;
   localparam int CHT_BANK_DEPTH = 512;
+  localparam int CHT_DATA_W = 1;
 `ifdef DEM_LARGE
   localparam int DEM_DEPTH_PER_CORE = 1024;
 `else
@@ -237,7 +238,7 @@ package scopu_pkg;
     logic       we;
     logic [2:0] bank;
     logic [8:0] addr;
-    logic [7:0] data;
+    logic [CHT_DATA_W-1:0] data;
   } cht_write_req_t;
 
 endpackage

@@ -20,7 +20,7 @@ module cht_memory_subsystem
   input logic                              broadcast_we_i,
   input logic [                       2:0] broadcast_bank_i,
   input logic [$clog2(CHT_BANK_DEPTH)-1:0] broadcast_addr_i,
-  input logic [                       7:0] broadcast_data_i,
+  input logic [CHT_DATA_W-1:0]            broadcast_data_i,
 
   // -------------------------------------------------------------------------
   // Port 2: Active CP (Read Only, High Priority)
@@ -29,7 +29,7 @@ module cht_memory_subsystem
   input  logic [PARALLELISM-1:0][                       2:0] active_bank_i,
   input  logic [PARALLELISM-1:0][$clog2(CHT_BANK_DEPTH)-1:0] active_addr_i,
   output logic                  [           PARALLELISM-1:0] active_grant_o,
-  output logic [PARALLELISM-1:0][                       7:0] active_rdata_o,
+  output logic [PARALLELISM-1:0][CHT_DATA_W-1:0]            active_rdata_o,
 
   // -------------------------------------------------------------------------
   // Port 3: Shadow CP (Read Only, Low Priority)
@@ -38,7 +38,7 @@ module cht_memory_subsystem
   input  logic [PARALLELISM-1:0][                       2:0] shadow_bank_i,
   input  logic [PARALLELISM-1:0][$clog2(CHT_BANK_DEPTH)-1:0] shadow_addr_i,
   output logic                  [           PARALLELISM-1:0] shadow_grant_o,
-  output logic [PARALLELISM-1:0][                       7:0] shadow_rdata_o
+  output logic [PARALLELISM-1:0][CHT_DATA_W-1:0]            shadow_rdata_o
 );
 
   // =========================================================================
@@ -46,11 +46,11 @@ module cht_memory_subsystem
   // =========================================================================
   logic [CHT_NUM_BANKS-1:0]                             bank_wr_en_n;
   logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_wr_addr;
-  logic [CHT_NUM_BANKS-1:0][                       7:0] bank_wr_data;
+  logic [CHT_NUM_BANKS-1:0][CHT_DATA_W-1:0]            bank_wr_data;
 
   logic [CHT_NUM_BANKS-1:0]                             bank_rd_en_n;
   logic [CHT_NUM_BANKS-1:0][$clog2(CHT_BANK_DEPTH)-1:0] bank_rd_addr;
-  logic [CHT_NUM_BANKS-1:0][                       7:0] bank_rdata;
+  logic [CHT_NUM_BANKS-1:0][CHT_DATA_W-1:0]            bank_rdata;
 
   // Latched Bank Selections for Read Data Muxing
   logic [  PARALLELISM-1:0][                       2:0] active_bank_q;
@@ -65,7 +65,7 @@ module cht_memory_subsystem
   always_comb begin
     bank_wr_en_n = '{default: 1'b1};
     bank_wr_addr = '{default: '0};
-    bank_wr_data = '{default: 8'd0};
+    bank_wr_data = '{default: '0};
 
     if (broadcast_we_i) begin
       bank_wr_en_n[broadcast_bank_i] = 1'b0;
@@ -113,7 +113,7 @@ module cht_memory_subsystem
   generate
     for (genvar i = 0; i < CHT_NUM_BANKS; i++) begin : gen_cht_banks
       sram_sdp #(
-        .DATA_WIDTH(8),
+        .DATA_WIDTH(CHT_DATA_W),
         .DEPTH     (CHT_BANK_DEPTH)
       ) u_bank (
         .clk  (clk),

@@ -11,6 +11,8 @@ from sgu_config import configure_link_params_via_port, configure_sgu_geom_via_po
 class CHTDualPortMock:
     def __init__(self, dut):
         self.dut = dut
+        # 1-bit CHT semantics: 0 = safe history, 1 = collision_seen.
+        self.safe_bit = 0
 
     async def run(self):
         while True:
@@ -21,7 +23,7 @@ class CHTDualPortMock:
             # Shadow Port (Prio 1)
             sha_req = self.dut.shadow_req_o.value
             
-            # ActiveData Grant & 
+            # Active Grant & Data (packed as [PARALLELISM-1:0][CHT_DATA_W-1:0])
             act_grant = 0
             act_data_flat = 0
             if act_req is not None and int(act_req) != 0:
@@ -29,12 +31,11 @@ class CHTDualPortMock:
                 for i in range(4): # PARALLELISM
                     if (req_int >> i) & 1:
                         act_grant |= (1 << i)
-                        # Mock Data: Safe (cnt_coll=0, cnt_noncoll=10 -> 0x0A)
-                        act_data_flat |= (0x0A << (i * 8))
+                        # Return "safe" for each granted lane under 1-bit CHT mode.
+                        act_data_flat |= (self.safe_bit << i)
             
             self.dut.active_grant_i.value = act_grant
             self.dut.active_rdata_i.value = act_data_flat
-            self.dut.active_stall_i.value = 0
 
             # Shadow Grant & Data
             sha_grant = 0
@@ -44,11 +45,10 @@ class CHTDualPortMock:
                 for i in range(4):
                     if (req_int >> i) & 1:
                         sha_grant |= (1 << i)
-                        sha_data_flat |= (0x0A << (i * 8))
+                        sha_data_flat |= (self.safe_bit << i)
             
             self.dut.shadow_grant_i.value = sha_grant
             self.dut.shadow_rdata_i.value = sha_data_flat
-            self.dut.shadow_stall_i.value = 0
 
 
 @cocotb.test()

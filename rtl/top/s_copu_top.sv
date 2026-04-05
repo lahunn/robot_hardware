@@ -82,13 +82,13 @@ module s_copu_top
   logic        [PARALLELISM-1:0][2:0] active_bank;
   logic        [PARALLELISM-1:0][8:0] active_addr;
   logic        [PARALLELISM-1:0]      active_grant;
-  logic        [PARALLELISM-1:0][7:0] active_rdata;
+  logic        [PARALLELISM-1:0][CHT_DATA_W-1:0] active_rdata;
 
   logic        [PARALLELISM-1:0]      shadow_req;
   logic        [PARALLELISM-1:0][2:0] shadow_bank;
   logic        [PARALLELISM-1:0][8:0] shadow_addr;
   logic        [PARALLELISM-1:0]      shadow_grant;
-  logic        [PARALLELISM-1:0][7:0] shadow_rdata;
+  logic        [PARALLELISM-1:0][CHT_DATA_W-1:0] shadow_rdata;
 
   // Batch Control
   logic                               batch_running;

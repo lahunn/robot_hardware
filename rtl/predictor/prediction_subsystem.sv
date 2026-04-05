@@ -43,14 +43,14 @@ module prediction_subsystem
   output logic [PARALLELISM-1:0][            2:0] active_bank_o,
   output logic [PARALLELISM-1:0][            8:0] active_addr_o,
   input  logic                  [PARALLELISM-1:0] active_grant_i,
-  input  logic [PARALLELISM-1:0][            7:0] active_rdata_i,
+  input  logic [PARALLELISM-1:0][CHT_DATA_W-1:0] active_rdata_i,
 
   // Channel 1 Port (Low Prio if Shadow)
   output logic                  [PARALLELISM-1:0] shadow_req_o,
   output logic [PARALLELISM-1:0][            2:0] shadow_bank_o,
   output logic [PARALLELISM-1:0][            8:0] shadow_addr_o,
   input  logic                  [PARALLELISM-1:0] shadow_grant_i,
-  input  logic [PARALLELISM-1:0][            7:0] shadow_rdata_i,
+  input  logic [PARALLELISM-1:0][CHT_DATA_W-1:0] shadow_rdata_i,
 
   // -------------------------------------------------------------------------
   // 4. Configuration (SGU)
@@ -91,7 +91,7 @@ module prediction_subsystem
   logic        [1:0][PARALLELISM-1:0][2:0] pred_lane_bank;
   logic        [1:0][PARALLELISM-1:0][8:0] pred_lane_addr;
   logic        [1:0][PARALLELISM-1:0]      pred_lane_grant;
-  logic        [1:0][PARALLELISM-1:0][7:0] pred_lane_rdata;
+  logic        [1:0][PARALLELISM-1:0][CHT_DATA_W-1:0] pred_lane_rdata;
   logic        [1:0]                       pred_idle;
 
   // Queue Write Signals

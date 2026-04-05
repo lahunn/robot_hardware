@@ -23,7 +23,7 @@ module predictor_core
   output logic [PARALLELISM-1:0][2:0] lane_bank_o,
   output logic [PARALLELISM-1:0][8:0] lane_addr_o,
   input  logic      [PARALLELISM-1:0] lane_grant_i,
-  input  logic [PARALLELISM-1:0][7:0] cht_rdata_i,
+  input  logic [PARALLELISM-1:0][CHT_DATA_W-1:0] cht_rdata_i,
 
   // 3. Input Stream (From SGU)
   input  logic                          sgu_valid_i,
@@ -65,7 +65,7 @@ module predictor_core
   // Stage 2 Signals
   sphere_geo_t [PARALLELISM-1:0]      s2_sphere;
   logic        [PARALLELISM-1:0]      s2_valid;
-  logic        [PARALLELISM-1:0][7:0] s2_cht_data_reg;
+  logic        [PARALLELISM-1:0][CHT_DATA_W-1:0] s2_cht_data_reg;
   logic                           s2_fired;
   logic        [PARALLELISM-1:0]      lane_grant_q;
 

@@ -44,14 +44,12 @@ module global_quu
   logic [CHT_NUM_BANKS-1:0]       bank_en;
   logic [CHT_NUM_BANKS-1:0]       bank_we; // active low effectively
   logic [CHT_NUM_BANKS-1:0][ 8:0] bank_addr;
-  logic [CHT_NUM_BANKS-1:0][ 7:0] bank_wdata;
-  logic [CHT_NUM_BANKS-1:0][ 7:0] bank_rdata;
+  logic [CHT_NUM_BANKS-1:0][CHT_DATA_W-1:0] bank_wdata;
+  logic [CHT_NUM_BANKS-1:0][CHT_DATA_W-1:0] bank_rdata;
 
-  // RMW Logic
-  logic [ 7:0]                    old_cnts;
-  logic [ 3:0]                    next_coll_cnt;
-  logic [ 3:0]                    next_noncoll_cnt;
-  logic [ 7:0]                    new_cnts;
+  // RMW Logic (1-bit collision_seen per CHT entry)
+  logic [CHT_DATA_W-1:0]          old_hit;
+  logic [CHT_DATA_W-1:0]          new_hit;
 
   // FSM
   typedef enum logic [1:0] {
@@ -128,29 +126,15 @@ module global_quu
   assign fsm_idle = (state == ST_IDLE);
 
   // =========================================================================
-  // 3. Counter Arithmetic
+  // 3. CHT Bit Update
   // =========================================================================
   
   always_comb begin
     // Mux read data from the active bank
-    old_cnts = bank_rdata[active_req.bank];
+    old_hit = bank_rdata[active_req.bank];
   end
 
-  always_comb begin
-    next_coll_cnt = old_cnts[7:4];
-    if (active_req.collision && (next_coll_cnt < 4'd15)) begin
-      next_coll_cnt = old_cnts[7:4] + 4'd1;
-    end
-  end
-
-  always_comb begin
-    next_noncoll_cnt = old_cnts[3:0];
-    if (!active_req.collision && (next_noncoll_cnt < 4'd15)) begin
-      next_noncoll_cnt = old_cnts[3:0] + 4'd1;
-    end
-  end
-
-  assign new_cnts = {next_coll_cnt, next_noncoll_cnt};
+  assign new_hit = old_hit | CHT_DATA_W'(active_req.collision);
 
   // =========================================================================
   // 4. Master CHT Memory Control
@@ -170,7 +154,7 @@ module global_quu
       bank_en[active_req.bank]   = 1'b1;
       bank_we[active_req.bank]   = 1'b1; // Write
       bank_addr[active_req.bank] = active_req.addr;
-      bank_wdata[active_req.bank] = new_cnts;
+      bank_wdata[active_req.bank] = new_hit;
     end
   end
 
@@ -178,7 +162,7 @@ module global_quu
   generate
     for (genvar i = 0; i < CHT_NUM_BANKS; i++) begin : gen_master_banks
       sram_sp #(
-        .DATA_WIDTH(8),
+        .DATA_WIDTH(CHT_DATA_W),
         .DEPTH     (CHT_BANK_DEPTH)
       ) u_master_bank (
         .clk (clk),
@@ -201,7 +185,7 @@ module global_quu
       broadcast_cmd_o.we   = 1'b1;
       broadcast_cmd_o.bank = active_req.bank;
       broadcast_cmd_o.addr = active_req.addr;
-      broadcast_cmd_o.data = new_cnts;
+      broadcast_cmd_o.data = new_hit;
     end
   end
 

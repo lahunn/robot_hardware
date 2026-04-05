@@ -12,39 +12,15 @@ module prediction_logic
 (
   input logic        [1:0] cfg_shift_i,
   input sphere_geo_t       sphere_i,
-  input logic        [7:0] cht_data_i,
+  input logic [CHT_DATA_W-1:0] cht_data_i,
 
   output logic      is_potential_coll_o,
   output cdu_task_t task_o
 );
 
-  // =========================================================================
-  // Internal Signal Definitions
-  // =========================================================================
-  localparam int CNT_WIDTH = 4;
-
-  logic [CNT_WIDTH-1:0] cnt_coll;
-  logic [CNT_WIDTH-1:0] cnt_noncoll;
-  logic [CNT_WIDTH-1:0] threshold;
-
-  // =========================================================================
-  // Ratio-Based Collision Prediction Logic
-  // =========================================================================
-
   always_comb begin
-    cnt_coll = cht_data_i[2*CNT_WIDTH-1:CNT_WIDTH];
-  end
-
-  always_comb begin
-    cnt_noncoll = cht_data_i[CNT_WIDTH-1:0];
-  end
-
-  always_comb begin
-    threshold = cnt_noncoll >> cfg_shift_i;
-  end
-
-  always_comb begin
-    is_potential_coll_o = (cnt_coll > threshold);
+    // cfg_shift_i is intentionally ignored in 1-bit CHT mode.
+    is_potential_coll_o = cht_data_i[0] | ((|cfg_shift_i) & 1'b0);
   end
 
   // =========================================================================
@@ -59,7 +35,7 @@ module prediction_logic
       sphere_idx: sphere_i.sphere_idx,
       link_id   : sphere_i.link_id,
       valid     : sphere_i.valid,
-      _padding  : '0
+      _padding  : {3'b0, sphere_i._padding}
     };
   end
 
