@@ -62,3 +62,6 @@ doc/6_【正点原子】MPSoC-P15之PYNQ开发指南_V1.0.pdf
 problems/*
 conductor/debug_plan.md
 conductor/test_massive_obstacle_plan.md
+dv/cocotb/system/mpaccel_top/simtime_regroup_table.md
+dv/cocotb/system/mpaccel_top/simtime_regroup_table.csv
+.vscode/settings.json
