@@ -1,13 +1,14 @@
-// Implementation Stage: High-Performance Seamless Pipelining
+// Implementation Stage: Optimized (Zero-Alignment Top)
 // =============================================================================
 // File: sphere_gen_top.sv
-// Description: S-COPU SGU Top - Optimized for zero-bubble link transitions.
+// Description: S-COPU SGU Top - Optimized for Fixed Geometry ROM.
+//              Removes redundant registers to align with zero-latency ROM.
 // =============================================================================
 
 `timescale 1ns / 1ps
 
 module sphere_gen_top
-  import scopu_pkg::*, fixed_point_pkg::*;
+  import scopu_pkg::*, fixed_point_pkg::*, robot_params_pkg::*;
 (
   input logic clk,
   input logic rst_n,
@@ -39,7 +40,6 @@ module sphere_gen_top
   logic                           fk_pose_valid;
   logic                           fk_pose_ready;
   pose_t                          fk_pose_data;
-  pose_t                          pose_q;
   logic        [  LINK_IDX_W-1:0] fk_link_id;
   logic                           fk_last_link;
   logic                           fk_is_idle;
@@ -50,9 +50,6 @@ module sphere_gen_top
   logic        [ LLUT_ROW_W-1:0] sram_row_idx;
   logic        [ SRAM_DATA_W-1:0] sram_rdata;
   logic        [LLUT_COUNT_W-1:0] sram_count;
-  logic                           sram_req_q;
-  logic        [ PARALLELISM-1:0] mask_q;
-  logic        [SPHERE_IDX_W-1:0] base_idx_q;
 
   // Flow Control
   logic        [ LLUT_ROW_W-1:0] current_row;
@@ -64,8 +61,9 @@ module sphere_gen_top
   logic                           pt_valid_o;
   sphere_geo_t [ PARALLELISM-1:0] pt_spheres_o;
 
-  // Temp for mask generation
+  // Mask logic
   logic        [             6:0] mask_rem;
+  logic        [ PARALLELISM-1:0] mask_comb;
 
   // =========================================================================
   // Combinational Assignments
@@ -95,15 +93,18 @@ module sphere_gen_top
   end
 
   always_comb begin
-    is_idle_o = fk_is_idle && !sram_read_req && !sram_req_q && !pt_valid_o;
+    is_idle_o = fk_is_idle && !sram_read_req && !pt_valid_o;
   end
 
   always_comb begin
     mask_rem = 7'(sram_count) - 7'(current_row << $clog2(PARALLELISM));
+    for (int i = 0; i < PARALLELISM; i++) begin
+      mask_comb[i] = (i < mask_rem);
+    end
   end
 
   // =========================================================================
-  // Sequential Logic (One variable per block)
+  // Sequential Logic
   // =========================================================================
 
   // --- current_row ---
@@ -140,22 +141,6 @@ module sphere_gen_top
     end
   end
 
-  // --- base_idx_q ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      base_idx_q <= '0;
-    end else if (!soft_rst_n_i) begin
-      base_idx_q <= '0;
-    end else if (ptrans_ready) begin
-      if ((sram_read_req && fk_link_id == 0 && current_row == 0) ||
-          (fk_pose_valid && fk_pose_ready && fk_link_id == 0 && sram_count == 0)) begin
-        if (sram_read_req) base_idx_q <= 0;
-      end else if (sram_read_req) begin
-        base_idx_q <= global_sphere_cnt;
-      end
-    end
-  end
-
   // --- global_sphere_cnt ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -169,33 +154,6 @@ module sphere_gen_top
         else global_sphere_cnt <= 0;
       end else if (sram_read_req) begin
         global_sphere_cnt <= global_sphere_cnt + SPHERE_IDX_W'(PARALLELISM);
-      end
-    end
-  end
-
-  // --- sram_req_q ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) sram_req_q <= 1'b0;
-    else if (!soft_rst_n_i) sram_req_q <= 1'b0;
-    else if (ptrans_ready) sram_req_q <= sram_read_req;
-  end
-
-  // --- pose_q ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) pose_q <= '0;
-    else if (!soft_rst_n_i) pose_q <= '0;
-    else if (ptrans_ready && sram_read_req) pose_q <= fk_pose_data;
-  end
-
-  // --- mask_q ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      mask_q <= '0;
-    end else if (!soft_rst_n_i) begin
-      mask_q <= '0;
-    end else if (ptrans_ready && sram_read_req) begin
-      for (int i = 0; i < PARALLELISM; i++) begin
-        mask_q[i] <= (i < mask_rem);
       end
     end
   end
@@ -238,13 +196,13 @@ module sphere_gen_top
     .clk              (clk),
     .rst_n            (rst_n),
     .soft_rst_n_i     (soft_rst_n_i),
-    .valid_i          (sram_req_q),
+    .valid_i          (sram_read_req),
     .ready_i          (ready_i),
     .ready_o          (ptrans_ready),
-    .pose_i           (pose_q),
+    .pose_i           (fk_pose_data),
     .local_spheres_i  (sram_rdata),
-    .valid_mask_i     (mask_q),
-    .base_sphere_idx_i(base_idx_q),
+    .valid_mask_i     (mask_comb),
+    .base_sphere_idx_i(global_sphere_cnt),
     .valid_o          (pt_valid_o),
     .spheres_o        (pt_spheres_o)
   );

@@ -11,7 +11,7 @@ set link_library   $LINK_LIBRARY_FILES
 define_design_lib WORK -path ./work
 
 # Global options (safe before current_design)
-set_host_options -max_cores 4
+set_host_options -max_cores 2
 
 # Design-dependent options (must run after read/elaborate + current_design + link)
 proc apply_design_dependent_dc_options {} {

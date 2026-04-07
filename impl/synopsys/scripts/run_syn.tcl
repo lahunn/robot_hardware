@@ -5,6 +5,7 @@ source -echo -verbose ../scripts/dc_setup.tcl
 
 # 0. Compile SRAM Libraries if needed
 set srams {
+    "sram_512x1" "sram_512x1_TT_1p0V_25C"
     "sram_512x8" "sram_512x8_TT_1p0V_25C"
     "sram_256x24" "sram_256x24_TT_1p0V_25C"
     "sram_1024x32" "sram_1024x32_TT_1p0V_25C"
@@ -45,9 +46,8 @@ set_cost_priority -delay
 set_max_area 0
 
 # 4. Compile
-compile_ultra -gate_clock -timing_high_effort_script -retime
-compile_ultra -incremental -timing_high_effort_script -retime
-compile_ultra -incremental -timing_high_effort_script -retime
+compile_ultra -gate_clock -retime
+compile_ultra -incremental -retime
 
 # 5. Write Outputs
 change_names -hierarchy -rules verilog

@@ -1,11 +1,10 @@
-// Implementation Stage: Stability Phase A (Compact Storage + Robust Calculation)
+// Implementation Stage: Stability Phase B (Zero-Latency Parameter Lookup)
 // =============================================================================
 // File: fk_engine.sv
 // Description: Decoupled Streaming FK Architecture.
 //              - Directly integrated with SAS (No Input FIFO or Latches).
-//              - Relies on Producer's output register for data stability.
+//              - Uses zero-latency constant URDF lookup.
 //              - Serializes wide input (7-DOF) into Trig stream link-by-link.
-//              - Uses 64-bit compressed URDF storage.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -55,15 +54,9 @@ module fk_engine
   // =========================================================================
   // Serializer Signals
   logic          [        LINK_IDX_W-1:0]                 link_cnt;
-  logic          [        LINK_IDX_W-1:0]                 param_req_idx;
-  logic          [        LINK_IDX_W-1:0]                 param_req_idx_d;
-  logic                                                   param_req_fire;
-  logic                                                   param_req_fire_d;
-  logic          [        LINK_IDX_W-1:0]                 fetched_link_idx;
   logic                                                   ser_busy;
   logic                                                   pipe_stall;
-  logic                                                   fetched_param_valid;
-  link_param_t                                            fetched_param;  // Latched output from Sync Read
+  link_param_t                                            fetched_param;
   logic          [                  15:0]                 trig_theta_in;
   logic                                                   trig_accept;
 
@@ -71,7 +64,7 @@ module fk_engine
   logic          [                   4:0][LINK_IDX_W-1:0] pipe_link_idx;
   logic          [                   4:0]                 pipe_valid;
   logic          [                   4:0]                 pipe_is_first;
-  link_param_t   [                   4:0]                 pipe_param;  // Pipeline parameters
+  link_param_t   [                   4:0]                 pipe_param;
 
   // Permutation Helpers
   typedef struct packed {
@@ -256,6 +249,10 @@ module fk_engine
   // Combinational Assignments
   // =========================================================================
   
+  always_comb begin
+    fetched_param = FIXED_LINK_PARAMS[link_cnt];
+  end
+
   // Ready to receive a NEW pose when:
   // 1. Completely IDLE
   // 2. OR finishing the current pose's last link and trig accepts it.
@@ -264,23 +261,8 @@ module fk_engine
   end
 
   always_comb begin
-    trig_accept = ser_busy && fetched_param_valid && trig_ready_out && !pipe_stall;
-  end
-
-  always_comb begin
-    param_req_fire = ((!ser_busy) && valid_i) || (ser_busy && trig_accept);
-  end
-
-  always_comb begin
-    param_req_idx = '0;
-    if (!ser_busy) begin
-      param_req_idx = '0;
-    end else if (fetched_param.is_last) begin
-      if (valid_i) param_req_idx = '0;
-      else param_req_idx = '0;
-    end else begin
-      param_req_idx = link_cnt;
-    end
+    // Accept link immediately if Idle and Valid, or if busy and trig ready.
+    trig_accept = (ser_busy || valid_i) && trig_ready_out && !pipe_stall;
   end
 
   always_comb begin
@@ -339,38 +321,6 @@ module fk_engine
   end
 
   // =========================================================================
-  // Fixed Parameter Fetch (1-cycle latency model)
-  // =========================================================================
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      param_req_idx_d  <= '0;
-      param_req_fire_d <= 1'b0;
-    end else if (!soft_rst_n_i) begin
-      param_req_idx_d  <= '0;
-      param_req_fire_d <= 1'b0;
-    end else if (!pipe_stall) begin
-      param_req_idx_d  <= param_req_idx;
-      param_req_fire_d <= param_req_fire;
-    end
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      fetched_param       <= '0;
-      fetched_param_valid <= 1'b0;
-      fetched_link_idx    <= '0;
-    end else if (!soft_rst_n_i) begin
-      fetched_param       <= '0;
-      fetched_param_valid <= 1'b0;
-      fetched_link_idx    <= '0;
-    end else if (!pipe_stall) begin
-      fetched_param       <= FIXED_LINK_PARAMS[param_req_idx_d];
-      fetched_param_valid <= param_req_fire_d;
-      fetched_link_idx    <= param_req_idx_d;
-    end
-  end
-
-  // =========================================================================
   // Sub-modules
   // =========================================================================
 
@@ -378,7 +328,7 @@ module fk_engine
     .clk         (clk),
     .rst_n       (rst_n),
     .soft_rst_n_i(soft_rst_n_i),
-    .valid_i     (ser_busy && fetched_param_valid),
+    .valid_i     (trig_accept),
     .ready_o     (trig_ready_out),
     .theta_i     (trig_theta_in),
     .valid_o     (),
@@ -394,34 +344,26 @@ module fk_engine
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ser_busy <= 1'b0;
+      link_cnt <= '0;
     end else if (!soft_rst_n_i) begin
       ser_busy <= 1'b0;
+      link_cnt <= '0;
     end else if (!pipe_stall) begin
       if (!ser_busy) begin
-        if (valid_i) ser_busy <= 1'b1;
-      end else begin
-        if (trig_accept && fetched_param.is_last) begin
-          // Start next if available, else idle
-          ser_busy <= valid_i;
+        if (valid_i && trig_ready_out) begin
+          ser_busy <= !fetched_param.is_last; // If single link pose, don't even enter busy
+          link_cnt <= fetched_param.is_last ? LINK_IDX_W'(0) : LINK_IDX_W'(1);
         end
-      end
-    end
-  end
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      link_cnt <= '0;
-    end else if (!soft_rst_n_i) begin
-      link_cnt <= '0;
-    end else if (!pipe_stall) begin
-      if (!ser_busy) begin
-        if (valid_i) link_cnt <= LINK_IDX_W'(1);
-        else link_cnt <= '0;
       end else begin
         if (trig_accept) begin
           if (fetched_param.is_last) begin
-            if (valid_i) link_cnt <= LINK_IDX_W'(1);
-            else link_cnt <= '0;
+            if (valid_i) begin
+              ser_busy <= !FIXED_LINK_PARAMS[0].is_last;
+              link_cnt <= FIXED_LINK_PARAMS[0].is_last ? LINK_IDX_W'(0) : LINK_IDX_W'(1);
+            end else begin
+              ser_busy <= 1'b0;
+              link_cnt <= '0;
+            end
           end else begin
             link_cnt <= link_cnt + 1'b1;
           end
@@ -445,10 +387,15 @@ module fk_engine
       pipe_decoded  <= '{default: '0};
     end else if (!pipe_stall) begin
       pipe_valid      <= {pipe_valid[3:0], trig_accept};
-      pipe_is_first   <= {pipe_is_first[3:0], (fetched_link_idx == LINK_IDX_W'(0))};
-      pipe_link_idx   <= {pipe_link_idx[3:0], fetched_link_idx};
-      pipe_param[0]   <= fetched_param;
-      pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
+      pipe_is_first   <= {pipe_is_first[3:0], (trig_accept && link_cnt == 0)};
+      pipe_link_idx   <= {pipe_link_idx[3:0], link_cnt};
+      if (trig_accept) begin
+        pipe_param[0]   <= fetched_param;
+        pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
+      end else begin
+        pipe_param[0]   <= '0;
+        pipe_decoded[0] <= '0;
+      end
       for (int k = 1; k < 5; k++) begin
         pipe_param[k]   <= pipe_param[k-1];
         pipe_decoded[k] <= pipe_decoded[k-1];
@@ -462,7 +409,7 @@ module fk_engine
 
   always_comb begin
     trig_theta_in = 16'd0;
-    if (ser_busy && fetched_param_valid && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
+    if ((ser_busy || valid_i) && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
       if (fetched_param.invert_axis) trig_theta_in = -signed'(angles_i.angles[fetched_param.joint_idx]);
       else trig_theta_in = angles_i.angles[fetched_param.joint_idx];
     end

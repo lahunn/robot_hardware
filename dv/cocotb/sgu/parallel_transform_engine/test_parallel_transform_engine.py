@@ -96,11 +96,11 @@ async def test_pt_engine_random(dut):
     tester = PTEngineTester(dut)
     await tester.reset()
 
-    # Track expected results with latency of 3
+    # Track expected results with latency of 4
     results_queue = []
 
     num_batches = 20
-    for b in range(num_batches + 3):
+    for b in range(num_batches + 4):
         if b < num_batches:
             # 1. Generate Random Inputs
             R = np.random.uniform(-1, 1, (3, 3))
@@ -157,12 +157,13 @@ async def test_pt_engine_random(dut):
 
         await RisingEdge(dut.clk)
 
-        # 4. Check Outputs (Latency 3)
+        # 4. Check Outputs (Latency 4)
         # Cycle 0: Input In
-        # Cycle 1: S1 registers
-        # Cycle 2: S2 registers
-        # Cycle 3: Output Out
-        if b >= 3:
+        # Cycle 1: S1 registers (Input Reg)
+        # Cycle 2: S2 registers (Mul)
+        # Cycle 3: S3 registers (Sum)
+        # Cycle 4: Output Out
+        if b >= 4:
             exp = results_queue.pop(0)
             assert dut.valid_o.value == 1
 
@@ -178,13 +179,13 @@ async def test_pt_engine_random(dut):
                     # Tolerance: 2^-14 ~= 6e-5. Use larger due to intermediate rounding.
                     tol = 0.005
                     assert abs(actual["cx"] - exp[i]["cx"]) < tol, (
-                        f"Batch {b - 3} Lane {i} CX error: {actual['cx']} vs {exp[i]['cx']}"
+                        f"Batch {b - 4} Lane {i} CX error: {actual['cx']} vs {exp[i]['cx']}"
                     )
                     assert abs(actual["cy"] - exp[i]["cy"]) < tol, (
-                        f"Batch {b - 3} Lane {i} CY error: {actual['cy']} vs {exp[i]['cy']}"
+                        f"Batch {b - 4} Lane {i} CY error: {actual['cy']} vs {exp[i]['cy']}"
                     )
                     assert abs(actual["cz"] - exp[i]["cz"]) < tol, (
-                        f"Batch {b - 3} Lane {i} CZ error: {actual['cz']} vs {exp[i]['cz']}"
+                        f"Batch {b - 4} Lane {i} CZ error: {actual['cz']} vs {exp[i]['cz']}"
                     )
                     assert abs(actual["r2"] - exp[i]["r2"]) < tol
                 else:

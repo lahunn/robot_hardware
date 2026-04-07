@@ -17,6 +17,7 @@ set_option m_incdir ../../rtl/include
 read_file -type verilog ../../rtl/include/scopu_pkg.sv
 read_file -type verilog ../../rtl/include/fixed_point_pkg.sv
 read_file -type verilog ../../rtl/include/sas_pkg.sv
+read_file -type verilog ../../rtl/include/robot_params_pkg.sv
 
 # Common & Models
 read_file -type verilog ../../rtl/common/sram_models/sram_1r1w_async.sv

@@ -67,3 +67,8 @@ dv/cocotb/system/mpaccel_top/simtime_regroup_table.csv
 .vscode/settings.json
 trace_generation_simplified/*
 rtl_const/*
+.continue/*
+impl/synopsys/scripts/lc_command.log
+dv/cocotb/sgu/parallel_transform_engine/sim_run.log
+dv/cocotb/sgu/local_geom_sram/sim_run.log
+dv/cocotb/sgu/fk_engine/sim_run.log

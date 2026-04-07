@@ -54,7 +54,7 @@ async def test_simple_plan_repro(dut):
     遍历G1-G5各10个问题，分别计算平均耗时
     """
     # 1. Setup Clock & Reset
-    cocotb.start_soon(Clock(dut.clk, 2.5, units="ns").start())
+    cocotb.start_soon(Clock(dut.clk, 2.22, units="ns").start())
     dut.rst_n.value = 0
     await Timer(100, units="ns")
     dut.rst_n.value = 1
