@@ -38,32 +38,32 @@ module sas_top
   input  logic          [1:0] rx_ready_i[SAS_NUM_PHYSICAL_CORES],
 
   // Feedback
-  input logic           [1:0] collision_i[SAS_NUM_PHYSICAL_CORES],
-  input logic           [1:0] done_i     [SAS_NUM_PHYSICAL_CORES]
+  input logic [1:0] collision_i[SAS_NUM_PHYSICAL_CORES],
+  input logic [1:0] done_i     [SAS_NUM_PHYSICAL_CORES]
 );
 
   // =========================================================================
   // Internal Signal Definitions
   // =========================================================================
-  localparam int TOTAL_CHANNELS = SAS_NUM_PHYSICAL_CORES * 2; // 8
+  localparam int TOTAL_CHANNELS = SAS_NUM_PHYSICAL_CORES * 2;  // 8
 
   // RAM Interface
-  logic               [      SAS_MOTION_IDX_W-1:0] ram_read_addr;
-  sas_motion_config_t                              ram_read_data;
+  logic               [SAS_MOTION_IDX_W-1:0] ram_read_addr;
+  sas_motion_config_t                        ram_read_data;
 
   // Channel Control (Linearized)
-  logic               [TOTAL_CHANNELS-1:0] ch_start;
-  sas_motion_config_t                      ch_config_bc;
-  logic               [TOTAL_CHANNELS-1:0] ch_busy;
-  logic               [TOTAL_CHANNELS-1:0] ch_done;
-  sas_channel_ctx_t   [TOTAL_CHANNELS-1:0] ch_ctx;
+  logic               [  TOTAL_CHANNELS-1:0] ch_start;
+  sas_motion_config_t                        ch_config_bc;
+  logic               [  TOTAL_CHANNELS-1:0] ch_busy;
+  logic               [  TOTAL_CHANNELS-1:0] ch_done;
+  sas_channel_ctx_t   [  TOTAL_CHANNELS-1:0] ch_ctx;
 
   // Feedback Linearization
-  logic               [TOTAL_CHANNELS-1:0] flat_collision;
-  logic               [TOTAL_CHANNELS-1:0] flat_done; // S-COPU Done feedback
+  logic               [  TOTAL_CHANNELS-1:0] flat_collision;
+  logic               [  TOTAL_CHANNELS-1:0] flat_done;  // S-COPU Done feedback
 
   // RAM Enable
-  logic                                    ram_en;
+  logic                                      ram_en;
 
   // =========================================================================
   // Combinational Logic
@@ -80,7 +80,7 @@ module sas_top
     for (int i = 0; i < SAS_NUM_PHYSICAL_CORES; i++) begin
       flat_collision[2*i]   = collision_i[i][0];
       flat_collision[2*i+1] = collision_i[i][1];
-      
+
       flat_done[2*i]        = done_i[i][0];
       flat_done[2*i+1]      = done_i[i][1];
     end
@@ -103,7 +103,7 @@ module sas_top
 
   // Central Scheduler
   // Note: sas_scheduler inputs are adjusted to match TOTAL_CHANNELS
-  
+
   sas_scheduler #(
     .NUM_CHANNELS(TOTAL_CHANNELS)
   ) u_scheduler (
@@ -130,17 +130,18 @@ module sas_top
   generate
     for (i = 0; i < SAS_NUM_PHYSICAL_CORES; i++) begin : gen_cores
       for (j = 0; j < 2; j++) begin : gen_dual_channels
-        localparam int ch_idx = i*2 + j;
-        
+        localparam int ch_idx = i * 2 + j;
+
         sas_interpolator_channel u_channel (
-          .clk         (clk),
-          .rst_n       (rst_n),
-          .soft_rst_i  (ctrl_reg_i.soft_rst),
-          .start_i     (ch_start[ch_idx]),
-          .config_i    (ch_config_bc),
-          .busy_o      (ch_busy[ch_idx]),
-          .done_o      (ch_done[ch_idx]),
-          
+          .clk        (clk),
+          .rst_n      (rst_n),
+          .soft_rst_i (ctrl_reg_i.soft_rst),
+          .step_size_i(ctrl_reg_i.step_size),
+          .start_i    (ch_start[ch_idx]),
+          .config_i   (ch_config_bc),
+          .busy_o     (ch_busy[ch_idx]),
+          .done_o     (ch_done[ch_idx]),
+
           // Connect to specific sub-channel of the core
           .core_ready_i(rx_ready_i[i][j]),
           .core_valid_o(rx_valid_o[i][j]),
