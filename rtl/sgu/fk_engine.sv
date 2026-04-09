@@ -1,10 +1,11 @@
-// Implementation Stage: Stability Phase B (Zero-Latency Parameter Lookup)
+// Implementation Stage: Stability Phase A (Compact Storage + Robust Calculation)
 // =============================================================================
 // File: fk_engine.sv
 // Description: Decoupled Streaming FK Architecture.
 //              - Directly integrated with SAS (No Input FIFO or Latches).
-//              - Uses zero-latency constant URDF lookup.
+//              - Relies on Producer's output register for data stability.
 //              - Serializes wide input (7-DOF) into Trig stream link-by-link.
+//              - Uses 64-bit compressed URDF storage.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -54,9 +55,13 @@ module fk_engine
   // =========================================================================
   // Serializer Signals
   logic          [        LINK_IDX_W-1:0]                 link_cnt;
+  logic          [        LINK_IDX_W-1:0]                 param_req_idx;
+  logic                                                   param_req_fire;
+  logic          [        LINK_IDX_W-1:0]                 fetched_link_idx;
   logic                                                   ser_busy;
   logic                                                   pipe_stall;
-  link_param_t                                            fetched_param;
+  logic                                                   fetched_param_valid;
+  link_param_t                                            fetched_param;  // Latched output from Sync Read
   logic          [                  15:0]                 trig_theta_in;
   logic                                                   trig_accept;
 
@@ -64,7 +69,7 @@ module fk_engine
   logic          [                   4:0][LINK_IDX_W-1:0] pipe_link_idx;
   logic          [                   4:0]                 pipe_valid;
   logic          [                   4:0]                 pipe_is_first;
-  link_param_t   [                   4:0]                 pipe_param;
+  link_param_t   [                   4:0]                 pipe_param;  // Pipeline parameters
 
   // Permutation Helpers
   typedef struct packed {
@@ -249,10 +254,6 @@ module fk_engine
   // Combinational Assignments
   // =========================================================================
   
-  always_comb begin
-    fetched_param = FIXED_LINK_PARAMS[link_cnt];
-  end
-
   // Ready to receive a NEW pose when:
   // 1. Completely IDLE
   // 2. OR finishing the current pose's last link and trig accepts it.
@@ -261,8 +262,23 @@ module fk_engine
   end
 
   always_comb begin
-    // Accept link immediately if Idle and Valid, or if busy and trig ready.
-    trig_accept = (ser_busy || valid_i) && trig_ready_out && !pipe_stall;
+    trig_accept = ser_busy && fetched_param_valid && trig_ready_out && !pipe_stall;
+  end
+
+  always_comb begin
+    param_req_fire = ((!ser_busy) && valid_i) || (ser_busy && trig_accept);
+  end
+
+  always_comb begin
+    param_req_idx = '0;
+    if (!ser_busy) begin
+      param_req_idx = '0;
+    end else if (fetched_param.is_last) begin
+      if (valid_i) param_req_idx = '0;
+      else param_req_idx = '0;
+    end else begin
+      param_req_idx = link_cnt;
+    end
   end
 
   always_comb begin
@@ -328,7 +344,7 @@ module fk_engine
     .clk         (clk),
     .rst_n       (rst_n),
     .soft_rst_n_i(soft_rst_n_i),
-    .valid_i     (trig_accept),
+    .valid_i     (ser_busy && fetched_param_valid),
     .ready_o     (trig_ready_out),
     .theta_i     (trig_theta_in),
     .valid_o     (),
@@ -338,32 +354,42 @@ module fk_engine
   );
 
   // =========================================================================
-  // Serializer & Pipeline Logic
+  // Pipeline Sequential Logic (Ordered by Data Flow)
   // =========================================================================
 
+  // --- Stage 0: Serializer Control & Link Counter ---
+  // Tracks current DOF serialization state and drives parameter requests.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ser_busy <= 1'b0;
-      link_cnt <= '0;
     end else if (!soft_rst_n_i) begin
       ser_busy <= 1'b0;
+    end else if (!pipe_stall) begin
+      if (!ser_busy) begin
+        if (valid_i) ser_busy <= 1'b1;
+      end else begin
+        if (trig_accept && fetched_param.is_last) begin
+          // Start next if available, else idle
+          ser_busy <= valid_i;
+        end
+      end
+    end
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      link_cnt <= '0;
+    end else if (!soft_rst_n_i) begin
       link_cnt <= '0;
     end else if (!pipe_stall) begin
       if (!ser_busy) begin
-        if (valid_i && trig_ready_out) begin
-          ser_busy <= !fetched_param.is_last; // If single link pose, don't even enter busy
-          link_cnt <= fetched_param.is_last ? LINK_IDX_W'(0) : LINK_IDX_W'(1);
-        end
+        if (valid_i) link_cnt <= LINK_IDX_W'(1);
+        else link_cnt <= '0;
       end else begin
         if (trig_accept) begin
           if (fetched_param.is_last) begin
-            if (valid_i) begin
-              ser_busy <= !FIXED_LINK_PARAMS[0].is_last;
-              link_cnt <= FIXED_LINK_PARAMS[0].is_last ? LINK_IDX_W'(0) : LINK_IDX_W'(1);
-            end else begin
-              ser_busy <= 1'b0;
-              link_cnt <= '0;
-            end
+            if (valid_i) link_cnt <= LINK_IDX_W'(1);
+            else link_cnt <= '0;
           end else begin
             link_cnt <= link_cnt + 1'b1;
           end
@@ -372,6 +398,27 @@ module fk_engine
     end
   end
 
+  // --- Stage 1: URDF Param Data Latch ---
+  // Samples the ROM/Constant data and prepares it for the Trig unit.
+  // Latency removed: FIXED_LINK_PARAMS is now indexed directly by param_req_idx.
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      fetched_param       <= '0;
+      fetched_param_valid <= 1'b0;
+      fetched_link_idx    <= '0;
+    end else if (!soft_rst_n_i) begin
+      fetched_param       <= '0;
+      fetched_param_valid <= 1'b0;
+      fetched_link_idx    <= '0;
+    end else if (!pipe_stall) begin
+      fetched_param       <= FIXED_LINK_PARAMS[param_req_idx];
+      fetched_param_valid <= param_req_fire;
+      fetched_link_idx    <= param_req_idx;
+    end
+  end
+
+  // --- Stage 2-6: Synchronization & Pipeline Delay ---
+  // Aligns control signals and parameters with the 5-cycle latency of the sin_cos unit.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       pipe_valid    <= 5'd0;
@@ -387,15 +434,10 @@ module fk_engine
       pipe_decoded  <= '{default: '0};
     end else if (!pipe_stall) begin
       pipe_valid      <= {pipe_valid[3:0], trig_accept};
-      pipe_is_first   <= {pipe_is_first[3:0], (trig_accept && link_cnt == 0)};
-      pipe_link_idx   <= {pipe_link_idx[3:0], link_cnt};
-      if (trig_accept) begin
-        pipe_param[0]   <= fetched_param;
-        pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
-      end else begin
-        pipe_param[0]   <= '0;
-        pipe_decoded[0] <= '0;
-      end
+      pipe_is_first   <= {pipe_is_first[3:0], (fetched_link_idx == LINK_IDX_W'(0))};
+      pipe_link_idx   <= {pipe_link_idx[3:0], fetched_link_idx};
+      pipe_param[0]   <= fetched_param;
+      pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
       for (int k = 1; k < 5; k++) begin
         pipe_param[k]   <= pipe_param[k-1];
         pipe_decoded[k] <= pipe_decoded[k-1];
@@ -409,7 +451,7 @@ module fk_engine
 
   always_comb begin
     trig_theta_in = 16'd0;
-    if ((ser_busy || valid_i) && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
+    if (ser_busy && fetched_param_valid && fetched_param.active && fetched_param.axis_type != AXIS_FIXED) begin
       if (fetched_param.invert_axis) trig_theta_in = -signed'(angles_i.angles[fetched_param.joint_idx]);
       else trig_theta_in = angles_i.angles[fetched_param.joint_idx];
     end
@@ -517,10 +559,8 @@ module fk_engine
     T_next._padding = 4'd0;
   end
 
-  // =========================================================================
-  // Accumulator Update
-  // =========================================================================
-
+  // --- Stage 7: Accumulator & Output Register ---
+  // Updates the global transformation matrix and generates valid outputs.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       T_acc <= '{r00: ONE, r11: ONE, r22: ONE, link_id: '0, _padding: '0, default: ZERO};

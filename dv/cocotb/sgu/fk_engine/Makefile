@@ -10,7 +10,7 @@ EXTRA_ARGS += -I$(PROJECT_ROOT)/rtl/include
 VERILOG_SOURCES = $(shell cat fk_engine.f)
 
 TOPLEVEL = fk_engine
-MODULE = test_fk_engine_lite
+MODULE = test_fk_engine
 
 
 SHELL := /bin/bash
