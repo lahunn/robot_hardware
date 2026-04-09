@@ -42,9 +42,10 @@ async def test_simple_plan_repro(dut):
     driver = MPAccelDriver(hal)
 
     dut._log.info("[INFO] Driver and HAL Initialized.")
+    
 
     # 3. Load Problem (G1, Index 0) - EXACTLY like pynq_test/test_simple_plan.py
-    problems_path = os.path.join(PROJECT_ROOT, "problems/G5/problems.pkl")
+    problems_path = os.path.join(PROJECT_ROOT, "problems/G1/problems.pkl")
     pm = ProblemManager(problems_path)
     prob = pm.init_new_problem(0)
     obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]
