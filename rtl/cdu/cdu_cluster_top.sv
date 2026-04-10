@@ -1,10 +1,11 @@
 // Implementation Stage: Functional
 // =============================================================================
 // File: cdu_cluster_top.sv
-// Description: CDU Cluster Top - MIMD Execution Array (4 Cores)
+// Description: CDU Cluster Top - MIMD Execution Array (Shared DEM Version)
 // Project: S-COPU Hardware Accelerator
 // Notes:
-// - Instantiates 4x cdu_core and 4x private DEM SRAMs.
+// - Instantiates 8x cdu_core.
+// - Instantiates 4x shared dual-port DEM SRAMs (2 cores per SRAM).
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -70,6 +71,7 @@ module cdu_cluster_top
   // =========================================================================
   genvar i;
   generate
+    // 1. Instantiate CDU Cores (1:1)
     for (i = 0; i < NUM_CDUS; i = i + 1) begin : gen_cdu_cores
       cdu_core i_core (
         .clk             (clk),
@@ -85,14 +87,24 @@ module cdu_cluster_top
         .dem_re_o        (dem_re[i]),
         .dem_rdata_i     (dem_rdata[i])
       );
+    end
 
-      env_memory_wrapper i_dem (
+    // 2. Instantiate Shared DEMs (1:2)
+    for (i = 0; i < NUM_CDUS / 2; i = i + 1) begin : gen_shared_dems
+      env_memory_wrapper i_dem_shared (
         .clk    (clk),
+        // Write Interface (Broadcast to all shared memories)
         .we_i   (cfg_we_i),
-        .addr_i (cfg_we_i ? cfg_addr_i : dem_addr[i]),
+        .waddr_i(cfg_addr_i),
         .wdata_i(cfg_data_i),
-        .re_i   (dem_re[i]),
-        .rdata_o(dem_rdata[i])
+        // Port 0 (Core 2i)
+        .re0_i   (dem_re[2*i]),
+        .addr0_i (dem_addr[2*i]),
+        .rdata0_o(dem_rdata[2*i]),
+        // Port 1 (Core 2i+1)
+        .re1_i   (dem_re[2*i+1]),
+        .addr1_i (dem_addr[2*i+1]),
+        .rdata1_o(dem_rdata[2*i+1])
       );
     end
   endgenerate

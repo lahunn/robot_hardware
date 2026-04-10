@@ -3,6 +3,7 @@
 ../../../../rtl/include/robot_params_pkg.sv
 ../../../../rtl/include/sas_pkg.sv
 ../../../../rtl/common/sram_models/sram_sp.sv
+../../../../rtl/common/sram_models/sram_dp.sv
 ../../../../rtl/common/sram_models/sram_sdp.sv
 ../../../../rtl/common/sram_models/sram_1r1w_async.sv
 ../../../../rtl/common/fifo.sv

@@ -113,8 +113,8 @@ def generate_octree(obstacles):
         base_idx = addr_ptr if children_to_add else 0
         addr_ptr += len(children_to_add)
         queue.extend(children_to_add)
-        # Updated to 32-bit alignment: [31:16] status, [15:11] pad, [10:0] idx
-        mem_image.append(f"{(child_status << 16) | (base_idx & 0x7FF):08X}")
+        # Updated to 26-bit alignment: [25:10] status, [9:0] idx
+        mem_image.append(f"{(child_status << 10) | (base_idx & 0x3FF):08X}")
     return mem_image
 
 

@@ -195,9 +195,6 @@ package scopu_pkg;
 
   typedef struct packed {
     logic [15:0]              child_status;
-`ifdef DEM_LARGE
-    logic [16-DEM_ADDR_W-1:0] _padding;
-`endif
     logic [DEM_ADDR_W-1:0]    child_base_idx;
   } octree_node_t;
 
