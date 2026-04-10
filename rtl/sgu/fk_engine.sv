@@ -66,10 +66,10 @@ module fk_engine
   logic                                                   trig_accept;
 
   // Pipeline Delay Signals
-  logic          [                   4:0][LINK_IDX_W-1:0] pipe_link_idx;
-  logic          [                   4:0]                 pipe_valid;
-  logic          [                   4:0]                 pipe_is_first;
-  link_param_t   [                   4:0]                 pipe_param;  // Pipeline parameters
+  logic          [                   5:0][LINK_IDX_W-1:0] pipe_link_idx;
+  logic          [                   5:0]                 pipe_valid;
+  logic          [                   5:0]                 pipe_is_first;
+  link_param_t   [                   5:0]                 pipe_param;  // Pipeline parameters
 
   // Permutation Helpers
   typedef struct packed {
@@ -82,7 +82,7 @@ module fk_engine
     logic       s0,   s1,   s2;
   } ctrl_decoded_t;
 
-  ctrl_decoded_t [4:0] pipe_decoded;
+  ctrl_decoded_t [5:0] pipe_decoded;
 
   // Trig Unit Signals
   logic signed [15:0] trig_s_out, trig_c_out;
@@ -282,11 +282,11 @@ module fk_engine
   end
 
   always_comb begin
-    cons_valid    = pipe_valid[4];
-    cons_is_first = pipe_is_first[4];
-    cons_link_idx = pipe_link_idx[4];
-    cons_param    = pipe_param[4];
-    cons_decoded  = pipe_decoded[4];
+    cons_valid    = pipe_valid[5];
+    cons_is_first = pipe_is_first[5];
+    cons_link_idx = pipe_link_idx[5];
+    cons_param    = pipe_param[5];
+    cons_decoded  = pipe_decoded[5];
   end
 
   always_comb begin
@@ -417,28 +417,28 @@ module fk_engine
     end
   end
 
-  // --- Stage 2-6: Synchronization & Pipeline Delay ---
-  // Aligns control signals and parameters with the 5-cycle latency of the sin_cos unit.
+  // --- Stage 2-7: Synchronization & Pipeline Delay ---
+  // Aligns control signals and parameters with the 6-cycle latency of the sin_cos unit.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      pipe_valid    <= 5'd0;
-      pipe_is_first <= 5'd0;
+      pipe_valid    <= 6'd0;
+      pipe_is_first <= 6'd0;
       pipe_link_idx <= '0;
       pipe_param    <= '{default: '0};
       pipe_decoded  <= '{default: '0};
     end else if (!soft_rst_n_i) begin
-      pipe_valid    <= 5'd0;
-      pipe_is_first <= 5'd0;
+      pipe_valid    <= 6'd0;
+      pipe_is_first <= 6'd0;
       pipe_link_idx <= '0;
       pipe_param    <= '{default: '0};
       pipe_decoded  <= '{default: '0};
     end else if (!pipe_stall) begin
-      pipe_valid      <= {pipe_valid[3:0], trig_accept};
-      pipe_is_first   <= {pipe_is_first[3:0], (fetched_link_idx == LINK_IDX_W'(0))};
-      pipe_link_idx   <= {pipe_link_idx[3:0], fetched_link_idx};
+      pipe_valid      <= {pipe_valid[4:0], trig_accept};
+      pipe_is_first   <= {pipe_is_first[4:0], (fetched_link_idx == LINK_IDX_W'(0))};
+      pipe_link_idx   <= {pipe_link_idx[4:0], fetched_link_idx};
       pipe_param[0]   <= fetched_param;
       pipe_decoded[0] <= resolve_perm_ctrl(fetched_param.rot_id);
-      for (int k = 1; k < 5; k++) begin
+      for (int k = 1; k < 6; k++) begin
         pipe_param[k]   <= pipe_param[k-1];
         pipe_decoded[k] <= pipe_decoded[k-1];
       end

@@ -47,7 +47,7 @@ module sin_cos_poly
   localparam signed [15:0] COS_C6 = 16'hFFE9;
 
   logic               stall;
-  logic        [ 4:0] v_pipe;
+  logic        [ 5:0] v_pipe;
 
   // Stage 1
   logic signed [15:0] x_s1;
@@ -72,8 +72,13 @@ module sin_cos_poly
   logic signed [15:0] cos_term_s4;
   logic               swap_cos_s4;
 
+  // Stage 5
+  logic signed [15:0] x_s5;
+  logic signed [15:0] s_bracket_s5;
+  logic signed [15:0] cos_term_s5;
+  logic               swap_cos_s5;
+
   // Final Assembly intermediates
-  logic signed [15:0] s_bracket;
   logic signed [15:0] sin_poly_val;
   logic signed [15:0] cos_poly_val;
 
@@ -89,7 +94,7 @@ module sin_cos_poly
   end
 
   always_comb begin
-    valid_o = v_pipe[4];
+    valid_o = v_pipe[5];
   end
 
   // =========================================================================
@@ -293,7 +298,7 @@ module sin_cos_poly
     end
   end
 
-  // --- Stage 5: Final Assembly ---
+  // --- Stage 5: Intermediate Bracket Calculation ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       v_pipe[4] <= 1'b0;
@@ -304,10 +309,39 @@ module sin_cos_poly
     end
   end
 
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      x_s5           <= '0;
+      s_bracket_s5   <= '0;
+      cos_term_s5    <= '0;
+      swap_cos_s5    <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      x_s5           <= '0;
+      s_bracket_s5   <= '0;
+      cos_term_s5    <= '0;
+      swap_cos_s5    <= 1'b0;
+    end else if (!stall && v_pipe[3]) begin
+      x_s5           <= x_s4;
+      s_bracket_s5   <= SIN_C1 + 16'((32'(x2_s4) * sin_term_s4) >>> 13);
+      cos_term_s5    <= COS_C0 + 16'((32'(x2_s4) * cos_term_s4) >>> 13);
+      swap_cos_s5    <= swap_cos_s4;
+    end
+  end
+
+  // --- Stage 6: Final Assembly ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      v_pipe[5] <= 1'b0;
+    end else if (!soft_rst_n_i) begin
+      v_pipe[5] <= 1'b0;
+    end else if (!stall) begin
+      v_pipe[5] <= v_pipe[4];
+    end
+  end
+
   always_comb begin
-    s_bracket    = SIN_C1 + 16'((32'(x2_s4) * sin_term_s4) >>> 13);
-    sin_poly_val = 16'((32'(x_s4) * s_bracket) >>> 14);
-    cos_poly_val = COS_C0 + 16'((32'(x2_s4) * cos_term_s4) >>> 13);
+    sin_poly_val = 16'((32'(x_s5) * s_bracket_s5) >>> 14);
+    cos_poly_val = cos_term_s5;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -315,7 +349,7 @@ module sin_cos_poly
       sin_o <= '0;
     end else if (!soft_rst_n_i) begin
       sin_o <= '0;
-    end else if (!stall && v_pipe[3]) begin
+    end else if (!stall && v_pipe[4]) begin
       sin_o <= sin_poly_val;
     end
   end
@@ -325,8 +359,8 @@ module sin_cos_poly
       cos_o <= 16'h4000;
     end else if (!soft_rst_n_i) begin
       cos_o <= 16'h4000;
-    end else if (!stall && v_pipe[3]) begin
-      cos_o <= swap_cos_s4 ? -cos_poly_val : cos_poly_val;
+    end else if (!stall && v_pipe[4]) begin
+      cos_o <= swap_cos_s5 ? -cos_poly_val : cos_poly_val;
     end
   end
 

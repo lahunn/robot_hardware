@@ -47,6 +47,10 @@ set_max_area 0
 
 # 4. Compile
 compile_ultra -gate_clock -retime
+
+# Save post-initial-compile state
+write_file -format ddc -hierarchy -output ../work/${DESIGN_NAME}_post_compile.ddc
+
 compile_ultra -incremental -retime
 
 # 5. Write Outputs
