@@ -265,7 +265,6 @@ module cdu_core
   // --- result_payload_o ---
   always_comb begin
     result_payload_o.collision  = is_collision;
-    result_payload_o.sphere_idx = task_reg.sphere_idx;
     result_payload_o.cx         = task_reg.cx;
     result_payload_o.cy         = task_reg.cy;
     result_payload_o.cz         = task_reg.cz;

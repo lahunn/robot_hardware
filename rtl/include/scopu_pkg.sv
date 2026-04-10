@@ -183,14 +183,10 @@ package scopu_pkg;
   } pred_packet_t;
 
   typedef struct packed {
-    logic                    valid;
-    logic [LINK_IDX_W-1:0]   link_id;
-    logic [SPHERE_IDX_W-1:0] sphere_idx;
     fp16_q214_t              cx;
     fp16_q214_t              cy;
     fp16_q214_t              cz;
-    fp16_q214_t              radius_sq;
-    logic [4:0]              _padding;
+    fp16_q214_t              radius_sq; // 0 indicates INVALID (Bubble)
   } cdu_task_t;
 
   typedef struct packed {
@@ -211,7 +207,6 @@ package scopu_pkg;
 
   typedef struct packed {
     logic                    collision;
-    logic [SPHERE_IDX_W-1:0] sphere_idx;
     fp16_q214_t              cx;
     fp16_q214_t              cy;
     fp16_q214_t              cz;

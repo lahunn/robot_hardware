@@ -216,7 +216,8 @@ module parallel_transform_engine
           spheres_o[i].link_id    <= pose_s3.link_id;
           spheres_o[i].valid      <= 1'b1;
         end else begin
-          spheres_o[i] <= '{default: '0};
+          spheres_o[i]           <= '{default: '0};
+          spheres_o[i].radius_sq <= '0; // Explicitly set to 0 for invalid/bubble
         end
       end
     end

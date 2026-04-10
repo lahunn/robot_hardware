@@ -31,11 +31,7 @@ module prediction_logic
       cx        : sphere_i.cx,
       cy        : sphere_i.cy,
       cz        : sphere_i.cz,
-      radius_sq : sphere_i.radius_sq,
-      sphere_idx: sphere_i.sphere_idx,
-      link_id   : sphere_i.link_id,
-      valid     : sphere_i.valid,
-      _padding  : {3'b0, sphere_i._padding}
+      radius_sq : sphere_i.valid ? sphere_i.radius_sq : 16'd0
     };
   end
 

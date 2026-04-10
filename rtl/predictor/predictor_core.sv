@@ -338,8 +338,10 @@ module predictor_core
 
   always_comb begin
     for (int j = 0; j < PARALLELISM; j++) begin
-      q_noncoll_wdata_o[j]       = s3_task[j];
-      q_noncoll_wdata_o[j].valid = safe_mask_wire[j] && (state == PASS);
+      q_noncoll_wdata_o[j]           = s3_task[j];
+      if (!(safe_mask_wire[j] && (state == PASS))) begin
+        q_noncoll_wdata_o[j].radius_sq = '0;
+      end
     end
   end
 

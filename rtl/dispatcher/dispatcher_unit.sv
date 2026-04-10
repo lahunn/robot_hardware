@@ -112,8 +112,8 @@ module dispatcher_unit
   end
 
   always_comb begin
-    // For non-coll tasks, check valid bit (bubble filtering)
-    is_real_task = data_is_coll_mux || data_payload_mux.valid;
+    // For non-coll tasks, check radius_sq (bubble filtering)
+    is_real_task = data_is_coll_mux || (data_payload_mux.radius_sq != '0);
   end
 
   always_comb begin
