@@ -78,3 +78,4 @@ trace_generation_board/__pycache__/
 trace_generation_board/*/__pycache__/
 trace_generation_board/*/*/__pycache__/
 trace_generation_board/*/*/*/__pycache__/
+dv/cocotb/cdu/cdu_cluster/sim_run.log

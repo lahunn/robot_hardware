@@ -35,12 +35,12 @@ def pack_cdu_task(cx, cy, cz, r2):
     res |= (float_to_q214(r2)) << 0
     return res
 
-def unpack_cdu_result(val):
+def unpack_cdu_result(val, result_width=49):
     """
     Layout from scopu_pkg.sv:
-    collision(1) | cx(16) | cy(16) | cz(16) -> 49 bits
+    collision(1) | cx(16) | cy(16) | cz(16)
     """
-    collision = (val >> 48) & 1
+    collision = (val >> (result_width - 1)) & 1
     return collision
 
 
@@ -141,8 +141,14 @@ def sample_iiwa_tasks(task_count, rng):
 async def test_cdu_cluster_performance(dut):
     """基于真实问题障碍物和IIWA随机球体，统计CDU单次碰撞检测平均耗时"""
 
-    clock = Clock(dut.clk, 1, units="ns")
+    clock = Clock(dut.clk, 1, unit="ns")
     cocotb.start_soon(clock.start())
+
+    # Detect parameters from DUT
+    num_cdus = len(dut.cdu_valid_i)
+    task_width = len(dut.cdu_task_i) // num_cdus
+    result_width = len(dut.result_data_o) // num_cdus
+    dut._log.info(f"Detected parameters: NUM_CDUS={num_cdus}, TASK_W={task_width}, RESULT_W={result_width}")
 
     # 1. Reset
     dut.rst_n.value = 0
@@ -227,7 +233,7 @@ async def test_cdu_cluster_performance(dut):
                 continue
 
             # 记录单任务仿真起始时间
-            start_time_ns = cocotb.utils.get_sim_time(units="ns")
+            start_time_ns = cocotb.utils.get_sim_time(unit="ns")
 
             # 发送单任务到CDU0（低64位）
             dut.cdu_task_i.value = payload
@@ -255,13 +261,13 @@ async def test_cdu_cluster_performance(dut):
                 continue
 
             # 记录单任务仿真结束时间
-            end_time_ns = cocotb.utils.get_sim_time(units="ns")
+            end_time_ns = cocotb.utils.get_sim_time(unit="ns")
             duration_ns = end_time_ns - start_time_ns
             task_cycles = duration_ns // 1  # 时钟周期为1ns
 
             raw_res = dut.result_data_o.value.to_unsigned()
-            core0_res = raw_res & ((1 << 49) - 1)
-            collision = unpack_cdu_result(core0_res)
+            core0_res = raw_res & ((1 << result_width) - 1)
+            collision = unpack_cdu_result(core0_res, result_width)
             sphere = selected_spheres[task_idx]
 
             cycle_rows.append(
