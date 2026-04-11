@@ -70,6 +70,7 @@ module cdu_core
   // ALU Metadata Pipeline (3 stages to match ALU latency)
   alu_meta_t alu_pipe_s1, alu_pipe_s2, alu_pipe_s3;
   alu_meta_t hit_reg; // Latch the result that triggered DESCEND or REPORT
+  logic      hit_locked; // Prevent overwriting hit_reg with subsequent pipeline hits
 
   // Helpers
   logic             [2:0] sp_idx;
@@ -194,11 +195,18 @@ module cdu_core
 
   // --- hit_reg ---
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) hit_reg <= '0;
-    else if (!soft_rst_n_i) hit_reg <= '0;
-    else begin
+    if (!rst_n) begin
+      hit_reg    <= '0;
+      hit_locked <= 1'b0;
+    end else if (!soft_rst_n_i || state == S_IDLE || state == S_DESCEND) begin
+      hit_reg    <= '0;
+      hit_locked <= 1'b0;
+    end else begin
       if (state == S_ITER_CHILDREN && alu_done && alu_pipe_s3.valid && alu_intersect) begin
-        hit_reg <= alu_pipe_s3;
+        if (!hit_locked) begin
+          hit_reg    <= alu_pipe_s3;
+          hit_locked <= 1'b1;
+        end
       end
     end
   end
@@ -276,7 +284,8 @@ module cdu_core
       alu_pipe_s2 <= '0;
       alu_pipe_s3 <= '0;
     end else begin
-      alu_pipe_s1 <= (state == S_ITER_CHILDREN && alu_start) ? '{valid: 1'b1, child_idx: active_child_idx, status: active_status} : '{valid: 1'b0, default: '0};
+      // Stop issuing once a hit is locked to prevent pipeline pollution
+      alu_pipe_s1 <= (state == S_ITER_CHILDREN && alu_start && !hit_locked) ? '{valid: 1'b1, child_idx: active_child_idx, status: active_status} : '{valid: 1'b0, default: '0};
       alu_pipe_s2 <= alu_pipe_s1;
       alu_pipe_s3 <= alu_pipe_s2;
     end
@@ -284,7 +293,11 @@ module cdu_core
 
   // --- stack (Memory) ---
   always_ff @(posedge clk) begin
-    if (state == S_DESCEND) node_stack[sp_idx] <= curr;
+    if (state == S_DESCEND) begin
+      node_stack[sp_idx] <= curr;
+      // Correction: Save precise backtracking index
+      node_stack[sp_idx].next_child_idx <= hit_reg.child_idx + 4'd1;
+    end
   end
 
   // --- task_reg ---
@@ -322,7 +335,7 @@ module cdu_core
   always_comb begin
     alu_start = (state == S_ITER_CHILDREN) && (active_child_idx < 4'd8) && (active_status != 2'b00);
     // Stop issuing if we already found a hit or the pipe is about to be cleared
-    if (alu_done && alu_pipe_s3.valid && alu_intersect) alu_start = 1'b0;
+    if (hit_locked || (alu_done && alu_pipe_s3.valid && alu_intersect)) alu_start = 1'b0;
   end
 
   always_comb begin

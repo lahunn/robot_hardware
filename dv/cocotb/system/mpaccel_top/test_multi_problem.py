@@ -39,7 +39,7 @@ async def run_single_problem(dut, problem_set, problem_idx):
     if not start_free or not goal_free:
         dut._log.warning(f"[WARNING] {problem_set}-{problem_idx}: Start or Goal is in collision! Planner will fail.")
     import cocotb.utils
-    planner = BITStar(env, batch_size=16, T=2000)
+    planner = BITStar(env, batch_size=16, T=1000)
     t0 = cocotb.utils.get_sim_time('ns')
     res = await planner.plan(pathLengthLimit=float('inf'), dump_log=False)
     t1 = cocotb.utils.get_sim_time('ns')
