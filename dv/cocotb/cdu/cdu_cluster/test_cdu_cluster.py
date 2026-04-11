@@ -21,25 +21,39 @@ def float_to_q214(val):
     return scaled & 0xFFFF
 
 
-def pack_cdu_task(valid, link_id, sphere_idx, cx, cy, cz, r2):
+def pack_cdu_task(cx, cy, cz, r2):
+    """
+    Layout from scopu_pkg.sv:
+    typedef struct packed {
+      fp16_q214_t              cx;
+      fp16_q214_t              cy;
+      fp16_q214_t              cz;
+      fp16_q214_t              radius_sq; // 0 indicates INVALID (Bubble)
+    } cdu_task_t;
+    Total: 64 bits.
+    """
     res = 0
-    res |= (valid & 0x1) << 79
-    res |= (link_id & 0xF) << 75
-    res |= (sphere_idx & 0x3F) << 69
-    res |= (float_to_q214(cx)) << 53
-    res |= (float_to_q214(cy)) << 37
-    res |= (float_to_q214(cz)) << 21
-    res |= (float_to_q214(r2)) << 5
-    res |= 0 & 0x1F
+    res |= (float_to_q214(cx)) << 48
+    res |= (float_to_q214(cy)) << 32
+    res |= (float_to_q214(cz)) << 16
+    res |= (float_to_q214(r2)) << 0
     return res
 
 
 def unpack_cdu_result(val):
-    # cdu_result_t: collision(1), idx(6), cx(16), cy(16), cz(16) -> 55 bits
-    # But usually passed as part of 4 results array, verify unpacking logic in loops
-    collision = (val >> 54) & 1
-    idx = (val >> 48) & 0x3F
-    return collision, idx
+    """
+    Layout from scopu_pkg.sv:
+    typedef struct packed {
+      logic                    collision;
+      fp16_q214_t              cx;
+      fp16_q214_t              cy;
+      fp16_q214_t              cz;
+    } cdu_result_t;
+    Total: 1 + 16 + 16 + 16 = 49 bits.
+    """
+    collision = (val >> 48) & 1
+    # Note: cx, cy, cz are not verified here but can be extracted if needed
+    return collision
 
 
 @cocotb.test()
@@ -48,6 +62,11 @@ async def test_cdu_cluster_direct(dut):
 
     clock = Clock(dut.clk, 1, units="ns")
     cocotb.start_soon(clock.start())
+
+    # Detect parameters
+    num_cdus = len(dut.cdu_valid_i)
+    task_width = 64 # cdu_task_t
+    result_width = 49 # cdu_result_t
 
     # 1. Reset
     dut.rst_n.value = 0
@@ -68,78 +87,66 @@ async def test_cdu_cluster_direct(dut):
     dem_large = (len(dut.cfg_addr_i) == 10)
     dut._log.info(f"Detected dem_large = {dem_large} (ADDR_W={len(dut.cfg_addr_i)})")
 
-    # Define explicit obstacles to match expected test behavior
-    # Format: (center_tuple, half_extents_tuple)
-    # Core 0: (0.4, 0.4, -0.4) -> Collision
-    # Core 2: (-0.45, -0.45, 0.45) -> Collision
+    # Define explicit obstacles
     example_obstacles = [
         ((0.4, 0.4, -0.4), (0.1, 0.1, 0.1)),       # For Core 0 collision
         ((-0.45, -0.45, 0.45), (0.1, 0.1, 0.1))    # For Core 2 collision
     ]
     
     octree_hex_strings = generate_octree_data(example_obstacles, dem_large=dem_large)
-    
-    # Convert hex strings to integers
     octree_data = [int(x, 16) for x in octree_hex_strings]
     
     await configure_dem_via_port(dut, dut.clk, octree_data)
 
     # 3. Dispatch Tasks
-    # Core 0: Coll 1
-    # Core 1: Safe
-    # Core 2: Coll 2
-    # Core 3: Safe
+    # We assign tasks to the first 4 cores
     tasks = [
         (0.4, 0.4, -0.4, 0.0025),  # Coll 1
-        (0.0, 0.0, 0.0, 0.0025),  # Safe
+        (0.0, 0.0, 0.0, 0.0025),   # Safe
         (-0.45, -0.45, 0.45, 0.0025),  # Coll 2
-        (0.8, 0.8, 0.8, 0.0025),  # Safe
+        (0.8, 0.8, 0.8, 0.0025),   # Safe
     ]
 
-    payloads = []
-    for i, t in enumerate(tasks):
-        payloads.append(pack_cdu_task(1, 0, i + 10, t[0], t[1], t[2], t[3]))
-
     full_payload = 0
-    for i in range(4):
-        full_payload |= payloads[i] << (i * 80)
+    valid_mask = 0
+    for i, t in enumerate(tasks):
+        if i < num_cdus:
+            payload = pack_cdu_task(t[0], t[1], t[2], t[3])
+            full_payload |= (payload << (i * task_width))
+            valid_mask |= (1 << i)
 
     dut.cdu_task_i.value = full_payload
-    dut.cdu_valid_i.value = 0xF
+    dut.cdu_valid_i.value = valid_mask
+    dut.result_ready_i.value = (1 << num_cdus) - 1 # Always ready to accept results
     await RisingEdge(dut.clk)
     dut.cdu_valid_i.value = 0
 
     # 4. Monitor Results
     dut._log.info("Waiting for results...")
 
-    results_received = [False] * 4
-    final_collisions = [0] * 4
+    results_received = [False] * len(tasks)
+    final_collisions = [0] * len(tasks)
 
     timeout = 2000
     for _ in range(timeout):
         await RisingEdge(dut.clk)
 
-        # Check result_valid_o (4 bits)
-        valid_mask = dut.result_valid_o.value.integer
-        if valid_mask == 0:
+        # Check result_valid_o
+        v_mask = dut.result_valid_o.value.to_unsigned()
+        if v_mask == 0:
             continue
 
         # Extract results
-        res_data = dut.result_data_o.value
-        # In Verilator/Cocotb, packed array [3:0] of 55 bits = 220 bits.
-        # Element 0 is LSB.
+        res_data = dut.result_data_o.value.to_unsigned()
 
-        for i in range(4):
-            if (valid_mask >> i) & 1:
+        for i in range(len(tasks)):
+            if (v_mask >> i) & 1:
                 if not results_received[i]:
-                    # Extract 55 bits for core i
-                    # Note: Cocotb handles packed arrays as huge integers.
-                    # Index 0 is at bit 0.
-                    core_val = (res_data >> (i * 55)) & ((1 << 55) - 1)
-                    coll, idx = unpack_cdu_result(core_val)
+                    core_val = (res_data >> (i * result_width)) & ((1 << result_width) - 1)
+                    coll = unpack_cdu_result(core_val)
 
                     dut._log.info(
-                        f"Received result from Core {i}: ID={idx} Coll={coll}"
+                        f"Received result from Core {i}: Coll={coll}"
                     )
                     results_received[i] = True
                     final_collisions[i] = coll

@@ -23,22 +23,25 @@ def float_to_q214(val):
         scaled = -32768
     return scaled & 0xFFFF
 
-def pack_cdu_task(valid, link_id, sphere_idx, cx, cy, cz, r2):
+def pack_cdu_task(cx, cy, cz, r2):
+    """
+    Layout from scopu_pkg.sv:
+    cx(16) | cy(16) | cz(16) | radius_sq(16) -> 64 bits
+    """
     res = 0
-    res |= (valid & 0x1) << 79
-    res |= (link_id & 0xF) << 75
-    res |= (sphere_idx & 0x3F) << 69
-    res |= (float_to_q214(cx)) << 53
-    res |= (float_to_q214(cy)) << 37
-    res |= (float_to_q214(cz)) << 21
-    res |= (float_to_q214(r2)) << 5
-    res |= 0 & 0x1F
+    res |= (float_to_q214(cx)) << 48
+    res |= (float_to_q214(cy)) << 32
+    res |= (float_to_q214(cz)) << 16
+    res |= (float_to_q214(r2)) << 0
     return res
 
 def unpack_cdu_result(val):
-    collision = (val >> 54) & 1
-    idx = (val >> 48) & 0x3F
-    return collision, idx
+    """
+    Layout from scopu_pkg.sv:
+    collision(1) | cx(16) | cy(16) | cz(16) -> 49 bits
+    """
+    collision = (val >> 48) & 1
+    return collision
 
 
 def validate_obstacles(obstacles, scenario_tag):
@@ -123,9 +126,6 @@ def sample_iiwa_tasks(task_count, rng):
         cz = rng.uniform(0.0, 0.8)
         payloads.append(
             pack_cdu_task(
-                1,
-                s["link_id"],
-                (s["sphere_idx"] + i) & 0x3F,
                 cx,
                 cy,
                 cz,
@@ -189,7 +189,7 @@ async def test_cdu_cluster_performance(dut):
             continue
 
         root_word = octree_data[0]
-        root_status = (root_word >> (16 if dem_large else 8)) & 0xFFFF
+        root_status = (root_word >> dem_addr_w) & 0xFFFF
         if len(obstacles) > 0 and root_status == 0:
             dut._log.warning(
                 f"[WARN] {scenario['group']}-{scenario['index']} non-empty obstacles but root child_status=0"
@@ -213,8 +213,8 @@ async def test_cdu_cluster_performance(dut):
             ready_timeout = 2000
             ready_ok = False
             for _ in range(ready_timeout):
-                ready_mask = dut.cdu_ready_o.value.integer
-                valid_mask = dut.result_valid_o.value.integer
+                ready_mask = dut.cdu_ready_o.value.to_unsigned()
+                valid_mask = dut.result_valid_o.value.to_unsigned()
                 if (ready_mask & 0x1) and not (valid_mask & 0x1):
                     ready_ok = True
                     break
@@ -229,7 +229,7 @@ async def test_cdu_cluster_performance(dut):
             # 记录单任务仿真起始时间
             start_time_ns = cocotb.utils.get_sim_time(units="ns")
 
-            # 发送单任务到CDU0（低80位）
+            # 发送单任务到CDU0（低64位）
             dut.cdu_task_i.value = payload
             dut.cdu_valid_i.value = 0x1
             await RisingEdge(dut.clk)
@@ -238,10 +238,10 @@ async def test_cdu_cluster_performance(dut):
             # 等待CDU0返回结果
             timeout = 2000
             task_done = False
-            prev_valid = dut.result_valid_o.value.integer & 0x1
+            prev_valid = dut.result_valid_o.value.to_unsigned() & 0x1
             for _ in range(timeout):
                 await RisingEdge(dut.clk)
-                valid_mask = dut.result_valid_o.value.integer
+                valid_mask = dut.result_valid_o.value.to_unsigned()
                 curr_valid = valid_mask & 0x1
                 if curr_valid and not prev_valid:
                     task_done = True
@@ -259,9 +259,9 @@ async def test_cdu_cluster_performance(dut):
             duration_ns = end_time_ns - start_time_ns
             task_cycles = duration_ns // 1  # 时钟周期为1ns
 
-            raw_res = dut.result_data_o.value.integer
-            core0_res = raw_res & ((1 << 55) - 1)
-            collision, hit_idx = unpack_cdu_result(core0_res)
+            raw_res = dut.result_data_o.value.to_unsigned()
+            core0_res = raw_res & ((1 << 49) - 1)
+            collision = unpack_cdu_result(core0_res)
             sphere = selected_spheres[task_idx]
 
             cycle_rows.append(
@@ -281,8 +281,7 @@ async def test_cdu_cluster_performance(dut):
                     "cy": f"{sphere['cy']:.6f}",
                     "cz": f"{sphere['cz']:.6f}",
                     "r2": f"{sphere['r2']:.6f}",
-                    "collision": int(collision),
-                    "hit_sphere_idx": int(hit_idx),
+                    "collision": int(collision)
                 }
             )
 
@@ -340,8 +339,7 @@ async def test_cdu_cluster_performance(dut):
         "cy",
         "cz",
         "r2",
-        "collision",
-        "hit_sphere_idx",
+        "collision"
     ]
     with open(csv_output_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=csv_fields)

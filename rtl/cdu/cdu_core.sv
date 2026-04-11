@@ -1,12 +1,12 @@
-// Implementation Stage: Functional
+// Implementation Stage: Functional (Speculative/Pipelined Traversal)
 // =============================================================================
 // File: cdu_core.sv
 // Description: CDU Core - DFS Octree Traversal Engine
 // Project: S-COPU Hardware Accelerator
 // Notes:
 // - Implements Stack-based DFS for Linear Octree.
-// - Max depth = 6, Stack depth = 8 (one entry per level).
-// - Sequential child testing to minimize ALU area.
+// - Speculative Pipelined Traversal: Issues up to 3 children tests in parallel.
+// - Sequential child issuing to ALU (1 per cycle) without waiting for results.
 // =============================================================================
 
 `timescale 1ns / 1ps
@@ -43,12 +43,16 @@ module cdu_core
     S_FETCH_DEM,
     S_WAIT_DEM,
     S_ITER_CHILDREN,
-    S_WAIT_ALU,
-    S_CHECK_RESULT,
     S_DESCEND,
     S_BACKTRACK,
     S_REPORT
   } state_t;
+
+  typedef struct packed {
+    logic       valid;
+    logic [3:0] child_idx;
+    logic [1:0] status;
+  } alu_meta_t;
 
   state_t state, next_state;
   cdu_stack_entry_t       node_stack            [CDU_STACK_DEPTH-1:0];
@@ -57,22 +61,26 @@ module cdu_core
   cdu_task_t              task_reg;
   logic                   is_collision;
 
-  // Helpers
-  logic             [2:0] sp_idx;
-  logic             [2:0] sp_dec_idx;
-  logic             [3:0] sp_dec;
-  logic             [3:0] active_child_idx;
-  logic             [1:0] active_status;
-  logic             [3:0] last_child_idx;
-
   // ALU signals
   logic                   alu_start;
   aabb_t                  alu_aabb;
   logic                   alu_done;
   logic                   alu_intersect;
 
-  // Combinational temporary variables for ALU block
-  fp16_q214_t cx_c, cy_c, cz_c, h_c;
+  // ALU Metadata Pipeline (3 stages to match ALU latency)
+  alu_meta_t alu_pipe_s1, alu_pipe_s2, alu_pipe_s3;
+  alu_meta_t hit_reg; // Latch the result that triggered DESCEND or REPORT
+
+  // Helpers
+  logic             [2:0] sp_idx;
+  logic             [2:0] sp_dec_idx;
+  logic             [3:0] sp_dec;
+  logic             [3:0] active_child_idx;
+  logic             [1:0] active_status;
+  
+  // These now use hit_reg when in DESCEND/REPORT states
+  logic             [3:0] effective_child_idx;
+  logic             [1:0] effective_status;
 
   // =========================================================================
   // Combinational Assignments (Signals)
@@ -82,11 +90,10 @@ module cdu_core
   end
 
   always_comb begin
-    active_status = curr.node_data.child_status[active_child_idx[2:0]*2+:2];
-  end
-
-  always_comb begin
-    last_child_idx = curr.next_child_idx - 4'd1;
+    if (active_child_idx < 4'd8)
+      active_status = curr.node_data.child_status[active_child_idx[2:0]*2+:2];
+    else
+      active_status = 2'b00;
   end
 
   always_comb begin
@@ -101,13 +108,43 @@ module cdu_core
     sp_dec_idx = sp_dec[2:0];
   end
 
+  always_comb begin
+    effective_child_idx = (state == S_DESCEND || state == S_REPORT) ? hit_reg.child_idx : alu_pipe_s3.child_idx;
+    effective_status    = (state == S_DESCEND || state == S_REPORT) ? hit_reg.status    : alu_pipe_s3.status;
+  end
+
   // =========================================================================
   // Helper Functions
   // =========================================================================
-  function automatic fp16_q214_t get_center_off(fp16_q214_t parent_c, logic [2:0] level, logic bit_v);
+  function automatic fp16_q214_t get_center_off(fp16_q214_t parent_c, logic [2:0] level, logic [3:0] c_idx);
     fp16_q214_t step;
     step = OCTREE_STEP_LUT[level];
-    return bit_v ? (parent_c + step) : (parent_c - step);
+    return c_idx[0] ? (parent_c + step) : (parent_c - step);
+  endfunction
+  
+  // Overload for Y and Z
+  function automatic fp16_q214_t get_center_off_y(fp16_q214_t parent_c, logic [2:0] level, logic [3:0] c_idx);
+    fp16_q214_t step;
+    step = OCTREE_STEP_LUT[level];
+    return c_idx[1] ? (parent_c + step) : (parent_c - step);
+  endfunction
+
+  function automatic fp16_q214_t get_center_off_z(fp16_q214_t parent_c, logic [2:0] level, logic [3:0] c_idx);
+    fp16_q214_t step;
+    step = OCTREE_STEP_LUT[level];
+    return c_idx[2] ? (parent_c + step) : (parent_c - step);
+  endfunction
+
+  // Combinational popcount to find descend address
+  function automatic logic [3:0] get_popcount(logic [15:0] status, logic [3:0] up_to_idx);
+    logic [3:0] count;
+    count = 4'd0;
+    for (int k = 0; k < 8; k++) begin
+      if (4'(k) <= up_to_idx) begin
+        if (status[k*2+:2] == 2'b01) count = count + 4'd1;
+      end
+    end
+    return count;
   endfunction
 
   // =========================================================================
@@ -129,22 +166,19 @@ module cdu_core
       S_INIT_ROOT: next_state = S_FETCH_DEM;
       S_FETCH_DEM: next_state = S_WAIT_DEM;
       S_WAIT_DEM:  next_state = S_ITER_CHILDREN;
+      
       S_ITER_CHILDREN: begin
-              // Use implicit width or ensure enough width for comparison
-              if (32'(active_child_idx) >= OCTREE_DEGREE) begin
-                next_state = (sp == 4'd0) ? S_REPORT : S_BACKTRACK;
-              end else begin
-                if (active_status == 2'b00) next_state = S_CHECK_RESULT;
-                else                        next_state = S_WAIT_ALU;
-              end
-            end
-
-      S_WAIT_ALU: if (alu_done) next_state = S_CHECK_RESULT;
-
-      S_CHECK_RESULT: begin
-        if (alu_intersect && (active_status == 2'b10 || curr.level >= 3'(MAX_OCTREE_LEVELS-1))) next_state = S_REPORT;
-        else if (alu_intersect && active_status == 2'b01) next_state = S_DESCEND;
-        else next_state = S_ITER_CHILDREN;
+        // Check ALU results while issuing
+        if (alu_done && alu_pipe_s3.valid && alu_intersect) begin
+          if (effective_status == 2'b10 || curr.level >= 3'(MAX_OCTREE_LEVELS-1))
+            next_state = S_REPORT;
+          else if (effective_status == 2'b01)
+            next_state = S_DESCEND;
+        end 
+        // If all children issued and all results in, and no collision found
+        else if (active_child_idx >= 4'd8 && !alu_pipe_s1.valid && !alu_pipe_s2.valid && !alu_pipe_s3.valid) begin
+          next_state = (sp == 4'd0) ? S_REPORT : S_BACKTRACK;
+        end
       end
 
       S_DESCEND:   next_state = S_FETCH_DEM;
@@ -155,8 +189,19 @@ module cdu_core
   end
 
   // =========================================================================
-  // Datapath Logic (Separate blocks)
+  // Datapath Logic
   // =========================================================================
+
+  // --- hit_reg ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) hit_reg <= '0;
+    else if (!soft_rst_n_i) hit_reg <= '0;
+    else begin
+      if (state == S_ITER_CHILDREN && alu_done && alu_pipe_s3.valid && alu_intersect) begin
+        hit_reg <= alu_pipe_s3;
+      end
+    end
+  end
 
   // --- sp ---
   always_ff @(posedge clk or negedge rst_n) begin
@@ -169,13 +214,6 @@ module cdu_core
     end
   end
 
-  // --- task_reg ---
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) task_reg <= '0;
-    else if (!soft_rst_n_i) task_reg <= '0;
-    else if (state == S_IDLE && task_valid_i && task_ready_o) task_reg <= task_payload_i;
-  end
-
   // --- is_collision ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) is_collision <= 1'b0;
@@ -183,8 +221,8 @@ module cdu_core
     else begin
       if (state == S_IDLE && task_valid_i && task_ready_o) begin
         is_collision <= 1'b0;
-      end else if (state == S_CHECK_RESULT && alu_intersect) begin
-        if (active_status == 2'b10 || curr.level >= 3'(MAX_OCTREE_LEVELS-1)) is_collision <= 1'b1;
+      end else if (state == S_ITER_CHILDREN && alu_done && alu_pipe_s3.valid && alu_intersect) begin
+        if (effective_status == 2'b10 || curr.level >= 3'(MAX_OCTREE_LEVELS-1)) is_collision <= 1'b1;
       end else if (state == S_REPORT && result_valid_o && result_ready_i) begin
         is_collision <= 1'b0;
       end
@@ -198,29 +236,23 @@ module cdu_core
     else begin
       case (state)
         S_INIT_ROOT: begin
-          curr <= '{
-              node_addr: '0,
-              cx: 16'sd0,
-              cy: 16'sd0,
-              cz: 16'sd0,
-              level: 3'd0,
-              next_child_idx: 4'd0,
-              popcount_offset: 4'd0,
-              node_data: '0
-          };
+          curr <= '{cx: 16'sd0, cy: 16'sd0, cz: 16'sd0, level: 3'd0, next_child_idx: 4'd0, popcount_offset: 4'd0, node_addr: '0, node_data: '0};
         end
         S_WAIT_DEM: begin
           curr.node_data <= dem_rdata_i;
         end
-        S_CHECK_RESULT: begin
-          if (active_status == 2'b01) curr.popcount_offset <= curr.popcount_offset + 4'd1;
-          curr.next_child_idx <= curr.next_child_idx + 4'd1;
+        S_ITER_CHILDREN: begin
+          if (active_child_idx < 4'd8 && alu_start) begin
+            curr.next_child_idx <= curr.next_child_idx + 4'd1;
+          end else if (active_child_idx < 4'd8 && active_status == 2'b00) begin
+            curr.next_child_idx <= curr.next_child_idx + 4'd1;
+          end
         end
         S_DESCEND: begin
-          curr.node_addr       <= curr.node_data.child_base_idx + DEM_ADDR_W'(curr.popcount_offset - 4'd1);
-          curr.cx              <= get_center_off(curr.cx, curr.level, last_child_idx[0]);
-          curr.cy              <= get_center_off(curr.cy, curr.level, last_child_idx[1]);
-          curr.cz              <= get_center_off(curr.cz, curr.level, last_child_idx[2]);
+          curr.node_addr       <= curr.node_data.child_base_idx + DEM_ADDR_W'(get_popcount(curr.node_data.child_status, effective_child_idx) - 4'd1);
+          curr.cx              <= get_center_off(curr.cx, curr.level, effective_child_idx);
+          curr.cy              <= get_center_off_y(curr.cy, curr.level, effective_child_idx);
+          curr.cz              <= get_center_off_z(curr.cz, curr.level, effective_child_idx);
           curr.level           <= curr.level + 3'd1;
           curr.next_child_idx  <= 4'd0;
           curr.popcount_offset <= 4'd0;
@@ -233,36 +265,42 @@ module cdu_core
     end
   end
 
+  // --- ALU Metadata Pipeline ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      alu_pipe_s1 <= '0;
+      alu_pipe_s2 <= '0;
+      alu_pipe_s3 <= '0;
+    end else if (!soft_rst_n_i || state == S_DESCEND || state == S_BACKTRACK || state == S_REPORT) begin
+      alu_pipe_s1 <= '0;
+      alu_pipe_s2 <= '0;
+      alu_pipe_s3 <= '0;
+    end else begin
+      alu_pipe_s1 <= (state == S_ITER_CHILDREN && alu_start) ? '{valid: 1'b1, child_idx: active_child_idx, status: active_status} : '{valid: 1'b0, default: '0};
+      alu_pipe_s2 <= alu_pipe_s1;
+      alu_pipe_s3 <= alu_pipe_s2;
+    end
+  end
+
   // --- stack (Memory) ---
   always_ff @(posedge clk) begin
     if (state == S_DESCEND) node_stack[sp_idx] <= curr;
   end
 
+  // --- task_reg ---
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) task_reg <= '0;
+    else if (!soft_rst_n_i) task_reg <= '0;
+    else if (state == S_IDLE && task_valid_i && task_ready_o) task_reg <= task_payload_i;
+  end
+
   // =========================================================================
-  // FSM: 3. Output Logic (Separate blocks)
+  // Output Logic
   // =========================================================================
-
-  // --- task_ready_o ---
-  always_comb begin
-    task_ready_o = (state == S_IDLE);
-  end
-
-  // --- dem_addr_o ---
-  always_comb begin
-    dem_addr_o = curr.node_addr;
-  end
-
-  // --- dem_re_o ---
-  always_comb begin
-    dem_re_o = (state == S_FETCH_DEM);
-  end
-
-  // --- result_valid_o ---
-  always_comb begin
-    result_valid_o = (state == S_REPORT);
-  end
-
-  // --- result_payload_o ---
+  always_comb task_ready_o = (state == S_IDLE);
+  always_comb dem_addr_o   = curr.node_addr;
+  always_comb dem_re_o     = (state == S_FETCH_DEM);
+  always_comb result_valid_o = (state == S_REPORT);
   always_comb begin
     result_payload_o.collision  = is_collision;
     result_payload_o.cx         = task_reg.cx;
@@ -273,45 +311,29 @@ module cdu_core
   // =========================================================================
   // ALU Control Logic
   // =========================================================================
-
-  // --- ALU Temporary Vars ---
+  fp16_q214_t cx_c, cy_c, cz_c, h_c;
   always_comb begin
-    cx_c = 16'sd0;
-    cy_c = 16'sd0;
-    cz_c = 16'sd0;
-    h_c  = 16'sd0;
-    if (state == S_ITER_CHILDREN || state == S_WAIT_ALU) begin
-      cx_c = get_center_off(curr.cx, curr.level, active_child_idx[0]);
-      cy_c = get_center_off(curr.cy, curr.level, active_child_idx[1]);
-      cz_c = get_center_off(curr.cz, curr.level, active_child_idx[2]);
-      h_c  = OCTREE_STEP_LUT[curr.level];
-    end
+    cx_c = get_center_off(curr.cx, curr.level, active_child_idx);
+    cy_c = get_center_off_y(curr.cy, curr.level, active_child_idx);
+    cz_c = get_center_off_z(curr.cz, curr.level, active_child_idx);
+    h_c  = OCTREE_STEP_LUT[curr.level];
   end
 
-  // --- alu_start ---
   always_comb begin
-    alu_start = 1'b0;
-    if (state == S_ITER_CHILDREN || state == S_WAIT_ALU) begin
-      alu_start = (32'(active_child_idx) < OCTREE_DEGREE) && (active_status != 2'b00);
-    end
+    alu_start = (state == S_ITER_CHILDREN) && (active_child_idx < 4'd8) && (active_status != 2'b00);
+    // Stop issuing if we already found a hit or the pipe is about to be cleared
+    if (alu_done && alu_pipe_s3.valid && alu_intersect) alu_start = 1'b0;
   end
 
-  // --- alu_aabb ---
   always_comb begin
-    alu_aabb = '0;
-    if (state == S_ITER_CHILDREN || state == S_WAIT_ALU) begin
-      alu_aabb.min_x = cx_c - h_c;
-      alu_aabb.max_x = cx_c + h_c;
-      alu_aabb.min_y = cy_c - h_c;
-      alu_aabb.max_y = cy_c + h_c;
-      alu_aabb.min_z = cz_c - h_c;
-      alu_aabb.max_z = cz_c + h_c;
-    end
+    alu_aabb.min_x = cx_c - h_c;
+    alu_aabb.max_x = cx_c + h_c;
+    alu_aabb.min_y = cy_c - h_c;
+    alu_aabb.max_y = cy_c + h_c;
+    alu_aabb.min_z = cz_c - h_c;
+    alu_aabb.max_z = cz_c + h_c;
   end
 
-  // =========================================================================
-  // Sub-module Instantiation
-  // =========================================================================
   intersection_unit i_alu (
     .clk        (clk),
     .rst_n      (rst_n),

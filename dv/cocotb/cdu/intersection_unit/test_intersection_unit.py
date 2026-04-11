@@ -55,7 +55,8 @@ async def test_intersection_unit_basic(dut):
     await RisingEdge(dut.clk)
     dut.start_i.value = 0
     
-    # Wait for pipeline (2 stages)
+    # Wait for pipeline (3 stages)
+    await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
     
@@ -74,6 +75,8 @@ async def test_intersection_unit_basic(dut):
     await RisingEdge(dut.clk)
     dut.start_i.value = 0
     
+    # Wait for pipeline (3 stages)
+    await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
     
@@ -92,6 +95,8 @@ async def test_intersection_unit_basic(dut):
     await RisingEdge(dut.clk)
     dut.start_i.value = 0
     
+    # Wait for pipeline (3 stages)
+    await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
     
@@ -134,7 +139,8 @@ async def test_intersection_unit_random(dut):
         await RisingEdge(dut.clk)
         dut.start_i.value = 0
         
-        # Wait for pipeline
+        # Wait for pipeline (3 stages)
+        await RisingEdge(dut.clk)
         await RisingEdge(dut.clk)
         await RisingEdge(dut.clk)
         

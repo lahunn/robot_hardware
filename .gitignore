@@ -74,3 +74,7 @@ dv/cocotb/sgu/local_geom_sram/sim_run.log
 dv/cocotb/sgu/fk_engine/sim_run.log
 impl/synopsys/work_scopu/
 impl/synopsys/work_sgu/
+trace_generation_board/__pycache__/
+trace_generation_board/*/__pycache__/
+trace_generation_board/*/*/__pycache__/
+trace_generation_board/*/*/*/__pycache__/

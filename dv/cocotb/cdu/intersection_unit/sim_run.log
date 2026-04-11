@@ -1,0 +1,58 @@
+make[1]: Entering directory '/home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit'
+rm -f sim_build/results.xml
+"make" -f Makefile sim_build/results.xml
+make[2]: Entering directory '/home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit'
+mkdir -p sim_build
+/usr/local/bin/verilator -cc --exe -Mdir sim_build --top-module intersection_unit --timescale 1ns/1ps --vpi --public-flat-rw --prefix Vtop -o Vtop -LDFLAGS "-Wl,-rpath,/home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb/libs -L/home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb/libs -lcocotbvpi_verilator" --trace --trace-structs --Wno-fatal ../../../../rtl/include/scopu_pkg.sv ../../../../rtl/include/fixed_point_pkg.sv ../../../../rtl/cdu/intersection_unit.sv /home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb/share/lib/verilator/verilator.cpp
+- V e r i l a t i o n   R e p o r t: Verilator 5.042 2025-11-02 rev v5.042
+- Verilator: Built from 0.077 MB sources in 4 modules, into 0.094 MB in 11 C++ files needing 0.000 MB
+- Verilator: Walltime 0.013 s (elab=0.001, cvt=0.006, bld=0.000); cpu 0.012 s on 1 threads; alloced 31.977 MB
+make -C sim_build  -f Vtop.mk
+make[3]: Entering directory '/home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit/sim_build'
+ccache g++  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -Os  -c -o verilator.o /home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb/share/lib/verilator/verilator.cpp
+ccache g++ -Os  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -c -o verilated.o /usr/local/share/verilator/include/verilated.cpp
+ccache g++ -Os  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -c -o verilated_dpi.o /usr/local/share/verilator/include/verilated_dpi.cpp
+ccache g++ -Os  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -c -o verilated_vpi.o /usr/local/share/verilator/include/verilated_vpi.cpp
+ccache g++ -Os  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -c -o verilated_vcd_c.o /usr/local/share/verilator/include/verilated_vcd_c.cpp
+ccache g++ -Os  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -c -o verilated_threads.o /usr/local/share/verilator/include/verilated_threads.cpp
+python3 /usr/local/share/verilator/bin/verilator_includer -DVL_INCLUDE_OPT=include Vtop.cpp Vtop___024root__0.cpp Vtop__Dpi.cpp Vtop__Trace__0.cpp Vtop___024root__Slow.cpp Vtop___024root__0__Slow.cpp Vtop_scopu_pkg__Slow.cpp Vtop_scopu_pkg__0__Slow.cpp Vtop__Syms.cpp Vtop__Trace__0__Slow.cpp Vtop__TraceDecls__0__Slow.cpp > Vtop__ALL.cpp
+ccache g++ -Os  -I.  -MMD -I/usr/local/share/verilator/include -I/usr/local/share/verilator/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=1 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=1 -DVM_TRACE_SAIF=0 -faligned-new -fcf-protection=none -Wno-bool-operation -Wno-int-in-bool-context -Wno-shadow -Wno-sign-compare -Wno-subobject-linkage -Wno-tautological-compare -Wno-uninitialized -Wno-unused-but-set-parameter -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-variable      -c -o Vtop__ALL.o Vtop__ALL.cpp
+echo "" > Vtop__ALL.verilator_deplist.tmp
+g++    verilator.o verilated.o verilated_dpi.o verilated_vpi.o verilated_vcd_c.o verilated_threads.o Vtop__ALL.a   -Wl,-rpath,/home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb/libs -L/home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb/libs -lcocotbvpi_verilator  -pthread -lpthread -latomic   -o Vtop
+rm Vtop__ALL.verilator_deplist.tmp
+make[3]: Leaving directory '/home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit/sim_build'
+rm -f sim_build/results.xml
+COCOTB_TEST_MODULES=test_intersection_unit COCOTB_TESTCASE= COCOTB_TEST_FILTER= COCOTB_TOPLEVEL=intersection_unit TOPLEVEL_LANG=verilog \
+         sim_build/Vtop  --trace --trace-structs --Wno-fatal   
+     -.--ns INFO     gpi                                ..mbed/gpi_embed.cpp:93   in _embed_init_python              Using Python 3.8.19 interpreter at /home/icvm/project/s_copu_project/.venv/bin/python
+     -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:79   in gpi_print_registered_impl       VPI registered
+     0.00ns INFO     cocotb                             Running on Verilator version 5.042 2025-11-02
+     0.00ns INFO     cocotb                             Seeding Python random module with 1775899738
+     0.00ns INFO     cocotb                             Initialized cocotb v2.0.1 from /home/icvm/project/s_copu_project/.venv/lib/python3.8/site-packages/cocotb
+     0.00ns INFO     cocotb.regression                  pytest not found, install it to enable better AssertionError messages
+     0.00ns INFO     cocotb                             Running tests
+     0.00ns INFO     cocotb.regression                  running test_intersection_unit.test_intersection_unit_basic (1/2)
+                                                            Test basic intersection and non-intersection cases.
+     0.00ns WARNING  py.warnings                        /home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit/test_intersection_unit.py:36: DeprecationWarning: The 'units' argument has been renamed to 'unit'.
+                                                          clock = Clock(dut.clk, 1, units="ns")
+     5.00ns INFO     cocotb.intersection_unit           Test 1: intersect_o=1
+     9.00ns INFO     cocotb.intersection_unit           Test 2: intersect_o=0
+    13.00ns INFO     cocotb.intersection_unit           Test 3: intersect_o=1
+    13.00ns INFO     cocotb.regression                  test_intersection_unit.test_intersection_unit_basic passed
+    13.00ns INFO     cocotb.regression                  running test_intersection_unit.test_intersection_unit_random (2/2)
+                                                            Randomized testing for intersection unit.
+    13.00ns WARNING  py.warnings                        /home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit/test_intersection_unit.py:109: DeprecationWarning: The 'units' argument has been renamed to 'unit'.
+                                                          clock = Clock(dut.clk, 1, units="ns")
+   415.00ns INFO     cocotb.intersection_unit           Random test passed: 100/100 cases matched.
+   415.00ns INFO     cocotb.regression                  test_intersection_unit.test_intersection_unit_random passed
+   415.00ns INFO     cocotb.regression                  **************************************************************************************************************
+                                                        ** TEST                                                  STATUS  SIM TIME (ns)  REAL TIME (s)  RATIO (ns/s) **
+                                                        **************************************************************************************************************
+                                                        ** test_intersection_unit.test_intersection_unit_basic    PASS          13.00           0.00      11080.26  **
+                                                        ** test_intersection_unit.test_intersection_unit_random   PASS         402.00           0.01      39767.69  **
+                                                        **************************************************************************************************************
+                                                        ** TESTS=2 PASS=2 FAIL=0 SKIP=0                                        415.00           0.02      24709.21  **
+                                                        **************************************************************************************************************
+- :0: Verilog $finish
+make[2]: Leaving directory '/home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit'
+make[1]: Leaving directory '/home/icvm/project/s_copu_project/dv/cocotb/cdu/intersection_unit'

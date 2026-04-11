@@ -50,12 +50,11 @@ async def configure_dem(bus, base_addr, octree_data):
 def generate_octree_data(obstacles, dem_large=True):
     """
     Builds the tree and returns the hex image.
-    Supports two layouts based on dem_large:
-    - True (1024 depth): 32-bit word, [31:16] status, [15:10] pad, [9:0] idx
-    - False (256 depth): 24-bit word, [23:8] status, [7:0] idx
+    Layout matches scopu_pkg.sv octree_node_t:
+    [child_status(16b) | child_base_idx(dem_addr_w)]
     """
     dem_addr_w = 10 if dem_large else 8
-    shift = 16 if dem_large else 8
+    shift = dem_addr_w
     addr_mask = (1 << dem_addr_w) - 1
 
     grid = np.zeros((GRID_RES, GRID_RES, GRID_RES), dtype=bool)
