@@ -8,7 +8,8 @@ set srams {
     "sram_512x1" "sram_512x1_TT_1p0V_25C"
     "sram_512x8" "sram_512x8_TT_1p0V_25C"
     "sram_256x24" "sram_256x24_TT_1p0V_25C"
-    "sram_1024x32" "sram_1024x32_TT_1p0V_25C"
+    "sram_1024x26" "sram_1024x26_TT_1p0V_25C"
+    "sram_64x32"  "sram_64x32_TT_1p0V_25C"
 }
 
 foreach {sram_name lib_name} $srams {

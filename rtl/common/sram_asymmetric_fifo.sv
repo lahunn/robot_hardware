@@ -146,18 +146,29 @@ module sram_asymmetric_fifo #(
     else if (sram_re)         col_sel_d <= rd_ptr[COL_ADDR_W-1:0];
   end
 
-  sram_sdp #(
-    .DATA_WIDTH(SRAM_DATA_WIDTH),
-    .DEPTH     (DEPTH)
-  ) u_sram (
-    .clk  (clk),
-    .we_n (sram_we_n),
-    .waddr(wr_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),
-    .din  (wdata_i),
-    .re_n (sram_re_n),
-    .raddr(rd_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),
-    .dout (sram_dout)
-  );
+  localparam int SUB_SRAM_WIDTH = 32;
+  localparam int NUM_SUB_SRAMS  = (SRAM_DATA_WIDTH + SUB_SRAM_WIDTH - 1) / SUB_SRAM_WIDTH;
+
+  generate
+    for (genvar i = 0; i < NUM_SUB_SRAMS; i++) begin : gen_sub_srams
+      localparam int START_BIT = i * SUB_SRAM_WIDTH;
+      localparam int END_BIT   = ((i + 1) * SUB_SRAM_WIDTH > SRAM_DATA_WIDTH) ? SRAM_DATA_WIDTH : (i + 1) * SUB_SRAM_WIDTH;
+      localparam int CUR_WIDTH = END_BIT - START_BIT;
+
+      sram_sdp #(
+        .DATA_WIDTH(CUR_WIDTH),
+        .DEPTH     (DEPTH)
+      ) u_sram (
+        .clk  (clk),
+        .we_n (sram_we_n),
+        .waddr(wr_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),
+        .din  (wdata_i[END_BIT-1:START_BIT]),
+        .re_n (sram_re_n),
+        .raddr(rd_ptr[ITEM_ADDR_W-1:COL_ADDR_W]),
+        .dout (sram_dout[END_BIT-1:START_BIT])
+      );
+    end
+  endgenerate
 
 `endif
 
