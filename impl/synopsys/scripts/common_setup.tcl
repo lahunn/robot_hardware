@@ -30,6 +30,7 @@ set RTL_FILES [list \
     "$RTL_PATH/common/sram_models/sram_1r1w_async.sv" \
     "$RTL_PATH/common/sram_models/sram_sdp.sv" \
     "$RTL_PATH/common/sram_models/sram_sp.sv" \
+    "$RTL_PATH/common/sram_models/sram_dp.sv" \
     "$RTL_PATH/common/sync_fifo.sv" \
     "$RTL_PATH/common/arbiter_rr.sv" \
     "$RTL_PATH/common/fifo.sv" \

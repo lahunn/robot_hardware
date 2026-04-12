@@ -1,6 +1,6 @@
 # Timing constraint
 
-set CLK_PERIOD 2.0
+set CLK_PERIOD 2.08
 set CLK_NAME "clk"
 set IO_PORTS_IN  [remove_from_collection [all_inputs] [get_ports clk]]
 set IO_PORTS_OUT [all_outputs]

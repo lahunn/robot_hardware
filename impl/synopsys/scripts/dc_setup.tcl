@@ -16,7 +16,7 @@ set_host_options -max_cores 4
 # Design-dependent options (must run after read/elaborate + current_design + link)
 proc apply_design_dependent_dc_options {} {
 	set compile_enable_constant_propagation_with_no_boundary_opt true
-	set compile_preserve_subdesign_interfaces false
+	set compile_preserve_subdesign_interfaces true
 	# Apply boundary optimization on current design if supported.
 	if {[sizeof_collection [current_design]] > 0} {
 		catch {set_boundary_optimization [current_design]}
