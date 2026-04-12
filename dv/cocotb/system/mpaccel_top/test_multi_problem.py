@@ -23,7 +23,7 @@ import time
 
 async def run_single_problem(dut, problem_set, problem_idx):
     """
-    执行单个问题的完整流程，返回耗时（秒）和结果
+    执行单个问题的完整流程，返回耗时（秒）和状态
     """
     problems_path = os.path.join(PROJECT_ROOT, f"problems/{problem_set}/problems.pkl")
     pm = ProblemManager(problems_path)
@@ -34,29 +34,37 @@ async def run_single_problem(dut, problem_set, problem_idx):
     env = MPAccelEnv(driver, robot_config, obstacles)
     await env.init_hardware()
     env.set_problem(np.array(prob['start']), np.array(prob['goal']))
+    
+    # Pre-check start and goal validity
     start_free, _, _ = await env._state_fp_probe(np.array(prob['start']))
     goal_free, _, _ = await env._state_fp_probe(np.array(prob['goal']))
+    
     if not start_free or not goal_free:
-        dut._log.warning(f"[WARNING] {problem_set}-{problem_idx}: Start or Goal is in collision! Planner will fail.")
+        dut._log.warning(f"[SKIP] {problem_set}-{problem_idx}: Start or Goal is in collision!")
+        return 0, "SKIPPED"
+
     import cocotb.utils
     planner = BITStar(env, batch_size=16, T=1000)
     t0 = cocotb.utils.get_sim_time('ns')
-    res = await planner.plan(pathLengthLimit=float('inf'), dump_log=False)
+    res = await planner.plan(pathLengthLimit=float('inf'), dump_log=False, refine_time_budget=10)
     t1 = cocotb.utils.get_sim_time('ns')
+    
     sim_time_s = (t1 - t0) * 1e-9
-    dut._log.info(f"[{problem_set}-{problem_idx}] Status: {'SUCCESS' if res['success'] else 'FAILED'}, SimTime: {sim_time_s:.6f}s, Checks: {res['collision_checks']}")
-    return sim_time_s, res['success']
+    status = "SUCCESS" if res['success'] else "FAILED"
+    dut._log.info(f"[{problem_set}-{problem_idx}] Status: {status}, SimTime: {sim_time_s:.6f}s, Checks: {res['collision_checks']}")
+    
+    return sim_time_s, status
 
 
 @cocotb.test()
 async def test_simple_plan_repro(dut):
     """
-    遍历G1-G5各10个问题，分别计算平均耗时
+    遍历 G1-G5，确保每组测试 10 个有效问题
     """
-    # 1. Setup Clock & Reset
-    cocotb.start_soon(Clock(dut.clk, 2.22, units="ns").start())
+    # 1. Setup Clock & Reset (Fixed unit warning)
+    cocotb.start_soon(Clock(dut.clk, 2.22, unit="ns").start())
     dut.rst_n.value = 0
-    await Timer(100, units="ns")
+    await Timer(100, unit="ns")
     dut.rst_n.value = 1
 
     # 2. Initialize HAL and Driver
@@ -66,18 +74,31 @@ async def test_simple_plan_repro(dut):
     logging.getLogger("cocotb.mpaccel_top.s_axi").setLevel(logging.WARNING)
     hal = CocotbHALAdapter(axi_master, dut=dut)
     driver = MPAccelDriver(hal)
-    dut._driver = driver  # 挂载到dut，便于run_single_problem使用
+    dut._driver = driver  # 挂载到 dut
     dut._log.info("[INFO] Driver and HAL Initialized.")
 
-    sets = [f"G{i}" for i in range(1,6)]
-    num_problems = 10
+    sets = [f"G{i}" for i in range(1, 6)]
+    TARGET_VALID_PROBLEMS = 10
+    MAX_PROBLEM_INDEX = 40
+
     for g in sets:
         times = []
         success_cnt = 0
-        for idx in range(num_problems):
-            t, succ = await run_single_problem(dut, g, idx)
-            times.append(t)
-            if succ:
-                success_cnt += 1
+        valid_cnt = 0
+        problem_idx = 0
+        
+        while valid_cnt < TARGET_VALID_PROBLEMS and problem_idx < MAX_PROBLEM_INDEX:
+            sim_time, status = await run_single_problem(dut, g, problem_idx)
+            
+            if status != "SKIPPED":
+                times.append(sim_time)
+                valid_cnt += 1
+                if status == "SUCCESS":
+                    success_cnt += 1
+            
+            problem_idx += 1
+            
         avg_time = sum(times) / len(times) if times else float('nan')
-        dut._log.info(f"[SUMMARY] {g}: avg_time={avg_time:.4f}s, success={success_cnt}/{num_problems}")
+        dut._log.info(f"[SUMMARY] {g}: avg_time={avg_time:.4f}s, success={success_cnt}/{valid_cnt} (Target: {TARGET_VALID_PROBLEMS})")
+
+    dut._log.info("Multi-problem test finished.")
