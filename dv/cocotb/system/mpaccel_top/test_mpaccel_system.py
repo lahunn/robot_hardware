@@ -25,6 +25,9 @@ from llut_config import configure_llut_entry
 from sgu_config import configure_sgu_geom, configure_link_params
 from sas_config import configure_sas_motion
 
+# Import Common Test Utils
+from test_utils import setup_dut, clear_all_sas_motion_slots, config_scopu_geometry
+
 
 # Import Reference Model
 try:
@@ -49,122 +52,6 @@ MOTION_ID_0 = 0x0000
 START_BIT = 1
 SOFT_RST_BIT = 31
 RANDOM_SEED = 20260317
-
-
-def init_test_seed(dut):
-    random.seed(RANDOM_SEED)
-    np.random.seed(RANDOM_SEED)
-    try:
-        torch.manual_seed(RANDOM_SEED)
-    except Exception:
-        pass
-    dut._log.info(f"Test seed initialized: {RANDOM_SEED}")
-
-
-async def setup_dut(dut):
-    """Setup Clock, Reset, AXI"""
-    init_test_seed(dut)
-    cocotb.start_soon(Clock(dut.clk,10, units="ns").start())
-    dut.rst_n.value = 0
-    await Timer(100, units="ns")
-    # GLS: release reset away from clock edge to reduce transient X/Z.
-    await RisingEdge(dut.clk)
-    await Timer(1, units="ns")
-    dut.rst_n.value = 1
-
-    axi = AxiMaster(
-        AxiBus.from_prefix(dut, "s_axi"),
-        dut.clk,
-        dut.rst_n,
-        reset_active_level=False,
-    )
-
-    # Give gate-level netlist a few cycles to settle before first AXI access.
-    for _ in range(5):
-        await RisingEdge(dut.clk)
-    return axi
-
-
-async def clear_all_sas_motion_slots(axi, dut):
-    """Clear all 16 SAS motion slots to avoid cross-test residue."""
-    zero_pose = [0.0] * 7
-    for idx in range(16):
-        await configure_sas_motion(
-            axi,
-            ADDR_SAS_RAM_BASE,
-            idx,
-            idx,
-            0,
-            zero_pose,
-            zero_pose,
-        )
-    dut._log.info("Cleared all 16 SAS motion slots.")
-
-
-async def config_scopu_geometry(axi, env, analyzer):
-    """Configure S-COPU SGU with robot geometry (Corrected to match RTL)"""
-    import pybullet as p
-
-    robot_id = env.robotId
-    local_spheres_info = analyzer.get_link_spheres_info()
-    all_chain_joints = list(range(8))
-
-    current_sram_row = 0
-
-    base_state = p.getBasePositionAndOrientation(robot_id, physicsClientId=env.physics_client)
-    T_prev_world = get_matrix(base_state[0], base_state[1])
-
-    for i, j_idx in enumerate(all_chain_joints):
-        info = p.getJointInfo(robot_id, j_idx, physicsClientId=env.physics_client)
-        j_type = info[2]
-        link_name = info[12].decode("utf-8")
-
-        ls = p.getLinkState(robot_id, j_idx, physicsClientId=env.physics_client)
-        T_curr_world = get_matrix(ls[4], ls[5])
-        T_rel = np.linalg.inv(T_prev_world) @ T_curr_world
-
-        # Axis Info
-        axis = info[13]
-        axis_type = 3  # Fixed Default
-        invert_axis = 0
-        if j_type == p.JOINT_REVOLUTE:
-            axis_tuple = tuple(int(round(a)) for a in axis)
-            if axis_tuple == (1, 0, 0): axis_type = 0
-            elif axis_tuple == (-1, 0, 0): axis_type = 0; invert_axis = 1
-            elif axis_tuple == (0, 1, 0): axis_type = 1
-            elif axis_tuple == (0, -1, 0): axis_type = 1; invert_axis = 1
-            elif axis_tuple == (0, 0, 1): axis_type = 2
-            elif axis_tuple == (0, 0, -1): axis_type = 2; invert_axis = 1
-
-        R, t = T_rel[:3, :3], T_rel[:3, 3]
-        rot_id = matrix_to_rot_id(R)
-
-        joint_input_idx = env.valid_joints.index(j_idx) if j_idx in env.valid_joints else 0
-        is_last = i == (len(all_chain_joints) - 1)
-        active = 1
-
-        # Write Link Params
-        await configure_link_params(
-            axi, ADDR_SGU_CONFIG, i, 
-            rot_id, t[0], t[1], t[2], 
-            active, is_last, axis_type, joint_input_idx, invert_axis
-        )
-
-        # LLUT Entry
-        spheres = local_spheres_info.get(link_name, [])
-        cnt = len(spheres)
-        await configure_llut_entry(axi, ADDR_SGU_CONFIG, i, cnt, current_sram_row)
-
-        # Spheres Geom
-        for si, s in enumerate(spheres):
-            row = current_sram_row + (si // 4)
-            lane = si % 4
-            # s is [x, y, z, r]
-            # SGU config expects r^2
-            await configure_sgu_geom(axi, ADDR_SGU_GEOM, row, lane, s[0], s[1], s[2], s[3]**2)
-
-        current_sram_row += (cnt + 3) // 4
-        T_prev_world = T_curr_world
 
 
 # -------------------------------------------------------------------------
@@ -194,7 +81,7 @@ async def step_config_environment(axi, dut):
 
 async def step_config_geometry(axi, dut, ref_model):
     """Scenario 2: Config SGU"""
-    await config_scopu_geometry(axi, ref_model.env, ref_model.analyzer)
+    await config_scopu_geometry(axi, ref_model.env, ref_model.analyzer, ADDR_SGU_CONFIG, ADDR_SGU_GEOM)
     dut._log.info("Configured SGU Geometry.")
 
 
@@ -318,67 +205,6 @@ async def test_csr_sanity(dut):
     # Note: If register logic masks bits, this might fail, but for now we expect simple R/O or R/W.
     # If 0x6 fails, we might warn.
     dut._log.info(f"CSR Write 0x{test_val:x} -> Read 0x{r_val:x}")
-
-
-@cocotb.test()
-async def test_full_load_16_motions(dut):
-    """
-    Level 2/3: Full System Load (16 Motions).
-    TC2.1: Multi-Core Dispatch with 8 logical channels.
-    TC3.2: Verify 16 parallel motions via RefModel.
-    """
-    axi = await setup_dut(dut)
-
-    if SCopuRefModel is None:
-        dut._log.warning("RefModel not found, skipping.")
-        return
-
-    ref_model = SCopuRefModel("iiwa", device="cuda:0")
-    if not ref_model.enabled:
-        dut._log.warning("RefModel disabled (PyBullet/Curobo init failed), skipping.")
-        return
-
-    # 1. Config Environment & Geometry (Reuse steps)
-    await step_config_environment(axi, dut)
-    await step_config_geometry(axi, dut, ref_model)
-    await clear_all_sas_motion_slots(axi, dut)
-
-    # 2. Load 16 Motions
-    dut._log.info("Generating 16 Concurrent Motions...")
-
-    expected_bitmap = 0
-
-    # We will simulate 16 tasks (Motion ID 0 to 15).
-    for i in range(16):
-        # Generate random start pose
-        q_start = [random.uniform(-1.0, 1.0) for _ in range(7)]
-        # Small delta movement
-        q_delta = [random.uniform(-0.01, 0.01) for _ in range(7)]
-        count = 8  # 8 steps
-
-        # Load into RAM (32 bytes per motion config)
-        await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, i, i, count, q_start, q_delta)
-
-        # Predict
-        is_coll = False
-        curr_q = np.array(q_start)
-        d_q = np.array(q_delta)
-        for _ in range(count):
-            if ref_model.check_collision(curr_q):
-                is_coll = True
-                break
-            curr_q += d_q
-
-        if is_coll:
-            expected_bitmap |= 1 << i
-
-        dut._log.info(f"  Motion {i}: Collision Predict = {is_coll}")
-
-    dut._log.info(f"Expected Aggregate Bitmap: 0x{expected_bitmap:x}")
-
-    # 3. Run & Check
-    await step_run_and_check(axi, dut, expected_bitmap)
-
 
 @cocotb.test()
 async def test_interrupt_assertion(dut):

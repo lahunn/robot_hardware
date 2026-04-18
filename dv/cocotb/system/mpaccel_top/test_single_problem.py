@@ -44,8 +44,8 @@ async def test_simple_plan_repro(dut):
     dut._log.info("[INFO] Driver and HAL Initialized.")
     
 
-    # 3. Load Problem (G2, Index 0) - EXACTLY like pynq_test/test_simple_plan.py
-    problems_path = os.path.join(PROJECT_ROOT, "problems/G2/problems.pkl")
+    # 3. Load Problem (G3, Index 0) - EXACTLY like pynq_test/test_simple_plan.py
+    problems_path = os.path.join(PROJECT_ROOT, "problems/G3/problems.pkl")
     pm = ProblemManager(problems_path)
     prob = pm.init_new_problem(0)
     obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]
@@ -72,10 +72,10 @@ async def test_simple_plan_repro(dut):
 
     # 7. Run Planning (Batch=50, T=2000)
     dut._log.info("[INFO] Planning Start...")
-    planner = BITStar(env, batch_size=16, T=1000)
+    planner = BITStar(env, batch_size=48, T=1000)
     
     # Use a small pathLengthLimit to finish faster in simulation if path found
-    res = await planner.plan(pathLengthLimit=float('inf'), dump_log=False)
+    res = await planner.plan(pathLengthLimit=1.2, dump_log=False,  refine_time_budget=200)
     
     dut._log.info("-" * 30)
     dut._log.info(f"Status: {'SUCCESS' if res['success'] else 'FAILED'}")

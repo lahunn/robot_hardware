@@ -44,9 +44,9 @@ async def run_single_problem(dut, problem_set, problem_idx):
         return 0, "SKIPPED"
 
     import cocotb.utils
-    planner = BITStar(env, batch_size=16, T=1000)
+    planner = BITStar(env, batch_size=48, T=1000)
     t0 = cocotb.utils.get_sim_time('ns')
-    res = await planner.plan(pathLengthLimit=float('inf'), dump_log=False, refine_time_budget=10)
+    res = await planner.plan(pathLengthLimit=1.2, dump_log=False, refine_time_budget=200)
     t1 = cocotb.utils.get_sim_time('ns')
     
     sim_time_s = (t1 - t0) * 1e-9

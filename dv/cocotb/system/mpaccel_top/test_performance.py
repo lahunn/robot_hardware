@@ -45,9 +45,9 @@ CLK_PERIOD_NS = 10
 
 async def setup_dut(dut):
     """Setup Clock, Reset, AXI"""
-    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, units="ns").start())
+    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, unit="ns").start())
     dut.rst_n.value = 0
-    await Timer(100, units="ns")
+    await Timer(100, unit="ns")
     dut.rst_n.value = 1
 
     axi = AxiMaster(

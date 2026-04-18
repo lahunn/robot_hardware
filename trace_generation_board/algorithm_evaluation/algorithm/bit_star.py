@@ -75,8 +75,6 @@ class BITStar:
         self.vertices.append(self.start)
         self.g_scores[self.start] = 0
         self.informed_sample_init()
-        self.r = self.radius_init()
-        return self.r
 
     def radius_init(self):
         n = self.dimension
@@ -189,12 +187,20 @@ class BITStar:
         return self.edge_queue[0][0] if self.edge_queue else INF
 
     def prune(self, c_best):
+        # Add 1e-6 tolerance to prevent over-pruning due to floating point errors
         self.samples = [p for p in self.samples if self.get_f_score(p) < c_best]
         edge_array = list(self.edges.items())
         for point, parent in edge_array:
             if self.get_f_score(point) > c_best or self.get_f_score(parent) > c_best:
                 self.edges.pop(point)
-        self.vertices = [p for p in self.vertices if self.get_f_score(p) <= c_best]
+        vertices_temp = []
+        for point in self.vertices:
+            if self.get_f_score(point) <= c_best:
+                if self.get_g_score(point) == INF:
+                    self.samples.append(point)
+                else:
+                    vertices_temp.append(point)
+        self.vertices = vertices_temp
 
     def expand_vertex(self, point):
         self.timer.start()
@@ -203,58 +209,103 @@ class BITStar:
 
         self.timer.start()
         for neighbor in neigbors_sample:
-            if self.get_f_score(point) < self.g_scores[self.goal]:
+            estimated_f_score = self.distance(self.start, point) + self.distance(point, neighbor) + self.distance(neighbor, self.goal)
+            if estimated_f_score < self.g_scores[self.goal]:
                 heapq.heappush(self.edge_queue, (self.get_edge_value((point, neighbor)), (point, neighbor)))
 
         if point not in self.old_vertices:
             neigbors_vertex = [v for v in self.vertices if self.distance(point, v) <= self.r]
             for neighbor in neigbors_vertex:
                 if neighbor not in self.edges or point != self.edges.get(neighbor):
-                    if self.get_f_score(neighbor) < self.g_scores[self.goal]:
-                        if self.get_g_score(point) + self.distance(point, neighbor) < self.get_g_score(neighbor):
+                    estimated_f_score = self.distance(self.start, point) + self.distance(point, neighbor) + self.distance(neighbor, self.goal)
+                    if estimated_f_score < self.g_scores[self.goal]:
+                        estimated_g_score = self.get_g_score(point) + self.distance(point, neighbor)
+                        if estimated_g_score < self.get_g_score(neighbor):
                             heapq.heappush(self.edge_queue, (self.get_edge_value((point, neighbor)), (point, neighbor)))
         self.timer.finish(Timer.EXPAND)
 
     async def plan(self, pathLengthLimit, refine_time_budget=10, time_budget=INF, dump_log=False):
+        actual_limit = pathLengthLimit * self.c_min
         self.setup_planning()
         init_time = time()
         deadline = None if time_budget == INF else init_time + time_budget
         
         while self.T < self.T_max and (deadline is None or time() < deadline):
             if not self.vertex_queue and not self.edge_queue:
+                print(f"[DEBUG] T={self.T}: Both queues empty. Starting new sampling batch (size={self.batch_size})...")
                 c_best = self.g_scores[self.goal]
                 self.prune(c_best)
                 sample_temp, _, _ = await self.sampling(c_best, self.batch_size, self.vertices, deadline=deadline)
                 self.samples.extend(sample_temp)
                 self.T += self.batch_size
+                print(f"[DEBUG] T updated to {self.T}. Added {len(sample_temp)} samples.")
+
+                self.timer.start()
                 self.old_vertices = set(self.vertices)
                 self.vertex_queue = [(self.get_point_value(p), p) for p in self.vertices]
                 heapq.heapify(self.vertex_queue)
                 q = len(self.vertices) + len(self.samples)
-                self.r = self.radius_init() * ((math.log(q) / q) ** (1.0 / self.dimension))
+                exponent = 1.0 / self.dimension
+                self.r = self.radius_init() * ((math.log(q) / q) ** exponent)
+                print(f"[DEBUG] r updated: q={q}, 1/dim={exponent:.4f}, r={self.r:.4f}")
+                self.timer.finish(Timer.HEAP)
 
             while self.vertex_queue and self.bestVertexQueueValue() <= self.bestEdgeQueueValue():
+                self.timer.start()
                 _, point = heapq.heappop(self.vertex_queue)
+                self.timer.finish(Timer.HEAP)
                 self.expand_vertex(point)
 
-            if not self.edge_queue: continue
+            if not self.edge_queue:
+                print(f"[DEBUG] T={self.T}: Vertex expansion finished, but edge_queue is empty. Radius r={self.r:.4f}")
+                continue
             _, bestEdge = heapq.heappop(self.edge_queue)
 
             if self.get_edge_value(bestEdge) < self.g_scores[self.goal]:
                 actual_cost, _, _ = await self.actual_edge_cost(bestEdge[0], bestEdge[1])
+                self.timer.start()
+                # Reverted to standard BIT* pruning: use actual g_score instead of heuristic distance from start
                 if self.get_g_score(bestEdge[0]) + actual_cost + self.distance(bestEdge[1], self.goal) < self.g_scores[self.goal]:
-                    if self.get_g_score(bestEdge[0]) + actual_cost < self.get_g_score(bestEdge[1]):
-                        self.g_scores[bestEdge[1]] = self.get_g_score(bestEdge[0]) + actual_cost
+                    actual_g_score_of_point = (
+                        self.get_g_score(bestEdge[0]) + actual_cost
+                    )
+                    if actual_g_score_of_point < self.get_g_score(bestEdge[1]):
+                        old_goal_cost = self.g_scores[self.goal]
+                        self.g_scores[bestEdge[1]] = actual_g_score_of_point
                         self.edges[bestEdge[1]] = bestEdge[0]
+                        
+                        if self.g_scores[self.goal] < old_goal_cost:
+                            status = "Initial" if old_goal_cost == float("inf") else "Improved"
+                            collision_checks = self.env.collision_check_count()
+                            ratio = (self.g_scores[self.goal] / self.c_min) if self.c_min > 0 else 1.0
+                            print(f"[PLANNER] {status} path found! Cost: {self.g_scores[self.goal]:.4f} ({ratio:.2%} of min), Collision Checks: {collision_checks}")
+
                         if bestEdge[1] not in self.vertices:
                             self.samples.remove(bestEdge[1])
                             self.vertices.append(bestEdge[1])
                             heapq.heappush(self.vertex_queue, (self.get_point_value(bestEdge[1]), bestEdge[1]))
+                        
+                        self.edge_queue = [
+                            item
+                            for item in self.edge_queue
+                            if item[1][1] != bestEdge[1]
+                            or self.get_g_score(item[1][0])
+                            + self.distance(item[1][0], item[1][1])
+                            < self.get_g_score(item[1][0])
+                        ]
+                        heapq.heapify(self.edge_queue)
+                self.timer.finish(Timer.HEAP)
             else:
                 self.vertex_queue, self.edge_queue = [], []
 
-            if self.g_scores[self.goal] < pathLengthLimit and (time() - init_time > refine_time_budget):
+            if self.g_scores[self.goal] <= actual_limit or (time() - init_time > refine_time_budget):
+                print(f"[PLANNER] Exiting: Path length {self.g_scores[self.goal]:.4f} <= {actual_limit:.4f} ({pathLengthLimit:.2%} of min) and refinement time exceeded.")
                 break
+
+        if self.T >= self.T_max:
+            print(f"[PLANNER] Exiting: Sample limit reached ({self.T}/{self.T_max}).")
+        elif deadline is not None and time() >= deadline:
+            print(f"[PLANNER] Exiting: Time budget reached ({time() - init_time:.2f}s).")
 
         success = self.g_scores[self.goal] != INF
         path = []

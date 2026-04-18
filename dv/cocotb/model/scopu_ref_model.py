@@ -3,110 +3,87 @@ import os
 import numpy as np
 import torch
 import math
-import pybullet as p_module
 
 # Add project root to path
-# Assumes this file is in dv/cocotb/model/
-# Root is ../../../
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
 if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)
 
 try:
-    from trace_generation.core.robot.environment import RobotEnv
-    from trace_generation.core.robot.sphere_analyzer import RobotSphereAnalyzer
+    from trace_generation.core.robot.modular_env import ModularEnv
 except ImportError as e:
-    # Allow import failure during CI/generation if tools aren't present
-    # But print warning
-    # print(f"Warning: trace_generation reference model import failed: {e}")
-    RobotEnv = None
-    RobotSphereAnalyzer = None
+    ModularEnv = None
 
 class SCopuRefModel:
     """
-    S-COPU Reference Model based on PyBullet (RobotEnv) and CuRobo (RobotSphereAnalyzer).
+    S-COPU Reference Model based on ModularEnv.
+    Uses 'sphere' collision model to match S-COPU hardware logic.
     """
-    def __init__(self, robot_name="franka", device="cpu"):
+    def __init__(self, robot_name="iiwa", device="cuda:0"):
         self.enabled = False
-        if RobotEnv and RobotSphereAnalyzer:
-            self.enabled = True
-            self.robot_name = robot_name
-            self.device = device
+        if ModularEnv:
+            try:
+                # Initialize ModularEnv with sphere collision model
+                # Note: SphereEnvGeometric currently hardcodes device internally, 
+                # but we pass parameters for future compatibility.
+                self.modular_env = ModularEnv(
+                    robot_name=robot_name,
+                    collision_model_type="sphere",
+                    enable_self_collision=False,
+                )
+                self.env = self.modular_env.robot_env
+                self.analyzer = self.modular_env.collision_env.detector.sphere_analyzer
+                self.enabled = True
+            except Exception as e:
+                print(f"Failed to init ModularEnv: {e}")
+                self.modular_env = None
+
+    def load_obstacles(self, obstacles):
+        """
+        Load obstacles into the environment.
+        obstacles: List of (center, half_ext) - matches test_batch_correctness.py format
+        """
+        if not self.enabled or not self.modular_env:
+            return
             
-            # Initialize Sphere Analyzer (CuRobo) for Reference Spheres
-            try:
-                self.analyzer = RobotSphereAnalyzer(robot_name=robot_name, device=device)
-            except Exception as e:
-                print(f"Failed to init RobotSphereAnalyzer: {e}")
-                self.analyzer = None
-
-            # Initialize Environment (PyBullet) for Collision Ground Truth
-            try:
-                self.env = RobotEnv(robot_name=robot_name, OBB_GUI=False, enable_self_collision=True)
-            except Exception as e:
-                print(f"Failed to init RobotEnv: {e}")
-                self.env = None
-
-    def get_links_pos(self, config_angles):
-        """
-        Get link positions for debugging.
-        """
-        if not self.enabled or not self.env:
-            return []
-        return self.env.get_robot_points(config_angles, end_point=False)
-
-    def get_expected_spheres(self, joint_angles):
-        """
-        Get expected sphere positions [x, y, z, r] in world frame.
-        joint_angles: List or Array of joint angles (radians).
-        Returns: Numpy array [N, 4] where N is number of spheres.
-        """
-        if not self.enabled or not self.analyzer:
-            return np.array([])
+        # Standardize format: ModularEnv.load_obstacles expects [(halfExtents, basePosition), ...]
+        formatted_obstacles = []
+        for item in obstacles:
+            if len(item) == 2:
+                p1, p2 = item
+                # test_batch_correctness.py passes (center, half_ext)
+                # ModularEnv expects (halfExtents, basePosition)
+                formatted_obstacles.append((p2, p1))
         
-        # Ensure input is suitable for pytorch
-        # joint_angles might be a list of floats
-        q_tensor = torch.tensor(joint_angles, dtype=torch.float32, device=self.analyzer.device).unsqueeze(0)
-        
-        # Get world spheres from CuRobo model
-        # Returns [x, y, z, r]
-        world_spheres = self.analyzer.get_world_spheres(q_tensor)
-        
-        # world_spheres is a numpy array (because get_world_spheres calls .cpu().numpy())
-        return world_spheres
+        self.modular_env.load_obstacles(formatted_obstacles)
 
     def check_collision(self, joint_angles):
         """
-        Check collision using PyBullet environment.
+        Check collision using ModularEnv.
         Returns: Boolean (True if collision)
         """
-        if not self.enabled or not self.env:
+        if not self.enabled or not self.modular_env:
             return False
             
-        self.env.set_config(joint_angles)
-        
-        # Perform collision check
-        # This checks self-collision (if enabled) and environment collision
-        # Utilizes the stored physics client ID
-        contact_points = p_module.getContactPoints(self.env.robotId, physicsClientId=self.env.physics_client)
-        
-        return len(contact_points) > 0
+        # ModularEnv._state_fp returns True if FREE (no collision)
+        is_free = self.modular_env._state_fp(np.array(joint_angles))
+        return not is_free
 
-    def convert_to_hw_format(self, spheres_array):
-        """
-        Convert [x, y, z, r] to dictionary mirroring hardware format (squared radius).
-        """
-        hw_spheres = []
-        for s in spheres_array:
-            x, y, z, r = s
-            hw_spheres.append({
-                'cx': x,
-                'cy': y,
-                'cz': z,
-                'radius_sq': r * r
-            })
-        return hw_spheres
+    def get_links_pos(self, config_angles):
+        """Get link positions for debugging."""
+        if not self.enabled:
+            return []
+        return self.modular_env.get_robot_points(config_angles, end_point=False)
+
+    def get_expected_spheres(self, joint_angles):
+        """Get expected sphere positions [x, y, z, r] in world frame."""
+        if not self.enabled or not self.analyzer:
+            return np.array([])
+        
+        q_tensor = torch.tensor(joint_angles, dtype=torch.float32, device=self.analyzer.device).unsqueeze(0)
+        world_spheres = self.analyzer.get_world_spheres(q_tensor)
+        return world_spheres
 
     def close(self):
-        if self.env:
-            self.env.close()
+        if self.enabled and self.modular_env:
+            self.modular_env.close()
