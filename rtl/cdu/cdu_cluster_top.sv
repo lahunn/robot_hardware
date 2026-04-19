@@ -16,6 +16,7 @@ module cdu_cluster_top
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
+  input logic flush_i,
 
   // Dispatcher Interface (4-Lane Dispatch)
   input  logic      [NUM_CDUS-1:0] cdu_valid_i,
@@ -77,6 +78,7 @@ module cdu_cluster_top
         .clk             (clk),
         .rst_n           (rst_n),
         .soft_rst_n_i    (soft_rst_n_i),
+        .flush_i         (flush_i),
         .task_valid_i    (cdu_valid_i[i]),
         .task_payload_i  (cdu_task_i[i]),
         .task_ready_o    (cdu_ready_o[i]),

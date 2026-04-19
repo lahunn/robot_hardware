@@ -51,7 +51,9 @@ module result_collector
   end
 
   always_comb begin
-    final_result_o = collision_sticky;
+    // Gate the sticky collision with batch_start_i to prevent "ghost collisions"
+    // from leaking into the next channel's first cycle.
+    final_result_o = collision_sticky && !batch_start_i;
   end
 
   // =========================================================================
@@ -73,7 +75,7 @@ module result_collector
       collision_sticky <= 1'b0;
     end else if (batch_start_i) begin
       collision_sticky <= 1'b0;
-    end else if (|any_collision_v) begin
+    end else if (|any_collision_v && batch_active_q) begin
       collision_sticky <= 1'b1;
     end
   end

@@ -3,7 +3,6 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
 
 # from cocotb.binary import BinaryValue # Unused
-from cocotb.result import TestFailure
 import math
 import numpy as np
 import random
@@ -127,25 +126,30 @@ async def pack_and_send_pose(dut, q_fixed):
     """
     Packs 7x16-bit fixed point angles into rx_data and handshakes.
     q_fixed: list of 7 integers (Q3.13)
-    Packing: rx_data integer where angles[0] is LSB 16 bits.
     """
     val = 0
-    # angles[0] is bits 15:0, ..., angles[6] is bits 111:96
-    # So construct from MSB to LSB
     for q in reversed(q_fixed):
         val = (val << 16) | (q & 0xFFFF)
 
-    # Drive Channel 0
-    dut.rx_data[0].value = val
-    dut.rx_valid[0].value = 1
+    # 1. 写入数据总线 (rx_data 为 joint_angles_t [1:0], 每通道 112 bits)
+    current_data = int(dut.rx_data.value)
+    offset = 0 # 默认使用通道 0
+    mask = ((1 << 112) - 1) << offset
+    new_data = (current_data & ~mask) | (val << offset)
+    dut.rx_data.value = new_data
+    
+    # 2. 拉高有效位 (rx_valid 为 logic [1:0])
+    current_valid = int(dut.rx_valid.value)
+    dut.rx_valid.value = current_valid | (1 << 0)
 
-    # Wait for ready handshake
+    # 3. 等待 ready 手口 (rx_ready 为 logic [1:0])
     while True:
         await RisingEdge(dut.clk)
-        if dut.rx_ready[0].value:
+        if (int(dut.rx_ready.value) >> 0) & 1:
             break
 
-    dut.rx_valid[0].value = 0
+    # 4. 拉低有效位
+    dut.rx_valid.value = int(dut.rx_valid.value) & ~(1 << 0)
 
 
 # -------------------------------------------------------------------------
@@ -174,12 +178,12 @@ def get_matrix(pos, quat):
 async def setup_system(dut):
     """Initializes clock, reset, and configures HW with Octree/SGU data."""
     dut._log.info("Setting up system...")
-    cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     bus = GenericBusDriver(dut)
 
     # Reset
     dut.rst_n.value = 0
-    await Timer(100, units="ns")
+    await Timer(100, unit="ns")
     dut.rst_n.value = 1
     await RisingEdge(dut.clk)
 
@@ -347,7 +351,7 @@ async def test_phase_a_correctness(dut):
             pass
 
         if not found:
-            raise TestFailure(f"Timeout waiting for pose {t_idx}")
+            assert False, f"Timeout waiting for pose {t_idx}"
 
         # Check Result
         res_hw = int(dut.collision_o[0].value)
@@ -357,7 +361,7 @@ async def test_phase_a_correctness(dut):
             mismatches += 1
 
     if mismatches > 7: # Increased tolerance
-        raise TestFailure(f"Phase A Completed with {mismatches}/{num_tests} mismatches. Too high!")
+        assert False, f"Phase A Completed with {mismatches}/{num_tests} mismatches. Too high!"
     else:
         dut._log.info(f"Phase A Completed with {mismatches}/{num_tests} mismatches.")
 

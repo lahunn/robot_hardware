@@ -17,6 +17,7 @@ module cdu_core
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
+  input logic flush_i,
 
   // Dispatcher Interface
   input  logic      task_valid_i,
@@ -192,13 +193,12 @@ module cdu_core
   // =========================================================================
   // Datapath Logic
   // =========================================================================
-
   // --- hit_reg ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       hit_reg    <= '0;
       hit_locked <= 1'b0;
-    end else if (!soft_rst_n_i || state == S_IDLE || state == S_DESCEND) begin
+    end else if (!soft_rst_n_i || flush_i || state == S_IDLE || state == S_DESCEND) begin
       hit_reg    <= '0;
       hit_locked <= 1'b0;
     end else begin
@@ -214,7 +214,7 @@ module cdu_core
   // --- sp ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) sp <= 4'd0;
-    else if (!soft_rst_n_i) sp <= 4'd0;
+    else if (!soft_rst_n_i || flush_i) sp <= 4'd0;
     else begin
       if (state == S_IDLE && task_valid_i && task_ready_o) sp <= 4'd0;
       else if (state == S_DESCEND) sp <= sp + 4'd1;
@@ -225,7 +225,7 @@ module cdu_core
   // --- is_collision ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) is_collision <= 1'b0;
-    else if (!soft_rst_n_i) is_collision <= 1'b0;
+    else if (!soft_rst_n_i || flush_i) is_collision <= 1'b0;
     else begin
       if (state == S_IDLE && task_valid_i && task_ready_o) begin
         is_collision <= 1'b0;
@@ -240,7 +240,7 @@ module cdu_core
   // --- curr ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) curr <= '0;
-    else if (!soft_rst_n_i) curr <= '0;
+    else if (!soft_rst_n_i || flush_i) curr <= '0;
     else begin
       case (state)
         S_INIT_ROOT: begin
@@ -279,7 +279,7 @@ module cdu_core
       alu_pipe_s1 <= '0;
       alu_pipe_s2 <= '0;
       alu_pipe_s3 <= '0;
-    end else if (!soft_rst_n_i || state == S_DESCEND || state == S_BACKTRACK || state == S_REPORT) begin
+    end else if (!soft_rst_n_i || flush_i || state == S_DESCEND || state == S_BACKTRACK || state == S_REPORT) begin
       alu_pipe_s1 <= '0;
       alu_pipe_s2 <= '0;
       alu_pipe_s3 <= '0;
@@ -303,7 +303,7 @@ module cdu_core
   // --- task_reg ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) task_reg <= '0;
-    else if (!soft_rst_n_i) task_reg <= '0;
+    else if (!soft_rst_n_i || flush_i) task_reg <= '0;
     else if (state == S_IDLE && task_valid_i && task_ready_o) task_reg <= task_payload_i;
   end
 
@@ -313,7 +313,7 @@ module cdu_core
   always_comb task_ready_o = (state == S_IDLE);
   always_comb dem_addr_o   = curr.node_addr;
   always_comb dem_re_o     = (state == S_FETCH_DEM);
-  always_comb result_valid_o = (state == S_REPORT);
+  always_comb result_valid_o = (state == S_REPORT) && !flush_i;
   always_comb begin
     result_payload_o.collision  = is_collision;
     result_payload_o.cx         = task_reg.cx;

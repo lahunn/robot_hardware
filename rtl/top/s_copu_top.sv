@@ -111,11 +111,18 @@ module s_copu_top
   // Pulse logic
   logic                               tx_valid_q;
 
+  // Pipeline Flush
+  logic                               cdu_flush;
+
   // =========================================================================
   // Combinational Control Logic
   // =========================================================================
   always_comb begin
     pipeline_rst_n = !(soft_rst_i);
+  end
+
+  always_comb begin
+    cdu_flush = status_collision;
   end
 
   // Busy is summary of everything
@@ -240,6 +247,7 @@ module s_copu_top
     .clk                  (clk),
     .rst_n                (rst_n),
     .soft_rst_n_i         (pipeline_rst_n),
+    .flush_i              (cdu_flush),
     
     .all_preds_done_i     (pred_idle[active_channel]),    
     // Queue Read Interface
@@ -261,6 +269,7 @@ module s_copu_top
     .clk           (clk),
     .rst_n         (rst_n),
     .soft_rst_n_i  (pipeline_rst_n),
+    .flush_i       (cdu_flush),
     .cdu_valid_i   (cdu_task_valid),
     .cdu_task_i    (cdu_task_data),
     .cdu_ready_o   (cdu_core_ready),

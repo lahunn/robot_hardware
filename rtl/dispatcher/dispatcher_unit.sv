@@ -12,6 +12,7 @@ module dispatcher_unit
   input logic clk,
   input logic rst_n,
   input logic soft_rst_n_i,
+  input logic flush_i,
 
   // Control from Global CSR / Status
   input  logic all_preds_done_i,  // From Prediction Subsystem (Active Idle)
@@ -156,14 +157,14 @@ module dispatcher_unit
   // --- pipe_valid_q ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) pipe_valid_q <= 1'b0;
-    else if (!soft_rst_n_i) pipe_valid_q <= 1'b0;
+    else if (!soft_rst_n_i || flush_i) pipe_valid_q <= 1'b0;
     else if (can_issue) pipe_valid_q <= issue_re;
   end
 
   // --- pipe_is_coll_q ---
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) pipe_is_coll_q <= 1'b0;
-    else if (!soft_rst_n_i) pipe_is_coll_q <= 1'b0;
+    else if (!soft_rst_n_i || flush_i) pipe_is_coll_q <= 1'b0;
     else if (can_issue) pipe_is_coll_q <= issue_is_coll;
   end
 
@@ -171,7 +172,7 @@ module dispatcher_unit
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       skid_valid_q <= 1'b0;
-    end else if (!soft_rst_n_i) begin
+    end else if (!soft_rst_n_i || flush_i) begin
       skid_valid_q <= 1'b0;
     end else begin
       if (dispatch_success) begin
@@ -187,7 +188,7 @@ module dispatcher_unit
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       skid_data_q <= '0;
-    end else if (!soft_rst_n_i) begin
+    end else if (!soft_rst_n_i || flush_i) begin
       skid_data_q <= '0;
     end else begin
       if (dispatch_success) begin
@@ -202,7 +203,7 @@ module dispatcher_unit
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       skid_is_coll_q <= 1'b0;
-    end else if (!soft_rst_n_i) begin
+    end else if (!soft_rst_n_i || flush_i) begin
       skid_is_coll_q <= 1'b0;
     end else begin
       if (dispatch_success) begin

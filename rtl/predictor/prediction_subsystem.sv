@@ -68,7 +68,8 @@ module prediction_subsystem
 
   output logic       active_channel_o,  // Tells Top-Level who is running
   output logic [1:0] predictor_idle_o,  // Individual Idle status
-  output logic       new_batch_start_o  // Pulse when a new batch becomes active
+  output logic       new_batch_start_o, // Pulse when a new batch becomes active
+  output logic [1:0] flush_req_o        // To Global Flush Logic
 );
 
   // =========================================================================
@@ -289,6 +290,8 @@ module prediction_subsystem
       flush_req[active_idx] = 1'b1;
     end
   end
+
+  assign flush_req_o = flush_req;
 
   assign active_channel_o = active_idx;
 
