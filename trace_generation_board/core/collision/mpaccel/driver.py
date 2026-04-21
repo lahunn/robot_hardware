@@ -71,8 +71,16 @@ class MPAccelDriver:
         Configures the robot geometry (LLUT, URDF parameters, and local spheres).
         """
         async with self.hw_lock:
+            # First, clear all SAS slots to prevent garbage data from running
+            for i in range(16):
+                # 32 bytes of zeros
+                base_addr = ADDR_SAS_BASE + i * 32
+                for word_idx in range(8):
+                    await self.hal.write(base_addr + word_idx * 4, 0)
+            
             links = robot_config.get("links", [])
             current_geom_row = 0
+            # ... rest of init_robot logic ...
 
             for i, link in enumerate(links[:MAX_LINKS]):
                 spheres = link.get("spheres", [])
@@ -166,10 +174,19 @@ class MPAccelDriver:
                 for word_idx, val in enumerate(words):
                     await self.hal.write(base_addr + word_idx * 4, val)
 
+            # 1.1 Clear all remaining unused slots to prevent re-running old tasks
+            for j in range(num_tasks, 16):
+                # Word 7 of sas_motion_config_t contains [pose_count, motion_id]. 
+                # Setting it to 0 ensures hardware sees an invalid task and skips it.
+                await self.hal.write(ADDR_SAS_BASE + j * 32 + 28, 0)
+
             # 2. Trigger start (Bit 0 of REG_CTRL)
-            # Preserve current configuration (mode, step_size)
-            ctrl_current = await self.hal.read(ADDR_CSR_BASE + OFF_CTRL)
-            await self.hal.write(ADDR_CSR_BASE + OFF_CTRL, ctrl_current | 1)
+            # Read current value to preserve mode and other settings
+            ctrl_val = await self.hal.read(ADDR_CSR_BASE + OFF_CTRL)
+            # Set step_size to 3 (bits 7:3) and start to 1 (bit 0)
+            # (3 << 3) = 24 (0x18). Mask 0xF9 clears step_size and start bit.
+            new_ctrl = (ctrl_val & ~0xF9) | (3 << 3) | 1
+            await self.hal.write(ADDR_CSR_BASE + OFF_CTRL, new_ctrl)
 
             # 3. Wait for Hardware Interrupt
             # Typical motion planning takes < 100ms
@@ -178,6 +195,10 @@ class MPAccelDriver:
             # 4. Read Collision Bitmap
             # 1 = Collision found for motion i
             collision_bitmap = await self.hal.read(ADDR_CSR_BASE + OFF_COLLISION_MAP)
+            
+            # 5. Clear Interrupt (Bit 30 of CSR_CTRL)
+            # Match logic in test_batch_correctness.py
+            await self.hal.write(ADDR_CSR_BASE + OFF_CTRL, (1 << 30))
             
             results = []
             for i in range(num_tasks):

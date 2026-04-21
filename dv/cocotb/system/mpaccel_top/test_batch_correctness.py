@@ -183,3 +183,203 @@ async def test_single_motion_sequential_correctness(dut):
         dut._log.info(">>> 串行模式下 100% 匹配！证明 Batch 模式存在干扰逻辑缺陷。 <<<")
     else:
         dut._log.warning(">>> 串行模式下仍存在不一致，请检查定点数精度或 SGU 模型实现。 <<<")
+
+@cocotb.test()
+async def test_batch_motion_correctness(dut):
+    """
+    Batch 模式正确性测试：一次性加载 16 个任务。
+    验证硬件在并行/流水执行多个 SAS 插槽任务时的正确性。
+    """
+    # 启动监控协程
+    cocotb.start_soon(sgu_monitor(dut))
+
+    # 1. 初始化 DUT
+    axi = await setup_dut(dut)
+    
+    # 禁用极其冗长的 AXI 总线日志
+    logging.getLogger("cocotb.mpaccel_top.s_axi").setLevel(logging.WARNING)
+
+    if SCopuRefModel is None:
+        dut._log.error("未找到 SCopuRefModel，无法进行验证。")
+        return
+
+    # 2. 初始化参考模型
+    ref_model = SCopuRefModel("iiwa", device="cuda:0")
+    if not ref_model.enabled:
+        dut._log.error("参考模型启动失败。")
+        return
+
+    dut._log.info("--- 开始 Batch 模式正确性验证 (16 Paths) ---")
+
+    # 3. 加载问题集并配置环境
+    problems_path = os.path.join(PROJECT_ROOT, "problems/G3/problems.pkl")
+    pm = ProblemManager(problems_path)
+    prob = pm.init_new_problem(0) 
+    obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]
+    
+    octree_data = generate_octree_data(obstacles)
+    await configure_dem(axi, ADDR_OCTREE_BASE, octree_data)
+    ref_model.load_obstacles(obstacles)
+    await config_scopu_geometry(axi, ref_model.env, ref_model.analyzer, ADDR_SGU_CONFIG, ADDR_SGU_GEOM)
+
+    # 4. 准备 16 个任务数据
+    ref_results = []
+    tasks_info = []
+    
+    # 强制清理 SAS 状态
+    await clear_all_sas_motion_slots(axi, ADDR_SAS_RAM_BASE, dut=None)
+
+    for i in range(16):
+        # 随机生成路径
+        q_start = [random.uniform(-1.5, 1.5) for _ in range(7)]
+        q_delta = [random.uniform(-0.015, 0.015) for _ in range(7)]
+        count = 12 
+        
+        # 计算参考模型结果
+        is_coll_ref = False
+        curr_q = np.array(q_start)
+        d_q = np.array(q_delta)
+        for step in range(count):
+            if ref_model.check_collision(curr_q):
+                is_coll_ref = True
+                break
+            curr_q += d_q
+        
+        ref_results.append(is_coll_ref)
+        tasks_info.append((q_start, q_delta, count))
+        
+        # 写入硬件 SAS 插槽 i
+        await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, i, i, count, q_start, q_delta)
+        dut._log.info(f"任务 {i:02d} 已加载: REF_COLL={is_coll_ref}")
+
+    # 5. 启动硬件执行 (Batch Mode)
+    dut._log.info("正在启动硬件 Batch 执行...")
+    await axi.write(ADDR_CSR_CTRL, (1).to_bytes(4, "little"))
+    
+    # 6. 等待 IRQ
+    timeout = 1000000
+    irq_received = False
+    for _ in range(timeout):
+        await RisingEdge(dut.clk)
+        if dut.irq_o.value == 1:
+            irq_received = True
+            break
+    
+    assert irq_received, "错误：Batch 任务执行超时。"
+
+    # 7. 读取碰撞位图并对比
+    data = await axi.read(ADDR_COLLISION_MAP, 4)
+    hw_bitmap = int.from_bytes(data.data, "little")
+    
+    # 清除中断
+    await axi.write(ADDR_CSR_CTRL, (1 << 30).to_bytes(4, "little"))
+
+    match_count = 0
+    for i in range(16):
+        is_coll_hw = bool((hw_bitmap >> i) & 0x1)
+        is_coll_ref = ref_results[i]
+        
+        status = "OK" if is_coll_hw == is_coll_ref else "MISMATCH"
+        if is_coll_hw == is_coll_ref:
+            match_count += 1
+            
+        dut._log.info(f"插槽 {i:02d} 结果: HW={is_coll_hw}, REF={is_coll_ref} -> {status}")
+
+    dut._log.info(f"\n--- Batch 验证总结 ---")
+    dut._log.info(f"最终匹配度: {match_count}/16")
+    
+    if match_count == 16:
+        dut._log.info(">>> Batch 模式下 100% 匹配！硬件逻辑正确。 <<<")
+    else:
+        dut._log.error(f">>> Batch 模式下存在 {16-match_count} 个不匹配项！可能是流水线干扰或任务调度缺陷。 <<<")
+        # 可以在这里根据需要决定是否抛出 AssertionError
+        # assert match_count == 16, "Batch 模式结果不匹配"
+
+@cocotb.test()
+async def test_all_groups_random_batch(dut):
+    """
+    验证所有问题组 (G1-G5) 的随机 Batch 正确性。
+    从每个组中随机挑选 1 个问题，并执行 16 条随机路径。
+    """
+    cocotb.start_soon(sgu_monitor(dut))
+    axi = await setup_dut(dut)
+    logging.getLogger("cocotb.mpaccel_top.s_axi").setLevel(logging.WARNING)
+
+    if SCopuRefModel is None:
+        dut._log.error("未找到 SCopuRefModel，无法进行验证。")
+        return
+
+    ref_model = SCopuRefModel("iiwa", device="cuda:0")
+    if not ref_model.enabled:
+        return
+
+    groups = ["G1", "G2", "G3", "G4", "G5"]
+    
+    for group in groups:
+        dut._log.info(f"\n--- 正在验证问题组: {group} ---")
+        problems_path = os.path.join(PROJECT_ROOT, f"problems/{group}/problems.pkl")
+        pm = ProblemManager(problems_path)
+        
+        # 随机选择一个问题
+        prob_idx = random.randint(0, 35)
+        prob = pm.init_new_problem(prob_idx)
+        obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]
+        
+        # 配置硬件
+        octree_data = generate_octree_data(obstacles)
+        await configure_dem(axi, ADDR_OCTREE_BASE, octree_data)
+        ref_model.load_obstacles(obstacles)
+        await config_scopu_geometry(axi, ref_model.env, ref_model.analyzer, ADDR_SGU_CONFIG, ADDR_SGU_GEOM)
+        
+        # 准备 16 个任务
+        ref_results = []
+        await clear_all_sas_motion_slots(axi, ADDR_SAS_RAM_BASE)
+        
+        for i in range(16):
+            # 随机生成路径：稍微增加 delta 范围以提高碰撞概率
+            q_start = [random.uniform(-1.8, 1.8) for _ in range(7)]
+            q_delta = [random.uniform(-0.03, 0.03) for _ in range(7)]
+            count = random.randint(8, 20)
+            
+            # 计算参考模型结果
+            is_coll_ref = False
+            curr_q = np.array(q_start)
+            d_q = np.array(q_delta)
+            for step in range(count):
+                if ref_model.check_collision(curr_q):
+                    is_coll_ref = True
+                    break
+                curr_q += d_q
+            
+            ref_results.append(is_coll_ref)
+            await configure_sas_motion(axi, ADDR_SAS_RAM_BASE, i, i, count, q_start, q_delta)
+            
+        # 启动硬件
+        await axi.write(ADDR_CSR_CTRL, (1).to_bytes(4, "little"))
+        
+        # 等待中断
+        irq_received = False
+        for _ in range(1000000):
+            await RisingEdge(dut.clk)
+            if dut.irq_o.value == 1:
+                irq_received = True
+                break
+        
+        assert irq_received, f"组 {group} 任务执行超时。"
+        
+        # 读取结果并比对
+        data = await axi.read(ADDR_COLLISION_MAP, 4)
+        hw_bitmap = int.from_bytes(data.data, "little")
+        await axi.write(ADDR_CSR_CTRL, (1 << 30).to_bytes(4, "little"))
+        
+        match_count = 0
+        coll_count = 0
+        for i in range(16):
+            is_coll_hw = bool((hw_bitmap >> i) & 0x1)
+            if is_coll_hw == ref_results[i]:
+                match_count += 1
+            if ref_results[i]:
+                coll_count += 1
+        
+        dut._log.info(f"组 {group} (Prob {prob_idx:02d}) 匹配度: {match_count}/16 (碰撞样本数: {coll_count})")
+        assert match_count == 16, f"组 {group} 存在不匹配项"

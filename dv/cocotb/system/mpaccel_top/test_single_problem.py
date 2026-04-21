@@ -25,9 +25,9 @@ async def test_simple_plan_repro(dut):
     Matches G1 Problem and original BITStar parameters.
     """
     # 1. Setup Clock & Reset
-    cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     dut.rst_n.value = 0
-    await Timer(100, units="ns")
+    await Timer(100, unit="ns")
     dut.rst_n.value = 1
 
     # 2. Initialize HAL and Driver
@@ -45,7 +45,7 @@ async def test_simple_plan_repro(dut):
     
 
     # 3. Load Problem (G3, Index 0) - EXACTLY like pynq_test/test_simple_plan.py
-    problems_path = os.path.join(PROJECT_ROOT, "problems/G3/problems.pkl")
+    problems_path = os.path.join(PROJECT_ROOT, "problems/G5/problems.pkl")
     pm = ProblemManager(problems_path)
     prob = pm.init_new_problem(0)
     obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]

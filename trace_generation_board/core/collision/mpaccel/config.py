@@ -152,22 +152,26 @@ def pack_sas_motion_config(motion_id: int, pose_count: int,
 def generate_octree_data(obstacles: List[Tuple[np.ndarray, np.ndarray]]) -> List[int]:
     """
     Generates a linear octree from obstacles.
-    octree_node_t: [31:16] child_status (8 x 2-bit), [15:10] rsvd, [9:0] child_base_idx
+    octree_node_t: [25:10] child_status (8 x 2-bit), [9:0] child_base_idx
     """
     res = OCTREE_GRID_RES
     grid = np.zeros((res, res, res), dtype=bool)
     
-    def coord_to_idx(val):
-        # Correct mapping: -1.0 -> 0, 1.0 -> 64 (res)
-        # We use WORLD_SIZE=2.0 centered at 0
-        idx = int((val + 1.0) / 2.0 * res)
+    def coord_to_idx_min(val):
+        """Map [-1.0, 1.0] to grid indices (floor)"""
+        idx = math.floor((val + 1.0) / WORLD_SIZE * res)
+        return np.clip(idx, 0, res - 1)
+
+    def coord_to_idx_max(val):
+        """Map [-1.0, 1.0] to grid indices (ceil)"""
+        idx = math.ceil((val + 1.0) / WORLD_SIZE * res) - 1
         return np.clip(idx, 0, res - 1)
 
     # 1. Rasterize obstacles into the occupancy grid
     for center, half_ext in obstacles:
-        ix_min, ix_max = coord_to_idx(center[0]-half_ext[0]), coord_to_idx(center[0]+half_ext[0])
-        iy_min, iy_max = coord_to_idx(center[1]-half_ext[1]), coord_to_idx(center[1]+half_ext[1])
-        iz_min, iz_max = coord_to_idx(center[2]-half_ext[2]), coord_to_idx(center[2]+half_ext[2])
+        ix_min, ix_max = coord_to_idx_min(center[0]-half_ext[0]), coord_to_idx_max(center[0]+half_ext[0])
+        iy_min, iy_max = coord_to_idx_min(center[1]-half_ext[1]), coord_to_idx_max(center[1]+half_ext[1])
+        iz_min, iz_max = coord_to_idx_min(center[2]-half_ext[2]), coord_to_idx_max(center[2]+half_ext[2])
         grid[ix_min:ix_max+1, iy_min:iy_max+1, iz_min:iz_max+1] = True
 
     # 2. Build Linear Octree (Breadth-First Search)
@@ -218,8 +222,8 @@ def generate_octree_data(obstacles: List[Tuple[np.ndarray, np.ndarray]]) -> List
         queue.extend(children_to_add)
         
         # Pack into hardware word (octree_node_t)
-        # [31:16] status, [15:10] padding, [9:0] base_idx
-        val = (child_status << 16) | (base_idx & 0x3FF)
+        # [25:10] status, [9:0] base_idx (assuming DEM_ADDR_W=10)
+        val = (child_status << DEM_ADDR_W) | (base_idx & ((1 << DEM_ADDR_W) - 1))
         mem_image.append(val)
         
     return mem_image

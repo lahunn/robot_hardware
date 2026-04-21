@@ -79,3 +79,7 @@ trace_generation_board/*/__pycache__/
 trace_generation_board/*/*/__pycache__/
 trace_generation_board/*/*/*/__pycache__/
 dv/cocotb/cdu/cdu_cluster/sim_run.log
+dv/cocotb/system/mpaccel_top/hw_random_eval_partial.pkl
+dv/cocotb/system/mpaccel_top/hw_random_eval_results.pkl
+dv/cocotb/system/mpaccel_top/bit_star_comparison_log.pkl
+dv/cocotb/system/mpaccel_top/record.csv

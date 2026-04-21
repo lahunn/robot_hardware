@@ -85,7 +85,7 @@ async def test_random_100_problems(dut):
 
         # 6. Run BITStar on Hardware
         # We use a batch size of 200 to match the CDU cluster parallelism (4 cores * 12 tasks)
-        planner = BITStar(hw_env, batch_size=200, T=2000)
+        planner = BITStar(hw_env, batch_size=16, T=2000)
         
         dut._log.info(f"[EVAL-HW] Prob {success_count+1}/{num_eval} | Solving in RTL Simulation...")
         start_eval_time = time.time()

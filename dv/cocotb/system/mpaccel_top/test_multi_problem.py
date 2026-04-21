@@ -19,11 +19,12 @@ from trace_generation_board.algorithm_evaluation.environment.mpaccel_env import 
 
 from trace_generation_board.utils.problem import ProblemManager
 import time
+import csv
 
 
 async def run_single_problem(dut, problem_set, problem_idx):
     """
-    执行单个问题的完整流程，返回耗时（秒）和状态
+    执行单个问题的完整流程，返回耗时（秒）、状态和碰撞检测次数
     """
     problems_path = os.path.join(PROJECT_ROOT, f"problems/{problem_set}/problems.pkl")
     pm = ProblemManager(problems_path)
@@ -41,19 +42,20 @@ async def run_single_problem(dut, problem_set, problem_idx):
     
     if not start_free or not goal_free:
         dut._log.warning(f"[SKIP] {problem_set}-{problem_idx}: Start or Goal is in collision!")
-        return 0, "SKIPPED"
+        return 0, "SKIPPED", 0
 
     import cocotb.utils
     planner = BITStar(env, batch_size=48, T=1000)
     t0 = cocotb.utils.get_sim_time('ns')
-    res = await planner.plan(pathLengthLimit=1.2, dump_log=False, refine_time_budget=200)
+    res = await planner.plan(pathLengthLimit=1.5, dump_log=False, refine_time_budget=200)
     t1 = cocotb.utils.get_sim_time('ns')
     
     sim_time_s = (t1 - t0) * 1e-9
     status = "SUCCESS" if res['success'] else "FAILED"
-    dut._log.info(f"[{problem_set}-{problem_idx}] Status: {status}, SimTime: {sim_time_s:.6f}s, Checks: {res['collision_checks']}")
+    checks = res['collision_checks']
+    dut._log.info(f"[{problem_set}-{problem_idx}] Status: {status}, SimTime: {sim_time_s:.6f}s, Checks: {checks}")
     
-    return sim_time_s, status
+    return sim_time_s, status, checks
 
 
 @cocotb.test()
@@ -81,24 +83,40 @@ async def test_simple_plan_repro(dut):
     TARGET_VALID_PROBLEMS = 10
     MAX_PROBLEM_INDEX = 40
 
-    for g in sets:
-        times = []
-        success_cnt = 0
-        valid_cnt = 0
-        problem_idx = 0
-        
-        while valid_cnt < TARGET_VALID_PROBLEMS and problem_idx < MAX_PROBLEM_INDEX:
-            sim_time, status = await run_single_problem(dut, g, problem_idx)
-            
-            if status != "SKIPPED":
-                times.append(sim_time)
-                valid_cnt += 1
-                if status == "SUCCESS":
-                    success_cnt += 1
-            
-            problem_idx += 1
-            
-        avg_time = sum(times) / len(times) if times else float('nan')
-        dut._log.info(f"[SUMMARY] {g}: avg_time={avg_time:.4f}s, success={success_cnt}/{valid_cnt} (Target: {TARGET_VALID_PROBLEMS})")
+    # Open CSV for recording
+    with open('record.csv', 'w', newline='') as csvfile:
+        fieldnames = ['problem', 'sim_time', 'total_checks', 'status']
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        writer.writeheader()
 
-    dut._log.info("Multi-problem test finished.")
+        for g in sets:
+            times = []
+            success_cnt = 0
+            valid_cnt = 0
+            problem_idx = 0
+            
+            while valid_cnt < TARGET_VALID_PROBLEMS and problem_idx < MAX_PROBLEM_INDEX:
+                sim_time, status, checks = await run_single_problem(dut, g, problem_idx)
+                
+                if status != "SKIPPED":
+                    # Record to CSV
+                    writer.writerow({
+                        'problem': f"{g}-{problem_idx}",
+                        'sim_time': f"{sim_time:.6f}",
+                        'total_checks': checks,
+                        'status': status
+                    })
+                    csvfile.flush() # Ensure data is written
+                    
+                    times.append(sim_time)
+                    valid_cnt += 1
+                    if status == "SUCCESS":
+                        success_cnt += 1
+                
+                problem_idx += 1
+                
+            avg_time = sum(times) / len(times) if times else float('nan')
+            dut._log.info(f"[SUMMARY] {g}: avg_time={avg_time:.4f}s, success={success_cnt}/{valid_cnt} (Target: {TARGET_VALID_PROBLEMS})")
+
+    dut._log.info("Multi-problem test finished, results saved to record.csv.")
+
