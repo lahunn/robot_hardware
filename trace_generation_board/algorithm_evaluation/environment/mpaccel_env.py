@@ -4,7 +4,7 @@ from typing import List, Tuple, Dict, Any
 from trace_generation_board.core.collision.mpaccel.driver import MPAccelDriver
 
 class MPAccelEnv:
-    def __init__(self, driver: MPAccelDriver, robot_config: Dict[str, Any], obstacles: List[Tuple[np.ndarray, np.ndarray]], bound=None, eps=0.1, verifier=None):
+    def __init__(self, driver: MPAccelDriver, robot_config: Dict[str, Any], obstacles: List[Tuple[np.ndarray, np.ndarray]], bound=None, eps=0.1):
         """
         MPAccel 硬件加速环境适配器
         """
@@ -12,7 +12,6 @@ class MPAccelEnv:
         self.robot_config = robot_config
         self.obstacles = obstacles
         self.eps = eps
-        self.verifier = verifier
         
         # 算法需要的属性
         self.config_dim = 7 # MPAccel 针对 7-DOF 机器人优化
@@ -39,11 +38,6 @@ class MPAccelEnv:
         # 在硬件中，起止点相同即为单点检测
         is_free = await self.driver.check_edge_immediate(state, state)
         
-        if self.verifier:
-            v_free, _, _ = self.verifier._state_fp_probe(state)
-            if is_free != v_free:
-                print(f"[VERIFIER] State Mismatch at #{self._collision_checks}: HW={is_free}, CPU={v_free}")
-        
         return is_free, {}, []
 
     async def _edge_fp_probe(self, state1: np.ndarray, state2: np.ndarray) -> Tuple[bool, Dict, List]:
@@ -51,11 +45,6 @@ class MPAccelEnv:
         self._collision_checks += 1
         is_free = await self.driver.check_edge_immediate(state1, state2, eps=self.eps)
         
-        if self.verifier:
-            v_free, _, _ = self.verifier._edge_fp_probe(state1, state2)
-            if is_free != v_free:
-                print(f"[VERIFIER] Edge Mismatch at #{self._collision_checks}: HW={is_free}, CPU={v_free}")
-                
         return is_free, {}, []
 
     def collision_check_count(self):
