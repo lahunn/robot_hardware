@@ -29,7 +29,8 @@ async def test_simple_plan_repro(dut):
     dut.rst_n.value = 0
     await Timer(100, unit="ns")
     dut.rst_n.value = 1
-
+    await Timer(100, unit="ns")
+    
     # 2. Initialize HAL and Driver
     axi_master = AxiMaster(
         AxiBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst_n, reset_active_level=False
