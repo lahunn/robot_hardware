@@ -50,7 +50,7 @@ async def run_single_problem(dut, problem_set, problem_idx):
     res = await planner.plan(pathLengthLimit=1.5, dump_log=False, refine_time_budget=200)
     t1 = cocotb.utils.get_sim_time('ns')
     
-    sim_time_s = (t1 - t0) * 1e-9
+    sim_time_s = ((t1 - t0) * 1e-9)/4
     status = "SUCCESS" if res['success'] else "FAILED"
     checks = res['collision_checks']
     dut._log.info(f"[{problem_set}-{problem_idx}] Status: {status}, SimTime: {sim_time_s:.6f}s, Checks: {checks}")

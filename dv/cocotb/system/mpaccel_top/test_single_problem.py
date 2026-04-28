@@ -24,13 +24,37 @@ async def test_simple_plan_repro(dut):
     Simulate the exact flow of pynq_test/test_simple_plan.py in cocotb.
     Matches G1 Problem and original BITStar parameters.
     """
-    # 1. Setup Clock & Reset
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    dut.rst_n.value = 0
-    await Timer(100, unit="ns")
-    dut.rst_n.value = 1
-    await Timer(100, unit="ns")
+    # --- 1. 显式给输入信号赋初值，防止网表内部出现 X 扩散 ---
+    dut.s_axi_awid.value    = 0
+    dut.s_axi_awaddr.value  = 0
+    dut.s_axi_awlen.value   = 0
+    dut.s_axi_awsize.value  = 0
+    dut.s_axi_awburst.value = 0
+    dut.s_axi_awvalid.value = 0
     
+    dut.s_axi_wdata.value   = 0
+    dut.s_axi_wstrb.value   = 0
+    dut.s_axi_wlast.value   = 0
+    dut.s_axi_wvalid.value  = 0
+    
+    dut.s_axi_bready.value  = 0
+    
+    # 初始化 AXI 读通道
+    dut.s_axi_arid.value    = 0
+    dut.s_axi_araddr.value  = 0
+    dut.s_axi_arlen.value   = 0
+    dut.s_axi_arsize.value  = 0
+    dut.s_axi_arburst.value = 0
+    dut.s_axi_arvalid.value = 0
+    
+    dut.s_axi_rready.value  = 0
+    # 1. Setup Clock & Reset
+    cocotb.start_soon(Clock(dut.clk, 12, unit="ns").start())
+    dut.rst_n.value = 0
+    await Timer(1000, unit="ns")
+    dut.rst_n.value = 1
+    await Timer(1000, unit="ns")
+
     # 2. Initialize HAL and Driver
     axi_master = AxiMaster(
         AxiBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst_n, reset_active_level=False
@@ -45,10 +69,10 @@ async def test_simple_plan_repro(dut):
     dut._log.info("[INFO] Driver and HAL Initialized.")
     
 
-    # 3. Load Problem (G3, Index 0) - EXACTLY like pynq_test/test_simple_plan.py
-    problems_path = os.path.join(PROJECT_ROOT, "problems/G5/problems.pkl")
+    # 3. Load Problem (G2, Index 0) - EXACTLY like pynq_test/test_simple_plan.py
+    problems_path = os.path.join(PROJECT_ROOT, "problems/G1/problems.pkl")
     pm = ProblemManager(problems_path)
-    prob = pm.init_new_problem(0)
+    prob = pm.init_new_problem(2)
     obstacles = [(np.array(pos), np.array(he)) for he, pos in prob['obstacles']]
     
     # 4. Robot Config
@@ -73,7 +97,7 @@ async def test_simple_plan_repro(dut):
 
     # 7. Run Planning (Batch=50, T=2000)
     dut._log.info("[INFO] Planning Start...")
-    planner = BITStar(env, batch_size=48, T=1000)
+    planner = BITStar(env, batch_size=16, T=1000)
     
     # Use a small pathLengthLimit to finish faster in simulation if path found
     res = await planner.plan(pathLengthLimit=1.2, dump_log=False,  refine_time_budget=200)
@@ -84,3 +108,5 @@ async def test_simple_plan_repro(dut):
     dut._log.info("-" * 30)
     
     dut._log.info("REPRO TEST FINISHED.")
+
+

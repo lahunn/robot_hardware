@@ -83,3 +83,15 @@ dv/cocotb/system/mpaccel_top/hw_random_eval_partial.pkl
 dv/cocotb/system/mpaccel_top/hw_random_eval_results.pkl
 dv/cocotb/system/mpaccel_top/bit_star_comparison_log.pkl
 dv/cocotb/system/mpaccel_top/record.csv
+dv/cocotb/system/mpaccel_top/fsdb2saifLog/turbo.log
+impl/synopsys/command.log
+dv/cocotb/system/mpaccel_top/fsdb2saifLog/fsdb.00000.log
+dv/cocotb/system/mpaccel_top/dump_fsdb.v
+dv/cocotb/system/mpaccel_top/dump.fsdb
+dv/cocotb/system/mpaccel_top/dump.saif
+impl/synopsys/work_full_clock_gating/*
+impl/synopsys/work_wrong_clock_gating/*
+impl/synopsys/mpaccel_top_ori.ddc
+impl/synopsys/power_gls_hierarchy_ori.rpt
+command.log
+dv/cocotb/system/mpaccel_top/ucli.key

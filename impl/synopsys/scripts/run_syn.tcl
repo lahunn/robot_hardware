@@ -42,11 +42,32 @@ apply_design_dependent_dc_options
 # 3. Apply Constraints
 source ../constraints/mpaccel.sdc
 
-# Sprint mode: prioritize setup timing closure for this synthesis run
+# --- Power Optimization Configuration ---
+# Optimize clock gating for lower bitwidth registers
+set_clock_gating_style -positive_edge_logic {latch and} \
+                       -negative_edge_logic {latch or} \
+                       -max_fanout 512 \
+                       -num_stages 1 \
+                       -minimum_bitwidth 4
+
+# Read SAIF file for switching activity annotation
+# set saif_path "../../../dv/cocotb/system/mpaccel_top/dump.saif"
+# if {[file exists $saif_path]} {
+#     # Annotation should be done before compile for power-driven synthesis
+#     # and after elaborate/link.
+#     # The SAIF starts with (INSTANCE mpaccel_top ...), which is our current top.
+#     # Try mapping it directly.
+#     read_saif -input $saif_path -instance_name $DESIGN_NAME
+# } else {
+#     echo "Warning: SAIF file not found at $saif_path, skipping power annotation."
+# }
+
+# Sprint mode: prioritize setup timing closure
 set_cost_priority -delay
 set_max_area 0
 
 # 4. Compile
+# Use -gate_clock for clock gating (Standard power optimization)
 compile_ultra -gate_clock -retime
 
 # Save post-initial-compile state
@@ -65,6 +86,7 @@ write_file -format ddc     -hierarchy -output ../work/${DESIGN_NAME}.ddc
 write_sdf ../work/${DESIGN_NAME}.sdf
 
 # 6. Reports
+report_clock_gating -nosplit > ../reports/clock_gating.rpt
 report_timing > ../reports/timing.rpt
 report_timing -delay max -max_paths 10 > ../reports/timing_top10.rpt
 report_timing -path full -delay max -max_paths 20 -nworst 3 -transition_time -capacitance > ../reports/timing_sprint_top20.rpt

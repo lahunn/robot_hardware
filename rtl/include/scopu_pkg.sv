@@ -22,7 +22,7 @@ package scopu_pkg;
   // -------------------------------------------------------------------------
   localparam int PARALLELISM = 4;  // P lanes
   localparam int NUM_PRED_CHANNELS = 2;  // Double Predictor
-  localparam int NUM_CDUS = 16;  // Number of CDU cores per S-COPU instance (Total 16 in system)
+  localparam int NUM_CDUS = 8;  // Number of CDU cores per S-COPU instance (Total 16 in system)
   localparam int NUM_SCOPU_CORES = 4;  // Number of S-COPU instances in MPAccel
 
   localparam int MAX_SPHERES = 32;
