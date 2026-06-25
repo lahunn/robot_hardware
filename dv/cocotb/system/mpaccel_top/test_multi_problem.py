@@ -24,7 +24,7 @@ import csv
 
 async def run_single_problem(dut, problem_set, problem_idx):
     """
-    执行单个问题的完整流程，返回耗时（秒）、状态和碰撞检测次数
+    执行单个问题的完整流程，返回耗时（秒）、状态、碰撞检测次数和硬件周期数
     """
     problems_path = os.path.join(PROJECT_ROOT, f"problems/{problem_set}/problems.pkl")
     pm = ProblemManager(problems_path)
@@ -42,20 +42,31 @@ async def run_single_problem(dut, problem_set, problem_idx):
     
     if not start_free or not goal_free:
         dut._log.warning(f"[SKIP] {problem_set}-{problem_idx}: Start or Goal is in collision!")
-        return 0, "SKIPPED", 0
+        return 0, "SKIPPED", 0, 0
 
     import cocotb.utils
-    planner = BITStar(env, batch_size=48, T=1000)
+    planner = BITStar(env, batch_size=16, T=1000)
+    
+    # Clear hardware cycle counter before planning
+    await driver.clear_cycle_counter()
+    
     t0 = cocotb.utils.get_sim_time('ns')
-    res = await planner.plan(pathLengthLimit=1.5, dump_log=False, refine_time_budget=200)
+    res = await planner.plan(
+        pathLengthLimit=2.5, 
+        dump_log=False, 
+        time_budget=200,
+        refine_time_budget=200
+    )
     t1 = cocotb.utils.get_sim_time('ns')
     
     sim_time_s = ((t1 - t0) * 1e-9)/4
     status = "SUCCESS" if res['success'] else "FAILED"
     checks = res['collision_checks']
-    dut._log.info(f"[{problem_set}-{problem_idx}] Status: {status}, SimTime: {sim_time_s:.6f}s, Checks: {checks}")
+    hw_cycles = driver.total_hw_cycles
     
-    return sim_time_s, status, checks
+    dut._log.info(f"[{problem_set}-{problem_idx}] Status: {status}, SimTime: {sim_time_s:.6f}s, Cycles: {hw_cycles}, Checks: {checks}")
+    
+    return sim_time_s, status, checks, hw_cycles
 
 
 @cocotb.test()
@@ -80,35 +91,38 @@ async def test_simple_plan_repro(dut):
     dut._log.info("[INFO] Driver and HAL Initialized.")
 
     sets = [f"G{i}" for i in range(1, 6)]
-    TARGET_VALID_PROBLEMS = 10
-    MAX_PROBLEM_INDEX = 40
+    TARGET_VALID_PROBLEMS = 35
+    MAX_PROBLEM_INDEX = 35
 
     # Open CSV for recording
     with open('record.csv', 'w', newline='') as csvfile:
-        fieldnames = ['problem', 'sim_time', 'total_checks', 'status']
+        fieldnames = ['problem', 'sim_time', 'hw_cycles', 'total_checks', 'status']
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
 
         for g in sets:
             times = []
+            cycles = []
             success_cnt = 0
             valid_cnt = 0
             problem_idx = 0
             
             while valid_cnt < TARGET_VALID_PROBLEMS and problem_idx < MAX_PROBLEM_INDEX:
-                sim_time, status, checks = await run_single_problem(dut, g, problem_idx)
+                sim_time, status, checks, hw_cycles = await run_single_problem(dut, g, problem_idx)
                 
                 if status != "SKIPPED":
                     # Record to CSV
                     writer.writerow({
                         'problem': f"{g}-{problem_idx}",
                         'sim_time': f"{sim_time:.6f}",
+                        'hw_cycles': hw_cycles,
                         'total_checks': checks,
                         'status': status
                     })
                     csvfile.flush() # Ensure data is written
                     
                     times.append(sim_time)
+                    cycles.append(hw_cycles)
                     valid_cnt += 1
                     if status == "SUCCESS":
                         success_cnt += 1
@@ -116,7 +130,8 @@ async def test_simple_plan_repro(dut):
                 problem_idx += 1
                 
             avg_time = sum(times) / len(times) if times else float('nan')
-            dut._log.info(f"[SUMMARY] {g}: avg_time={avg_time:.4f}s, success={success_cnt}/{valid_cnt} (Target: {TARGET_VALID_PROBLEMS})")
+            avg_cycles = sum(cycles) / len(cycles) if cycles else float('nan')
+            dut._log.info(f"[SUMMARY] {g}: avg_time={avg_time:.4f}s, avg_cycles={avg_cycles:.0f}, success={success_cnt}/{valid_cnt} (Target: {TARGET_VALID_PROBLEMS})")
 
     dut._log.info("Multi-problem test finished, results saved to record.csv.")
 

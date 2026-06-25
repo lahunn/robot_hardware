@@ -31,6 +31,7 @@ class MPAccelEnv:
         await self.driver.init_robot(self.robot_config)
         await self.driver.update_environment(self.obstacles)
         self._collision_checks = 0
+        self.driver.total_hw_cycles = 0
 
     async def _state_fp_probe(self, state: np.ndarray) -> Tuple[bool, Dict, List]:
         """单点碰撞检测 (通过长度为 0 的边来实现)"""
@@ -49,6 +50,11 @@ class MPAccelEnv:
 
     def collision_check_count(self):
         return self._collision_checks
+
+    def total_hw_cycles(self):
+        if hasattr(self.driver, 'total_hw_cycles'):
+            return self.driver.total_hw_cycles
+        return 0
         
     def set_problem(self, start, goal):
         self.init_state = start

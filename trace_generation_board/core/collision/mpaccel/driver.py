@@ -65,6 +65,8 @@ class MPAccelDriver:
         self.queued_tasks = []
         # Mutex to ensure atomic access to the AXI bus and hardware pipeline
         self.hw_lock = asyncio.Lock()
+        self.last_cycle_count = 0
+        self.total_hw_cycles = 0
 
     async def init_robot(self, robot_config: Dict[str, Any]):
         """
@@ -130,6 +132,19 @@ class MPAccelDriver:
                 # Write to the Octree memory base
                 await self.hal.write(ADDR_CDU_BASE + i * 4, val)
 
+    async def clear_cycle_counter(self):
+        """
+        Actively clears the hardware cycle counter by pulsing bit 29 of REG_CTRL.
+        """
+        async with self.hw_lock:
+            await self._clear_cycle_counter_internal()
+
+    async def _clear_cycle_counter_internal(self):
+        """Internal clear without lock acquisition."""
+        # Write 1 to bit 29 (cnt_clear)
+        await self.hal.write(ADDR_CSR_BASE + OFF_CTRL, (1 << 29))
+        self.total_hw_cycles = 0
+
     def add_edge_task(self, state_start: np.ndarray, state_end: np.ndarray, eps: float = 0.05):
         """
         Adds a motion segment task to the local queue.
@@ -180,6 +195,9 @@ class MPAccelDriver:
                 # Setting it to 0 ensures hardware sees an invalid task and skips it.
                 await self.hal.write(ADDR_SAS_BASE + j * 32 + 28, 0)
 
+            # 1.2 Clear cycle counter before starting
+            await self._clear_cycle_counter_internal()
+
             # 2. Trigger start (Bit 0 of REG_CTRL)
             # Read current value to preserve mode and other settings
             ctrl_val = await self.hal.read(ADDR_CSR_BASE + OFF_CTRL)
@@ -195,6 +213,10 @@ class MPAccelDriver:
             # 4. Read Collision Bitmap
             # 1 = Collision found for motion i
             collision_bitmap = await self.hal.read(ADDR_CSR_BASE + OFF_COLLISION_MAP)
+
+            # 4.1 Read Hardware Cycle Counter
+            self.last_cycle_count = await self.hal.read(ADDR_CSR_BASE + OFF_CYCLE_COUNT)
+            self.total_hw_cycles += self.last_cycle_count
             
             # 5. Clear Interrupt (Bit 30 of CSR_CTRL)
             # Match logic in test_batch_correctness.py

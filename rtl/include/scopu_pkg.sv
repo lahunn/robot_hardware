@@ -66,6 +66,7 @@ package scopu_pkg;
   localparam logic [11:0] CSR_OFFSET_STATUS = 12'h004;
   localparam logic [11:0] CSR_OFFSET_COLL_BITMAP = 12'h008;
   localparam logic [11:0] CSR_OFFSET_MOTION_STATUS = 12'h00C;
+  localparam logic [11:0] CSR_OFFSET_CYCLE_COUNT   = 12'h010;
 
   // -------------------------------------------------------------------------
   // Micro-architectural Parameters

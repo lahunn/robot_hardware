@@ -88,8 +88,10 @@ async def test_simple_plan_repro(dut):
     start_free, _, _ = await env._state_fp_probe(np.array(prob['start']))
     goal_free, _, _ = await env._state_fp_probe(np.array(prob['goal']))
     
-    dut._log.info(f"[DEBUG] Start state free? {start_free}")
-    dut._log.info(f"[DEBUG] Goal state free?  {goal_free}")
+    dut._log.info(f"[DEBUG] Start state free? {start_free} (Cycles: {driver.last_cycle_count})")
+    dut._log.info(f"[DEBUG] Goal state free?  {goal_free} (Cycles: {driver.last_cycle_count})")
+    
+    assert driver.last_cycle_count > 0, "Hardware cycle counter should be > 0 after a collision check!"
     
     if not start_free or not goal_free:
         dut._log.warning("[WARNING] Start or Goal is in collision! Planner will inevitably fail.")
@@ -105,7 +107,11 @@ async def test_simple_plan_repro(dut):
     dut._log.info("-" * 30)
     dut._log.info(f"Status: {'SUCCESS' if res['success'] else 'FAILED'}")
     dut._log.info(f"Checks: {res['collision_checks']}")
+    dut._log.info(f"HW Cycles: {res.get('hw_cycles', 0)}")
     dut._log.info("-" * 30)
+    
+    if res['collision_checks'] > 0:
+        assert res.get('hw_cycles', 0) > 0, "Total HW cycles should be > 0 if checks were performed!"
     
     dut._log.info("REPRO TEST FINISHED.")
 

@@ -95,3 +95,5 @@ impl/synopsys/mpaccel_top_ori.ddc
 impl/synopsys/power_gls_hierarchy_ori.rpt
 command.log
 dv/cocotb/system/mpaccel_top/ucli.key
+dv/cocotb/system/mpaccel_top/record copy.csv
+doc/vitis/*

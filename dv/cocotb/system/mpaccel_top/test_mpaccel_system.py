@@ -224,7 +224,7 @@ async def test_interrupt_assertion(dut):
     # 1. Config Environment & Geometry
     await step_config_environment(axi, dut)
     await step_config_geometry(axi, dut, ref_model)
-    await clear_all_sas_motion_slots(axi, dut)
+    await clear_all_sas_motion_slots(axi, ADDR_SAS_RAM_BASE, dut)
 
     # 2. Load a simple motion
     q_start = [0.0] * 7
@@ -286,7 +286,7 @@ async def test_full_system_flow(dut):
     await step_config_geometry(axi, dut, ref_model)
 
     # Clear stale motion slots from previous tests/runs
-    await clear_all_sas_motion_slots(axi, dut)
+    await clear_all_sas_motion_slots(axi, ADDR_SAS_RAM_BASE, dut)
 
     # Step 3: Load Motions & Predict
     expected_bitmap = await step_load_motions(axi, dut, ref_model)

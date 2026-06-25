@@ -48,6 +48,9 @@ module mpaccel_csr
   sas_ctrl_reg_t   reg_ctrl;
   sas_status_reg_t reg_status;
 
+  logic [31:0] cycle_count;
+  logic        counting;
+
   // =========================================================================
   // Register Read Logic
   // =========================================================================
@@ -58,6 +61,7 @@ module mpaccel_csr
       CSR_OFFSET_STATUS:        cfg_rdata = reg_status;
       CSR_OFFSET_COLL_BITMAP:   cfg_rdata = {16'b0, collision_bitmap_i};
       CSR_OFFSET_MOTION_STATUS: cfg_rdata = motion_status_i;
+      CSR_OFFSET_CYCLE_COUNT:   cfg_rdata = cycle_count;
       default:                  cfg_rdata = 32'd0;
     endcase
   end
@@ -75,6 +79,7 @@ module mpaccel_csr
     if (reg_ctrl.start)     next_ctrl.start     = 1'b0;
     if (reg_ctrl.soft_rst)  next_ctrl.soft_rst  = 1'b0;
     if (reg_ctrl.irq_clear) next_ctrl.irq_clear = 1'b0;
+    if (reg_ctrl.cnt_clear) next_ctrl.cnt_clear = 1'b0;
 
     // 2. Host Write Override
     if (cfg_en && cfg_we && (cfg_addr[11:0] == CSR_OFFSET_CTRL)) begin
@@ -120,6 +125,28 @@ module mpaccel_csr
   // --- soft_rst_o ---
   always_comb begin
     soft_rst_o = reg_ctrl.soft_rst;
+  end
+
+  // =========================================================================
+  // Hardware Cycle Counter Logic
+  // =========================================================================
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      cycle_count <= 32'd0;
+      counting    <= 1'b0;
+    end else begin
+      if (reg_ctrl.cnt_clear || reg_ctrl.soft_rst) begin
+        cycle_count <= 32'd0;
+        counting    <= 1'b0;
+      end else if (reg_ctrl.start) begin
+        cycle_count <= 32'd0;
+        counting    <= 1'b1;
+      end else if (sys_done_i) begin
+        counting    <= 1'b0;
+      end else if (counting) begin
+        cycle_count <= cycle_count + 32'd1;
+      end
+    end
   end
 
 endmodule

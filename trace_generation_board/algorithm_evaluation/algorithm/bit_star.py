@@ -317,10 +317,12 @@ class BITStar:
                 path.append(curr)
             path.reverse()
             
+        hw_cycles = self.env.total_hw_cycles() if hasattr(self.env, "total_hw_cycles") else 0
         return {
             "success": success,
             "path": path,
             "cost": self.g_scores[self.goal],
             "collision_checks": self.env.collision_check_count(),
+            "hw_cycles": hw_cycles,
             "total_time": time() - init_time
         }

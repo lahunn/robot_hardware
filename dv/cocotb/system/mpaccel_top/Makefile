@@ -1,4 +1,4 @@
-SIM ?= vcs
+SIM ?= verilator
 TOPLEVEL_LANG ?= verilog
 
 # Project root relative to this directory
